@@ -25,7 +25,7 @@ function signal(row) {
   if (row.verdict !== 'NOT CHECKED') return;
   const reason = row.evidence.checks.at(-1)?.reason;
   if (typeof reason !== 'string') return;
-  if (reason === 'Test senza riepilogo positivo completo') return 'summary';
+  if (reason.startsWith('Test senza riepilogo positivo completo')) return 'summary';
   if (/^Test fallito(?: |$)/.test(reason)) return 'test';
   if (/^Nessun test trovato(?: |$)/.test(reason)) return 'missing';
 }

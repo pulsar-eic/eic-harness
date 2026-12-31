@@ -231,3 +231,10 @@ Il comando controlla il ticket del commit e l'ordine nella storia Git
 fra review, correzione, PASS e HEAD. A chi chiude il rilievo spetta
 verificare che il diff risolva proprio quel problema. Non ripetere la review.
 Se il registro non è disponibile conserva il testo completo in RESUME.md.
+
+Ogni rilievo di Codex, compresi quelli di `harness/run review`, e ogni FAIL del
+verifier finiscono anche in `.git/harness-errors.jsonl`, comune a tutti i
+worktree, e ci restano dopo la correzione. Un PASS chiude i FAIL del suo ticket;
+`resolve` chiude il rilievo dello Stop; per gli altri usa
+`harness/run errors fix <id> <sha>`. Prima di un ticket `harness/run next` mostra
+gli errori già trovati nei file della slice: controlla che non tornino.

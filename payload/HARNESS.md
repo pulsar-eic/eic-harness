@@ -48,7 +48,9 @@ Ogni scelta si cambia dopo, su richiesta: «cambia il colore principale», «i t
 | Prima di Grep, Glob, Read, Bash | `graph-first-hook.mjs` | una query a Graphify, o `harness/run locate`, prima di leggere codice |
 | Prima di Bash, Edit, Write, Agent | `guard-hook.mjs` | nega `--no-verify`, test spenti, migration gia' committate, credenziali e, con `tenantColumn`, tabelle senza isolamento, `rm -r` del progetto o della cartella personale; chiede conferma, anche in bypass, per push, deploy, pubblicazioni, comandi che perdono lavoro o dati (`danger.mjs`) e modifiche ai controlli dell'harness |
 | Prima di ogni commit | `commit-gate.mjs` | le stesse regole sul diff in stage, chiunque l'abbia scritto: credenziali, `.env`, test spenti, lint indebolito, migration in `main` |
-| Dopo Bash con git | `refresh-graphs.sh` | porta i due grafi a HEAD |
+| Dopo Bash, Edit e Write | `refresh-graphs.sh` | se il codice è cambiato aggiorna Graphify in sottofondo, anche prima del commit; dopo un commit aggiorna anche il grafo di rischio |
+| Ticket con PASS | `verify.mjs` | aspetta che il grafo sia al codice del ticket e lo dice |
+| Rilievo di Codex o FAIL del verifier | `errors.mjs` | salva l'errore; resta anche dopo la correzione e senza il worktree |
 | Messaggio dell'utente | `correction-hook.mjs` | riconosce una correzione e chiede una proposta di miglioramento a fine lavoro; non conserva il testo |
 | Fine turno | `stop-gates.mjs`, `codex-stop-gate.mjs` | typecheck TypeScript e controlli del progetto (`checks`) sui file toccati, righe decisive con prova, review Codex solo se il codice è cambiato dall'ultima approvata; a review finita salva l'esito e chiude i processi Codex senza lavoro in corso |
 | Fine turno, con un lavoro aperto | `work.mjs` | rimanda Claude al ticket successivo finché ognuno ha commit, PASS e review; lo fermano Esc, «fermati», una tua decisione che blocca tutto o tre richiami senza progressi |
@@ -69,6 +71,7 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run intent <slug>` | a fine slice, confronto tra `intent.md` e il risultato: usa un modello |
 | `harness/run work` | lavoro aperto della sessione: `start`, `steps`, `done`, `ask`, `stop` |
 | `harness/run metrics`, `harness/run learning`, `harness/run watch` | misure |
+| `harness/run errors [parola o file]` | errori già trovati da Codex e dal verifier, aperti e corretti; `fix <id> <sha>` registra la correzione. `next` mostra quelli dei file della slice |
 | `harness/run commit-gate` | il controllo del pre-commit, da aggiungere al tuo se ne hai già uno |
 | `harness/run locate "<parole>"` | da dove partire quando la richiesta non nomina file o funzioni: file probabili, simboli, chi li usa, test |
 | `harness/run stack` | linguaggi, parti e comandi riconosciuti |

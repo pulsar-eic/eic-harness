@@ -59,9 +59,10 @@ function withRepo(run) {
     mkdirSync(path.join(root, 'harness'));
     const script = path.join(root, 'harness', 'refresh-graphs.sh');
     copyFileSync(scriptSource, script);
+    for (const name of ['graph-state.mjs', 'source-files.mjs']) copyFileSync(path.join(here, name), path.join(root, 'harness', name));
     chmodSync(script, 0o755);
     writeFileSync(path.join(root, 'a.ts'), 'export const a = 1;\n');
-    git(['add', 'a.ts', 'harness/refresh-graphs.sh']);
+    git(['add', 'a.ts', 'harness']);
     git(['commit', '-qm', 'one']);
     const refresh = (args = [], options = {}) =>
       spawnSync(script, args, {
@@ -149,16 +150,16 @@ test('the git hook leaves commits made by Claude Code to the Claude hook', () =>
   });
 });
 
-test('the Claude hook reacts only to git commands that can move HEAD', () => {
+test('the Claude hook refreshes when the code changed, whatever the command', () => {
   withRepo(({ refresh, readCalls }) => {
     const hook = (command) =>
       refresh(['--claude-hook'], { input: JSON.stringify({ tool_input: { command } }) });
 
-    hook('git log --oneline -3 && git status --short');
-    assert.deepEqual(readCalls(), []);
-
     hook("git add a.ts && git commit -q -m 'x'");
     assert.deepEqual(readCalls(), ['graphify extract . --code-only', 'crg build']);
+
+    hook('git log --oneline -3 && git status --short');
+    assert.equal(readCalls().length, 2);
   });
 });
 
@@ -437,5 +438,135 @@ test('the log keeps outcomes, not extraction progress', () => {
     const log = readFileSync(path.join(root, '.git/graph-refresh.log'), 'utf8');
     assert.match(log, /boom/);
     assert.doesNotMatch(log, /AST extraction/);
+  });
+});
+
+const graphifyCalls = (readCalls) => readCalls().filter((call) => call.startsWith('graphify')).length;
+
+test('every change of a code file refreshes graphify alone, once; other files do not', () => {
+  withRepo(({ root, git, refresh, readCalls }) => {
+    const edit = (name, text) => {
+      writeFileSync(path.join(root, name), text);
+      return refresh(['--claude-hook'], { input: JSON.stringify({ tool_name: 'Edit', cwd: root, tool_input: { file_path: path.join(root, name) } }) });
+    };
+    refresh();
+    assert.equal(readCalls().length, 2);
+
+    edit('a.ts', 'export const a = 22;\n');
+    assert.deepEqual(readCalls().slice(2), ['graphify extract . --code-only']);
+    edit('new.py', 'x = 1\n');
+    assert.equal(readCalls().length, 4, 'a file Git does not track yet');
+    edit('notes.md', '# notes\n');
+    assert.equal(readCalls().length, 4, 'a document is not code');
+    rmSync(path.join(root, 'new.py'));
+    refresh(['--claude-hook'], { input: JSON.stringify({ tool_name: 'Bash', cwd: root, tool_input: { command: 'rm new.py' } }) });
+    assert.equal(readCalls().length, 5, 'a deleted file');
+    git(['checkout', '-q', '--', 'a.ts']);
+    refresh(['--auto']);
+    assert.equal(readCalls().length, 6, 'a change taken back');
+  });
+});
+
+test('an edited file refreshes the graph of its own worktree, not the one of the session', () => {
+  withRepo(({ root, git, refresh, readCalls }) => {
+    const worktree = path.join(root, '.claude/worktrees/feat');
+    git(['worktree', 'add', '-q', worktree]);
+    mkdirSync(path.join(worktree, 'graphify-out'));
+    writeFileSync(path.join(worktree, 'a.ts'), 'export const a = 5;\n');
+
+    refresh(['--claude-hook'], { input: JSON.stringify({ cwd: root, tool_name: 'Edit', tool_input: { file_path: path.join(worktree, 'a.ts') } }) });
+
+    assert.deepEqual(readCalls(), ['graphify extract . --code-only']);
+    assert.ok(existsSync(path.join(worktree, 'graphify-out/graph.json')));
+  });
+});
+
+test('a failure is not repeated on the same code, only by hand or after a change', () => {
+  withRepo(({ root, refresh, readCalls }) => {
+    writeStub(path.join(root, 'stub-bin/graphify'), refusingGraphify(1000, 500));
+    refresh(['--auto']);
+    refresh(['--auto']);
+    refresh(['--claude-hook'], { input: '{"tool_input":{"command":"ls"}}' });
+    const waited = refresh(['--wait']);
+    assert.equal(graphifyCalls(readCalls), 1);
+    assert.match(waited.stdout, /grafo NON aggiornato .*would shrink the graph from 1000 nodes to 500/);
+
+    refresh();
+    assert.equal(graphifyCalls(readCalls), 2);
+    writeFileSync(path.join(root, 'a.ts'), 'export const a = 333;\n');
+    refresh(['--auto']);
+    assert.equal(graphifyCalls(readCalls), 3);
+  });
+});
+
+test('a risk graph that failed at this HEAD is not rebuilt after every command', () => {
+  withRepo(({ root, refresh, readCalls }) => {
+    writeStub(path.join(root, 'stub-bin/code-review-graph'), 'echo "crg $*" >> "$CALLS"\nexit 1\n');
+    refresh(['--auto']);
+    refresh(['--auto']);
+    assert.equal(readCalls().filter((call) => call.startsWith('crg')).length, 1);
+  });
+});
+
+test('nodes of deleted files do not count as lost, nodes of files still there do', () => {
+  for (const [file, accepted] of [['deleted.ts', true], ['a.ts', false]]) {
+    withRepo(({ root, refresh }) => {
+      const out = path.join(root, 'graphify-out');
+      mkdirSync(out);
+      const node = (source_file) => ({ source_file });
+      const saved = JSON.stringify({ nodes: [...Array(900).fill(node('a.ts')), ...Array(100).fill(node(file))], built_at_commit: '0000000' });
+      writeFileSync(path.join(out, 'graph.json'), saved);
+      writeStub(path.join(root, 'stub-bin/graphify'), refusingGraphify(1000, 895));
+
+      const { stdout } = refresh(['--wait']);
+
+      assert.match(stdout, accepted ? /^grafo aggiornato a/ : /^grafo NON aggiornato/);
+      assert.equal(readFileSync(path.join(out, 'graph.json'), 'utf8') === saved, !accepted);
+    });
+  }
+});
+
+test('--wait waits for a refresh already running instead of leaving a mark', () => {
+  withRepo(({ root, env, readCalls }) => {
+    const lock = path.join(root, '.git/graph-refresh.lock');
+    const script = path.join(root, 'harness/refresh-graphs.sh');
+    const run = spawnSync('sh', ['-c', `flock "${lock}" sleep 1 & sleep 0.3; "${script}" --wait; wait`], { cwd: root, encoding: 'utf8', env });
+    assert.match(run.stdout, /^grafo aggiornato a/);
+    assert.equal(readCalls().length, 2);
+  });
+});
+
+test('a change made while --wait refreshes is not forgotten', () => {
+  withRepo(({ root, refresh, readCalls }) => {
+    const stub = path.join(root, 'stub-bin/graphify');
+    const plain = readFileSync(stub, 'utf8').replace('#!/bin/sh\n', '');
+    writeStub(stub, `${plain}[ -e .git/once ] || { touch .git/once .git/graph-refresh.pending; echo 'export const a = 4444;' > a.ts; }\n`);
+
+    const { stdout } = refresh(['--wait']);
+
+    assert.equal(graphifyCalls(readCalls), 2);
+    assert.match(stdout, /^grafo aggiornato a/);
+    assert.equal(existsSync(path.join(root, '.git/graph-refresh.pending')), false);
+  });
+});
+
+test('a burst of edits in the background costs fewer refreshes than edits, and none is lost', () => {
+  withRepo(({ root, refresh, readCalls }) => {
+    refresh();
+    const before = graphifyCalls(readCalls);
+    const input = JSON.stringify({ tool_name: 'Edit', cwd: root, tool_input: { file_path: path.join(root, 'a.ts') } });
+    for (let i = 0; i < 8; i++) {
+      writeFileSync(path.join(root, 'a.ts'), `export const a = ${10 ** i};\n`);
+      refresh(['--claude-hook'], { input, env: { HARNESS_GRAPH_REFRESH_FOREGROUND: '0', HARNESS_GRAPH_SETTLE_SECONDS: '2' } });
+    }
+    // The state on disk is the proof that the last edit was indexed: no fixed pause to guess.
+    const now = () => spawnSync(process.execPath, [path.join(here, 'graph-state.mjs'), 'state', root], { encoding: 'utf8' }).stdout;
+    const indexed = () => readFileSync(path.join(root, '.git/graph-refresh.state'), 'utf8') === now();
+    const idle = () => !existsSync(path.join(root, '.git/graph-refresh.pending')) && spawnSync('flock', ['-n', path.join(root, '.git/graph-refresh.lock'), 'true']).status === 0;
+    const deadline = Date.now() + 30000;
+    while (!(indexed() && idle()) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    assert.ok(indexed(), 'the last edit is not in the graph');
+    const spent = graphifyCalls(readCalls) - before;
+    assert.ok(spent >= 1 && spent < 8, `${spent} refreshes for 8 edits`);
   });
 });

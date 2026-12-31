@@ -13,6 +13,20 @@ const PROGRAMS = new Set(
   'awk cat cd echo find git graphify grep head jq ls node npx pnpm rg sed tail wc'.split(' '),
 );
 
+// Store only runner, test paths or a known program name. No arbitrary flags, values or tool output.
+export function namedCommand(command) {
+  const runner = /^pnpm (?:--dir (?:apps|packages|services)\/[\w-]+ )?test(?::[\w-]+)*(?= |$)/.exec(command ?? '')?.[0];
+  const files = runner
+    ? command
+        .split(' ')
+        .filter((x) => /^(?:src|e2e|tests?|app|lib)\/[\w./-]+\.(?:spec|test)\.[jt]sx?$/.test(x))
+        .slice(0, 3)
+    : [];
+  const program = command?.trim().split(/\s/)[0];
+  const named = runner ?? (program && (PROGRAMS.has(program) ? program : 'altro comando'));
+  return [named, ...files].filter(Boolean).join(' ');
+}
+
 export function failureReason(command, text) {
   const label = /No test files found|No tests found/i.test(text)
     ? 'Nessun test trovato'
@@ -25,17 +39,7 @@ export function failureReason(command, text) {
           : /\b[1-9]\d* failed\b/i.test(text)
             ? 'Test fallito'
             : 'Prova fallita';
-  // Store only runner, test paths or a known program name. No arbitrary flags, values or tool output.
-  const runner = /^pnpm (?:--dir (?:apps|packages|services)\/[\w-]+ )?test(?::[\w-]+)*(?= |$)/.exec(command ?? '')?.[0];
-  const files = runner
-    ? command
-        .split(' ')
-        .filter((x) => /^(?:src|e2e|tests?|app|lib)\/[\w./-]+\.(?:spec|test)\.[jt]sx?$/.test(x))
-        .slice(0, 3)
-    : [];
-  const program = command?.trim().split(/\s/)[0];
-  const named = runner ?? (program && (PROGRAMS.has(program) ? program : 'altro comando'));
-  return [label, named, ...files].filter(Boolean).join(' ').slice(0, 500);
+  return [label, namedCommand(command)].filter(Boolean).join(' ').slice(0, 500);
 }
 
 export function reviewKey(root, slug, ticket, head, evidence) {

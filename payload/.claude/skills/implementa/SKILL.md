@@ -132,7 +132,8 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
    Codex. FAIL o NOT CHECKED lasciano il ticket aperto. Non registrare PASS a mano.
 6. Una review Codex secondo `REVIEW.md` per lavoro Claude, prima del ticket
    successivo: `harness/run review --commit <sha>` (può durare minuti: timeout
-   lungo o background). Mai autoreview. Una sola remediation. Salva solo il contesto durevole in Engram.
+   lungo o background). Mai autoreview. Una sola remediation; poi
+   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto. Salva solo il contesto durevole in Engram.
 7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket
    esegui `harness/run intent <slug>`: un verifier separato rilegge le parole dell'utente e dice, punto
    per punto, se «Esito voluto» è risolto. Un punto aperto che sta nel piano si corregge e si riprova; uno
