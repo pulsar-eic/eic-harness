@@ -78,9 +78,42 @@ setup() {
   echo "Avvia la sessione DENTRO il worktree:  cd $dir && claude"
 }
 
+# `main`, or the default branch of the remote, or what the main checkout is on.
+base_branch() {
+  local remote name
+  remote="$(git -C "$main" symbolic-ref --quiet --short refs/remotes/origin/HEAD || true)"
+  for name in main "${remote#origin/}"; do
+    if [[ -n "$name" ]] && git -C "$main" rev-parse -q --verify "refs/heads/$name" >/dev/null; then
+      echo "$name"
+      return 0
+    fi
+  done
+  name="${remote:-$(git -C "$main" branch --show-current)}"
+  echo "${name:-HEAD}"
+}
+
 # The pid of a process working inside the worktree (a live Claude session, a dev server), if any.
+# Status 2: no way to tell, so the caller keeps the worktree.
 active_in() {
-  local dir="$1" proc cwd
+  local dir="$1" proc cwd line pid="" seen=""
+  if [[ ! -d /proc/self ]]; then
+    # In the C locale lsof escapes the letters of a path that are not ASCII.
+    while IFS= read -r line; do
+      case "$line" in
+        p*) pid="${line#p}" ;;
+        n*)
+          seen=1
+          if [[ "$line" == "n$dir" || "$line" == "n$dir"/* ]]; then
+            echo "$pid"
+            return 0
+          fi
+          ;;
+      esac
+    done < <(LC_ALL=en_US.UTF-8 lsof -a -d cwd -Fpn 2>/dev/null)
+    # This very script has a cwd: an empty list means that lsof is missing or failed.
+    [[ -n "$seen" ]] && return 1
+    return 2
+  fi
   for proc in /proc/[0-9]*; do
     cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
     if [[ "$cwd" == "$dir" || "$cwd" == "$dir"/* ]]; then
@@ -91,22 +124,30 @@ active_in() {
   return 1
 }
 
-# Removable = nothing to lose: no tracked or untracked change, no commit outside main, no process
-# working in it. Never --force, never the main checkout; ignored files (node_modules, the graph)
-# are rebuilt by `setup`. Without --yes it only reports.
+# Removable = nothing to lose: no tracked or untracked change, no commit outside the base branch, no process
+# working in it, no ignored .env. Never --force, never the main checkout; the other ignored files
+# (node_modules, the graph) are rebuilt by `setup`. Without --yes it only reports.
 clean() {
-  local apply="${1:-}" dir branch changes ahead pid entry
+  local apply="${1:-}" dir branch changes ahead pid entry base secrets status
+  base="$(base_branch)"
   local removable=() reasons
   while IFS= read -r dir; do
     [[ "$dir" != "$main" && -d "$dir" ]] || continue
     branch="$(git -C "$dir" branch --show-current)"
     branch="${branch:-detached}"
     changes="$(git -C "$dir" status --porcelain | wc -l)"
-    ahead="$(git -C "$dir" rev-list --count main..HEAD)"
+    ahead="$(git -C "$dir" rev-list --count "$(git -C "$main" rev-parse "$base")..HEAD")"
     reasons=()
-    ((ahead == 0)) || reasons+=("$ahead commit non in main")
+    ((ahead == 0)) || reasons+=("$ahead commit non in $base")
     ((changes == 0)) || reasons+=("$changes file modificati")
-    if pid="$(active_in "$dir")"; then reasons+=("processo attivo $pid"); fi
+    secrets="$(git -C "$dir" ls-files --others --ignored --exclude-standard -- \
+      ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env*.example' \
+      ':(exclude,glob)**/.env*.sample' ':(exclude,glob)**/.env*.template' ':(exclude,glob)**/.env*.dist' | sed -n 1,3p | tr '\n' ' ')"
+    [[ -z "$secrets" ]] || reasons+=("file ignorati da salvare: ${secrets% }")
+    status=0
+    pid="$(active_in "$dir")" || status=$?
+    ((status != 0)) || reasons+=("processo attivo $pid")
+    ((status != 2)) || reasons+=("non so se un processo ci lavora: lsof assente o fallito")
     if ((${#reasons[@]})); then
       printf 'TENUTO       %s (%s): %s\n' "$dir" "$branch" "$(IFS=';' && echo "${reasons[*]}")"
     else
@@ -118,12 +159,12 @@ clean() {
     echo "Nessuna modifica fatta: rilancia con --yes per rimuovere i RIMUOVIBILE."
     return 0
   fi
-  for entry in "${removable[@]}"; do
+  for entry in ${removable[@]+"${removable[@]}"}; do
     dir="${entry%|*}"
     branch="${entry##*|}"
     [[ -L "$dir/harness/.tools" ]] && rm "$dir/harness/.tools"
     git -C "$main" worktree remove "$dir"
-    # Already in main (checked above), so deleting the branch loses nothing.
+    # Already in the base branch (checked above), so deleting the branch loses nothing.
     [[ "$branch" == detached ]] || git -C "$main" branch -D "$branch" >/dev/null
     echo "rimosso $dir ($branch)"
   done

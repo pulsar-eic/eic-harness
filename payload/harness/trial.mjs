@@ -5,7 +5,7 @@
 // A case is a prompt with checks on the answer (`expect`) or a small real job: `files` the agent
 // finds, and `check`, a command with files of its own that the agent never sees.
 import { spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -38,6 +38,20 @@ export function judgeTrial(before, after, runs) {
   return before === runs ? 'non serve' : 'non dimostrata';
 }
 
+// What an improvement may touch, and how long that file may become: text that is always in context
+// has a price in every session, so a full file asks for a merge instead of growing.
+export const TARGETS = [
+  { match: /^(?:CLAUDE|AGENTS)\.md$/, limit: 14000 },
+  { match: /^\.claude\/rules\/[a-z0-9-]+\.md$/, limit: 3000 },
+  { match: /^\.(?:claude|agents)\/skills\/[a-z0-9-]+\/(?:SKILL|references\/[a-z0-9-]+)\.md$/, limit: 24000 },
+  { match: /^docs\/(?:project|harness)\/[A-Za-z0-9-]+\.md$/, limit: 24000 },
+];
+const COPIED = [...CONFIG_PATHS, 'docs/project/', 'docs/harness/'];
+// Dependencies are not instructions, and a secret has no business where an agent works.
+const LEFT_OUT = /^(?:\.git|node_modules|\.?venv|__pycache__|\.env(?:\.(?!example$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|jks|keystore))$/;
+// The cases carry the checks that the agent must not see.
+const CASES = 'evals/harness/';
+
 const own = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const inside = (name) => /^[\w@()[\]-][\w@()[\].-]*(?:\/[\w@()[\]-][\w@()[\].-]*)*$/.test(name) && !CONFIG_PATHS.some((item) => name === item || name.startsWith(item.endsWith('/') ? item : `${item}/`));
 const filesOf = (value) => own(value) && Object.keys(value).length > 0 && Object.values(value).every((text) => typeof text === 'string');
@@ -69,11 +83,12 @@ export function caseProblems(value, rule = '') {
   return found;
 }
 
-const must = (cwd, ...args) => {
-  const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', ...args], { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (result.status !== 0) throw new Error(`git ${args[0]}: ${result.stderr.trim().split('\n').at(-1)}`);
+const must = (cwd, ...args) => feed(cwd, undefined, ...args);
+function feed(cwd, input, ...args) {
+  const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=eval', '-c', 'user.email=eval@example.invalid', ...args], { cwd, input, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (result.status !== 0) throw new Error(`git ${args[0]}: ${result.error?.message ?? result.stderr.trim().split('\n').at(-1)}`);
   return result.stdout.trim();
-};
+}
 
 function put(dir, files = {}) {
   for (const [name, text] of Object.entries(files)) {
@@ -82,31 +97,77 @@ function put(dir, files = {}) {
   }
 }
 
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
+
+/** The name of a copy says which process made it: what a killed one left behind can go. */
+function removeCopies(unwanted) {
+  for (const name of readdirSync(os.tmpdir())) {
+    const pid = Number(/^harness-trial-(\d+)-/.exec(name)?.[1]);
+    if (!pid || !unwanted(pid)) continue;
+    try {
+      rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Of another user, or still being written: the next trial tries again.
+    }
+  }
+}
+
+/**
+ * The files a proposal may change that exist now. Git may ignore them, and agents read them anyway; what
+ * else it ignores there (programs, data) stays out. Folders are read one by one, never through a link.
+ */
+function targetFiles(root) {
+  const entries = (dir) => {
+    for (let at = dir; at !== '.'; at = path.posix.dirname(at)) if (!lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isDirectory()) return [];
+    return readdirSync(path.join(root, dir), { withFileTypes: true }).map((item) => ({ name: path.posix.join(dir, item.name), item }));
+  };
+  const skills = ['.claude/skills', '.agents/skills'].flatMap(entries).flatMap(({ name }) => [name, `${name}/references`]);
+  return ['.', '.claude/rules', 'docs/project', 'docs/harness', ...skills]
+    .flatMap(entries)
+    .filter(({ name, item }) => item.isFile() && TARGETS.some(({ match }) => match.test(name)))
+    .map(({ name }) => name);
+}
+
 /** The committed project with the instructions of the working tree, in its own repository. */
 export function copyProject(root, files = {}) {
-  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-trial-')));
+  removeCopies((pid) => !alive(pid));
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), `harness-trial-${process.pid}-`)));
   const dir = path.join(home, 'progetto');
   const drop = () => rmSync(home, { recursive: true, force: true });
   try {
-    must(root, 'clone', '-q', '--shared', root, dir);
+    must(root, 'clone', '-q', '--shared', '-o', 'origin', root, dir);
     must(dir, 'remote', 'remove', 'origin');
-    for (const name of must(dir, 'ls-files', '-z', '--', ...CONFIG_PATHS).split('\0').filter(Boolean)) rmSync(path.join(dir, name), { force: true });
-    for (const name of must(root, 'ls-files', '-coz', '--exclude-standard', '--', ...CONFIG_PATHS).split('\0').filter(Boolean)) {
+    const names = (at, ...args) => must(at, 'ls-files', '-z', ...args).split('\0').filter(Boolean);
+    for (const name of names(dir, '--', ...COPIED)) rmSync(path.join(dir, name), { force: true });
+    const targets = targetFiles(root);
+    for (const name of new Set([...names(root, '-co', '--exclude-standard', '--', ...COPIED), ...targets])) {
+      if (name.startsWith(CASES) || name.split('/').some((part) => LEFT_OUT.test(part))) continue;
       const from = path.join(root, name);
-      if (lstatSync(from, { throwIfNoEntry: false })) cpSync(from, path.join(dir, name), { recursive: true, verbatimSymlinks: true });
+      if (lstatSync(from, { throwIfNoEntry: false })) cpSync(from, path.join(dir, name), { recursive: true, verbatimSymlinks: true, filter: (item) => !LEFT_OUT.test(path.basename(item)) });
     }
     put(dir, files);
     must(dir, 'add', '-A');
+    // In the commit, or the cleaning between two runs would take the ignored ones away.
+    const forced = [...targets, ...Object.keys(files)];
+    if (forced.length) feed(dir, forced.join('\0'), '--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul');
     must(dir, 'commit', '-q', '--allow-empty', '-m', 'copia di prova');
     const base = must(dir, 'rev-parse', 'HEAD');
     // Without programs and graph the hooks would treat the copy as a broken installation, and the
-    // agent would talk about that instead of doing the job. The programs are shared, the graph is not.
+    // agent would talk about that instead of doing the job. The folder of links to the programs is a
+    // copy: what a run adds there stays there.
     const [tools, graph] = ['harness/.tools', 'graphify-out'];
-    if (existsSync(path.join(root, tools))) symlinkSync(realpathSync(path.join(root, tools)), path.join(dir, tools));
-    if (existsSync(path.join(root, graph))) cpSync(path.join(root, graph), path.join(dir, graph), { recursive: true, mode: constants.COPYFILE_FICLONE });
+    if (existsSync(path.join(root, graph))) cpSync(realpathSync(path.join(root, graph)), path.join(dir, graph), { recursive: true, mode: constants.COPYFILE_FICLONE });
     const reset = () => {
       must(dir, 'checkout', '-qf', '--detach', base);
-      must(dir, 'clean', '-qffdx', '-e', tools, '-e', graph);
+      must(dir, 'clean', '-qffdx', '-e', graph);
+      if (existsSync(path.join(root, tools))) cpSync(realpathSync(path.join(root, tools)), path.join(dir, tools), { recursive: true });
       // What the hooks noted in one run must not reach the next.
       for (const name of readdirSync(path.join(dir, '.git'))) if (/^(?:harness|codex)-/.test(name)) rmSync(path.join(dir, '.git', name), { recursive: true, force: true });
     };
@@ -201,13 +262,29 @@ const inWorker = (data) =>
     worker.once('message', resolve);
     worker.once('error', reject);
   });
+
+/** The workers wait for the agent and cannot clean up when someone stops the trial: this thread can. */
+async function stoppable(work) {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const stop = (signal) => {
+    removeCopies((pid) => pid === process.pid);
+    signals.forEach((name) => process.off(name, stop));
+    process.kill(process.pid, signal);
+  };
+  signals.forEach((name) => process.on(name, stop));
+  try {
+    return await work();
+  } finally {
+    signals.forEach((name) => process.off(name, stop));
+  }
+}
 const unmeasured = (why) => new Error(`Prova non misurata: ${why}. Non dice nulla sulla modifica, ripetila.`);
 
 /** `cases`: [{ id, evalCase }]. Two copies at a time, like the trial itself. */
 export async function protect(root, cases, target, before, after) {
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
   const halves = [cases.filter((_, i) => i % 2 === 0), cases.filter((_, i) => i % 2 === 1)].filter((half) => half.length);
-  const results = await Promise.all(halves.map((half) => inWorker({ guard: { root, target, before, after, cases: half, claude } })));
+  const results = await stoppable(() => Promise.all(halves.map((half) => inWorker({ guard: { root, target, before, after, cases: half, claude } }))));
   const broken = results.find((item) => item.broken);
   if (broken) throw unmeasured(broken.broken);
   return { lost: results.flatMap((item) => item.lost), weak: results.flatMap((item) => item.weak) };
@@ -217,7 +294,7 @@ export async function protect(root, cases, target, before, after) {
 export async function trial(root, evalCase, target, before, after, runs) {
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
   const work = (text) => inWorker({ trial: { root, evalCase, runs, claude, files: text === null ? {} : { [target]: text } } });
-  const [old, changed] = await Promise.all([work(before), work(after)]);
+  const [old, changed] = await stoppable(() => Promise.all([work(before), work(after)]));
   const broken = old.broken ?? changed.broken;
   if (broken) throw unmeasured(broken);
   return { ts: new Date().toISOString(), runs, before: old.passed, after: changed.passed, verdict: judgeTrial(old.passed, changed.passed, runs), failures: changed.failures.slice(0, 3) };

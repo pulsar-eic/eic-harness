@@ -15,7 +15,8 @@ const known = command === 'install' ? ['--dry-run', '--force'] : [];
 
 try {
   if (!command || flags.includes('--help')) console.log(USAGE);
-  else if (extra.length || flags.some((flag) => !known.includes(flag))) throw new Stop(USAGE);
+  // An empty folder is a variable that was not set: Git would take the current one.
+  else if (!dir || extra.length || flags.some((flag) => !known.includes(flag))) throw new Stop(USAGE);
   else if (command === 'install') process.exitCode = await install(dir, { force: flags.includes('--force'), dryRun: flags.includes('--dry-run') });
   else if (command === 'doctor') process.exitCode = await doctor(dir);
   else if (command === 'uninstall') process.exitCode = uninstall(dir);

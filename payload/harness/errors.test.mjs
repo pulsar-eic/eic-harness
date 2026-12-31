@@ -113,3 +113,33 @@ test('a torn line does not hide the others, and a log that cannot be written sto
   assert.doesNotThrow(() => recordFound(root, [{ source: 'codex', head, text: 'y' }]));
   assert.ok(existsSync(log));
 });
+
+test('a record written after a torn line is not lost with it', (t) => {
+  const { root, commit } = repo(t);
+  const head = commit('one');
+  const log = path.join(root, '.git/harness-errors.jsonl');
+  writeFileSync(log, '{"kind":"fou');
+  recordFound(root, [{ source: 'codex', head, text: 'x' }]);
+  recordFound(root, [{ source: 'codex', head, text: 'y' }]);
+  assert.deepEqual(readErrors(root).map(({ text }) => text), ['x', 'y']);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /\n\n/);
+});
+
+test('what the verifier finds again after a PASS is open again; a repeated review of an old commit is not', (t) => {
+  const { root, commit } = repo(t);
+  const head = commit('one');
+  const found = { source: 'verifier', key: 's T1', head, text: 'src/a.ts:1 rotto' };
+  recordFound(root, [found]);
+  closeTicket(root, 's T1', head);
+  recordFound(root, [found]);
+  recordFound(root, [found]);
+  assert.deepEqual(readErrors(root).map(({ fix }) => fix), [undefined]);
+  assert.equal(readFileSync(path.join(root, '.git/harness-errors.jsonl'), 'utf8').trim().split('\n').length, 3);
+  closeTicket(root, 's T1', head);
+  assert.deepEqual(readErrors(root).map(({ fix }) => fix), [head]);
+  const review = { source: 'codex', head, text: 'src/a.ts:2 x' };
+  const [id] = recordFound(root, [review]);
+  recordFixed(root, [id], head);
+  recordFound(root, [review]);
+  assert.equal(readErrors(root).at(-1).fix, head);
+});

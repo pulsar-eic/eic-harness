@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 export const CORRECTIONS_LOG = 'harness-corrections.log';
 // Phrases that speak about what the agent did, not any sentence with a "no" in it.
 const SIGNALS = [
-  /\b(?:hai|avete) (?:sbagliato|frainteso|capito male)\b|\be'? sbagliat[oa]\b/,
+  /\b(?:hai|avete) (?:sbagliato|frainteso|capito male)\b/,
   /\bnon (?:e'?|era) (?:quello|questo|cio'?|cosi'?)(?: che (?:ho|avevo|volevo|ti)\b|[.,!]|$)/,
   /\bt[ei] (?:l'|lo )?(?:ho|avevo) (?:gia'? )?(?:detto|chiesto|spiegato)\b/,
   /\bnon (?:dovevi|intendevo|ti avevo chiesto|volevo)\b|\b(?:ancora|di nuovo) (?:una volta )?lo stesso (?:errore|problema)\b/,
@@ -20,6 +20,7 @@ const SIGNALS = [
 const REPLIES = [
   /^(?:(?:no|ma|e|allora|ok|guarda)[\s,.!:]+)*(?:(?:ancora|adesso|ora|cosi') )?non (?:funziona|va (?:bene|ancora))\b[^?]*$/,
   /\b(?:ancora non|continua a non|non) (?:funziona(?:re)? (?:ancora|lo stesso|comunque)|funzionare)\b|\bancora non (?:funziona|va)\b/,
+  /\be'? sbagliat[oa]\b/,
   /\b(?:rifallo|rifalla|rifai (?:tutto|da capo)|rimettil[oa]|rimetti (?:com'era|tutto)|torna (?:a )?com'era)\b/,
   /\bperche' (?:mi )?(?:hai|avete) (?:cambiato|modificato|tolto|cancellato|rimosso|eliminato|aggiunto|riscritto|spostato)\b/,
   /^(?:no[\s,.!]+)?(?:it )?(?:still )?(?:does ?n[o']t|is ?n[o']t) work(?:ing)?\b[^?]*$|\bstill (?:broken|not working|does ?n[o']t work)\b|\b(?:redo it|why did you (?:change|remove|delete|add))\b/,

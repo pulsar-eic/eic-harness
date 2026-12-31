@@ -14,14 +14,20 @@ import { ticketOf } from './metrics.mjs';
 // "Da leggere, non modificare", "Fuori scope": listed to be read, not changed.
 const READ_ONLY_SECTION = /leggere|non modificare|fuori/i;
 
+const TICKET_TITLE = /^\W*T-?\d+[a-z]?\b/;
+
 // Backticked paths of the sections the ticket may change; `path:12-30` keeps only the path.
 export function plannedPaths(filesMd) {
   const planned = [];
-  let readOnly = false;
+  // The level of the read-only heading we are under; its subsections are read-only too.
+  let readOnly = 0;
   for (const line of filesMd.split('\n')) {
-    const heading = /^#{2,}\s+(.*)$/.exec(line);
+    const heading = /^(#{2,})\s+(.*)$/.exec(line);
     if (heading) {
-      readOnly = READ_ONLY_SECTION.test(heading[1]);
+      const [, { length: level }, title] = heading;
+      if (readOnly && level > readOnly) continue;
+      // The title of a ticket says what it does («Leggere le note»), not what may be changed.
+      readOnly = !TICKET_TITLE.test(title) && READ_ONLY_SECTION.test(title) ? level : 0;
       continue;
     }
     if (readOnly) continue;
@@ -37,8 +43,10 @@ const globRegExp = (pattern) =>
   new RegExp(
     `^${pattern
       .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*\//g, '\u0001')
       .replace(/\*\*/g, '\u0000')
       .replace(/\*/g, '[^/]*')
+      .replace(/\u0001/g, '(?:.*/)?')
       .replace(/\u0000/g, '.*')}$`,
   );
 
@@ -89,7 +97,7 @@ function main(argv) {
     console.error(`plan-drift: docs/slices/${slug}/FILES.md not found`);
     return 1;
   }
-  const changed = git(root, ['diff', '--name-only', `${base}`, 'HEAD']).split('\n').filter(Boolean);
+  const changed = git(root, ['diff', '--name-only', '-z', `${base}`, 'HEAD']).split('\0').filter(Boolean);
   let status = 0;
   if (missingRisk(subject, git(root, ['log', '-1', '--format=%b', 'HEAD']))) {
     console.log(`plan-drift: ${ticket.key} has no "Rischio:" line in the commit body.`);
@@ -101,12 +109,12 @@ function main(argv) {
       .split('\n')
       .filter((line) => / test[(:!]/.test(` ${line.slice(41)}`))
       .flatMap((line) =>
-        git(root, ['show', '--name-only', '--format=', line.slice(0, 40)]).split('\n'),
+        git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0'),
       )
       .filter(Boolean);
     // Only what the fix commit itself changed: a wide base also holds the test(...) commit,
     // and its own test file is not a rewrite.
-    const fixFiles = git(root, ['diff', '--name-only', 'HEAD^', 'HEAD']).split('\n').filter(Boolean);
+    const fixFiles = git(root, ['diff', '--name-only', '-z', 'HEAD^', 'HEAD']).split('\0').filter(Boolean);
     const touched = redTestsTouched(fixFiles, redFiles);
     if (touched.length) {
       console.log(`plan-drift: the fix rewrites the red test of ${ticket.key}:`);

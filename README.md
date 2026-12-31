@@ -10,7 +10,7 @@ Funziona con ogni linguaggio. Node.js serve a far girare l'harness, non al tuo p
 
 ## Installazione
 
-Serve macOS o Linux (su Windows, WSL2), Git, Python 3 e Node.js 20 o superiore. Il progetto deve avere almeno un commit.
+Serve macOS o Linux (su Windows, WSL2), Git 2.31 o superiore, Python 3 e Node.js 20 o superiore. Il progetto deve avere almeno un commit.
 
 ```bash
 git clone https://github.com/pulsar-eic/eic-harness.git eic-harness
@@ -85,11 +85,11 @@ Guardie, permessi, verifier e test non possono essere modificati in questo modo.
 |---|---|
 | Programmi | Claude Code e Codex se mancano; Engram, Gentle-AI, Graphify, code-review-graph, uv |
 | Hook Claude | grafo prima della lettura, guardie sui comandi, riconoscimento delle correzioni, controlli di fine turno, lavoro portato in fondo, ripresa della sessione |
-| Hook Git | prima del commit le regole delle guardie sul diff in stage; i due grafi tornano a HEAD dopo commit, merge e cambio ramo. Un tuo `pre-commit` resta: aggiungi `harness/run commit-gate \|\| exit 1` |
+| Hook Git | prima del commit le regole delle guardie sul diff in stage; i due grafi tornano a HEAD dopo commit, merge e cambio ramo. I tuoi hook restano: aggiungi `harness/run commit-gate \|\| exit 1` a `pre-commit` e `harness/refresh-graphs.sh --git-hook` agli altri. Se `core.hooksPath` è fuori dal progetto non ne scrive nessuno |
 | Server MCP | Engram (memoria locale) e Context7 (documentazione) |
 | Plugin Claude | `codex@openai-codex`, `caveman@caveman` |
 | Agenti | 14, con il modello assegnato a ciascuno |
-| Skill | 11 dell'harness, senza legami con uno stack, e 16 di terzi, scaricate dagli autori al commit fissato |
+| Skill | 10 dell'harness, senza legami con uno stack, e 16 di terzi, scaricate dagli autori al commit fissato |
 | Comandi | `harness/run`: locate (da dove partire quando la richiesta non nomina file o funzioni), stack, instructions, propose, doctor, status, next, start, risk, verify, review, metrics e altri |
 
 Il funzionamento quotidiano è in `HARNESS.md`, che trovi nel progetto dopo l'installazione.
@@ -104,8 +104,9 @@ Un progetto installato prima della 4.2 lo aggiorna una volta chi l'ha installato
 
 ## Che cosa succede ai tuoi file
 
-- **Uniti:** `.claude/settings.json`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`. I tuoi valori vincono sempre.
+- **Uniti:** `.claude/settings.json`, `.mcp.json`, `.codex/config.toml`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`. I tuoi valori vincono sempre.
 - **Diversi dai nostri:** l'installatore si ferma prima di scrivere e li elenca. Con `--force` li sostituisce e ne tiene una copia in `.git/harness-install/backup/`.
+- **Con `uninstall`:** toglie solo le nostre voci, conserva ciò che hai scritto tu e rimette al loro posto le copie di `--force`.
 - **Mai:** commit, push o modifiche ai rami.
 
 Fuori dal progetto scrive in `~/.local/share/eic-harness`, aggiunge `~/.local/bin/graphify` se il comando

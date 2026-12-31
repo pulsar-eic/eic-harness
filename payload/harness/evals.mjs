@@ -76,7 +76,7 @@ export function currentEvals(stamp, digest, count) {
 }
 
 export function loadCases(dir) {
-  return readdirSync(dir)
+  return (existsSync(dir) ? readdirSync(dir) : [])
     .filter((file) => file.endsWith('.json'))
     .sort()
     .map((file) => ({

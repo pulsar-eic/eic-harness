@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code WorktreeCreate / WorktreeRemove hook. `claude -w <name>` (and EnterWorktree)
 // create the worktree here instead of with a bare `git worktree add`, so a new session starts in
-// a ready worktree: branch from `main`,
+// a ready worktree: branch from `main` (or the default branch),
 // then harness/worktree.sh setup (node_modules, pinned tools, a graph of its own).
 //
 //   create: stdin {cwd, name}; stdout the worktree path, nothing else
@@ -11,7 +11,16 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const BASE = 'main';
+// `main`, or the default branch of the remote, or what the main checkout is on.
+export function baseOf(cwd) {
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    return result.status === 0 ? result.stdout.trim() : '';
+  };
+  const branch = (name) => git('rev-parse', '--verify', '--quiet', `refs/heads/${name}`) && name;
+  const remote = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD');
+  return branch('main') || (remote && (branch(remote.replace(/^origin\//, '')) || remote)) || git('branch', '--show-current') || 'HEAD';
+}
 
 // Where the worktree goes: Claude's own default, <repo>/.claude/worktrees/<name>.
 export function targetOf(input, mainCheckout) {
@@ -22,12 +31,12 @@ export function targetOf(input, mainCheckout) {
 
 // `git worktree add` arguments: the branch Claude chose (`-b <branch>` in its own args) or
 // worktree-<dir>, Claude's default name; an existing branch is resumed rather than recreated.
-export function addArgs(target, { git_worktree_args: args = [] }, branchExists) {
+export function addArgs(target, { git_worktree_args: args = [] }, branchExists, base = 'main') {
   const flag = args.findIndex((arg) => arg === '-b' || arg === '-B');
   const branch = flag >= 0 ? args[flag + 1] : `worktree-${path.basename(target)}`;
   return branchExists(branch)
     ? ['worktree', 'add', target, branch]
-    : ['worktree', 'add', '-b', branch, target, BASE];
+    : ['worktree', 'add', '-b', branch, target, base];
 }
 
 function run(command, args, cwd) {
@@ -70,7 +79,7 @@ function main() {
       }).status === 0;
     // `claude -w <name>` again on a kept worktree resumes it.
     if (!existsSync(path.join(target, '.git'))) {
-      run('git', addArgs(target, input, branchExists), mainCheckout);
+      run('git', addArgs(target, input, branchExists, baseOf(mainCheckout)), mainCheckout);
     }
     run(path.join(mainCheckout, 'harness/worktree.sh'), ['setup', target], mainCheckout);
     process.stdout.write(`${target}\n`);

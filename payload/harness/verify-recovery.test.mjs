@@ -157,3 +157,30 @@ test('expired, failed and malformed reviews never resume', async (t) => {
   ])
     assert.equal(read(checks), undefined);
 });
+
+test('a proof may be copied without the frame pytest draws around it', () => {
+  const run = (proof) => verifier.evaluateRun(
+    [
+      { type: 'assistant', message: { model: 'claude-sonnet-fixture', content: [{ type: 'tool_use', name: 'Bash', id: '1', input: { command: 'pytest' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '===== 3 passed in 0.10s =====' }] } },
+      { type: 'result', subtype: 'success', is_error: false, result: `PASS T1 abc | ${proof}` },
+    ],
+    'sonnet', 'T1', 'abc',
+  ).verdict;
+  assert.equal(run('3 passed in 0.10s'), 'PASS');
+  assert.equal(run('===== 3 passed in 0.10s ====='), 'PASS');
+  assert.equal(run('4 passed in 0.10s'), 'NOT CHECKED');
+});
+
+test('a change to what counts as proof asks for a new review', async (t) => {
+  const { reviewKey } = await import('./verify-recovery.mjs');
+  const cwd = mkdtempSync(path.join(tmpdir(), 'harness-key-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'harness'));
+  const key = () => reviewKey(cwd, 'demo', 'T1', 'abc', { level: 'sensitive', scopeHash: 'x' });
+  for (const name of ['test-runners', 'stack']) {
+    const before = key();
+    writeFileSync(path.join(cwd, `harness/${name}.mjs`), '// changed');
+    assert.notEqual(key(), before, name);
+  }
+});

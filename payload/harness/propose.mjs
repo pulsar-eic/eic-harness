@@ -14,27 +14,20 @@
 // ticket carries them by mistake.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { appendRecord } from './errors.mjs';
 import { MARKS } from './instructions.mjs';
 import { CONFIG_FILE, projectConfig } from './project.mjs';
-import { MAX_RUNS, MIN_RUNS, caseProblems, protect, trial } from './trial.mjs';
+import { MAX_RUNS, MIN_RUNS, TARGETS, caseProblems, protect, trial } from './trial.mjs';
 import { unsafe } from './unsafe-text.mjs';
 
 const DAY_MS = 86400000;
 export const STALE_DAYS = 60;
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
-// What an improvement may touch, and how long that file may become: text that is always in context
-// has a price in every session, so a full file asks for a merge instead of growing.
-export const TARGETS = [
-  { match: /^(?:CLAUDE|AGENTS)\.md$/, limit: 14000 },
-  { match: /^\.claude\/rules\/[a-z0-9-]+\.md$/, limit: 3000 },
-  { match: /^\.(?:claude|agents)\/skills\/[a-z0-9-]+\/(?:SKILL|references\/[a-z0-9-]+)\.md$/, limit: 24000 },
-  { match: /^docs\/(?:project|harness)\/[A-Za-z0-9-]+\.md$/, limit: 24000 },
-];
 const MANAGED = [['<!-- HARNESS:START -->', '<!-- HARNESS:END -->'], MARKS];
 // Dates, commits and ticket numbers tell a story; a rule says what to do next time.
 const LOG_LIKE = /\b[0-9a-f]{40}\b|\bT\d+[a-z]?\b.*\bT\d+[a-z]?\b/;
@@ -57,12 +50,17 @@ function current(root, target) {
     if (lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${at} è un collegamento: non lo modifico.`);
   }
   const file = path.join(root, target);
-  return existsSync(file) ? readFileSync(file, 'utf8') : null;
+  if (!existsSync(file)) return null;
+  const bytes = readFileSync(file);
+  const text = bytes.toString('utf8');
+  // Written back, every byte that is not UTF-8 would be lost.
+  if (!Buffer.from(text).equals(bytes)) throw new Error(`${target} non è testo UTF-8: convertilo prima di modificarlo.`);
+  return text;
 }
 
 export function changed(before, { old, new: text }) {
   if (!old) {
-    if (before !== null) throw new Error('Il file esiste: indica in «old» il testo da sostituire.');
+    if (before) throw new Error('Il file esiste: indica in «old» il testo da sostituire.');
     return text;
   }
   if (before === null || before.split(old).length !== 2) throw new Error('«old» deve comparire una sola volta nel file.');
@@ -84,9 +82,10 @@ export function problems(root, proposal) {
   found.push(...unsafe(text).map((name) => `testo rifiutato: ${name}`));
   if (LOG_LIKE.test(text)) found.push('scrivi la regola, non la cronaca: togli commit e numeri di ticket');
   if (proposal.case !== undefined) found.push(...caseProblems(proposal.case, text));
+  let before = null;
   let after = null;
   try {
-    const before = current(root, target);
+    before = current(root, target);
     after = changed(before, { old, new: text });
     for (const [open, close] of MANAGED) {
       const block = (value) => (value?.includes(open) ? value.slice(value.indexOf(open), value.indexOf(close)) : '');
@@ -95,7 +94,7 @@ export function problems(root, proposal) {
   } catch (error) {
     found.push(error.message);
   }
-  if (after !== null && after.length > rule.limit) found.push(`${target} diventerebbe di ${after.length} caratteri, il limite è ${rule.limit}: unisci o togli voci nella stessa proposta`);
+  if (after !== null && after.length > rule.limit && after.length >= (before?.length ?? 0)) found.push(`${target} diventerebbe di ${after.length} caratteri, il limite è ${rule.limit}: unisci o togli voci nella stessa proposta`);
   if (/SKILL\.md$/.test(target) && after !== null && !/^---\r?\nname: [a-z0-9-]+\r?\ndescription: \S[^\n]*\r?\n/.test(after)) found.push('una skill comincia con name e description');
   return found;
 }
@@ -125,10 +124,19 @@ function find(root, id) {
 
 const readLedger = (root) => {
   const { ledger } = places(root);
-  return existsSync(ledger) ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  return (existsSync(ledger) ? readFileSync(ledger, 'utf8') : '').split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line)].filter(Boolean);
+    } catch {
+      return []; // A torn line must not take the way back from the others.
+    }
+  });
 };
 // Written before the file: without a record there is no change, because there would be no way back.
-const record = (root, entry) => appendFileSync(places(root).ledger, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+const record = (root, entry) => {
+  const { ledger } = places(root);
+  appendRecord(ledger, `${JSON.stringify(entry)}\n`);
+};
 
 const caseFile = (id) => `evals/harness/proposta-${id}.json`;
 const score = ({ before, after, runs, verdict, lost = [], weak = [], protected: safe = [] }) =>
@@ -145,7 +153,8 @@ function approvedCases(root) {
     const id = /^proposta-([0-9a-f]{8})\.json$/.exec(name)?.[1];
     if (!id) return [];
     const evalCase = readJson(path.join(dir, name), null);
-    const found = caseProblems(evalCase);
+    // `source` is the reason in the words of its author: no agent reads it as an instruction.
+    const found = caseProblems(evalCase && { ...evalCase, source: undefined });
     if (found.length) throw new Error(`evals/harness/${name} non si può riprovare: ${found.join('; ')}`);
     return [{ id, evalCase }];
   });
@@ -172,6 +181,8 @@ export async function tryOut(root, id, runs = MIN_RUNS) {
     Object.assign(result, await protect(root, cases, proposal.target, before, after), { protected: cases.map((item) => item.id) });
     if (result.lost.length) result.verdict = 'rompe';
   }
+  // It takes minutes, and meanwhile the user may have decided.
+  if (list(root).find((item) => item.id === id)?.created !== proposal.created) throw new Error(`${id} è stata decisa o registrata di nuovo durante la prova: questo risultato non vale.`);
   writeFileSync(path.join(places(root).dir, `${id}.json`), `${JSON.stringify({ ...proposal, trial: result }, null, 1)}\n`, { mode: 0o600 });
   return result;
 }
@@ -212,10 +223,10 @@ export function reject(root, id, now = new Date()) {
 
 export function rollback(root, id, now = new Date()) {
   const entries = readLedger(root).filter((entry) => entry.id === id && entry.action !== 'reject');
-  const last = entries.at(-1);
-  if (last?.action !== 'approve') throw new Error(`Nessuna modifica attiva con id ${id}.`);
-  const text = current(root, last.target);
-  if (text === null || sha(text) !== last.hash) throw new Error(`${last.target} è stato modificato dopo: annulla a mano con Git.`);
+  // The ledger is one for all the worktrees, the file is not: the text says whether it is active here.
+  const text = entries.length ? current(root, entries[0].target) : null;
+  const last = entries.findLast((entry) => entry.action === 'approve' && text !== null && entry.hash === sha(text));
+  if (!last) throw new Error(entries.at(-1)?.action === 'approve' ? `${entries[0].target} è stato modificato dopo: annulla a mano con Git.` : `Nessuna modifica attiva con id ${id}.`);
   record(root, { ts: now.toISOString(), action: 'rollback', id, target: last.target });
   if (last.before === null) rmSync(path.join(root, last.target));
   else writeFileSync(path.join(root, last.target), last.before);

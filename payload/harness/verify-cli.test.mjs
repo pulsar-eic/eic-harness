@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { continuity } from './continuity.mjs';
+import { findingHint, recordBlock, reviewScope } from './review-findings.mjs';
+import { verify } from './verify.mjs';
+
 test('isolated CLI with simulated provider runs real tests, verifies and resumes after compact', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'harness-loop-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -169,4 +173,73 @@ for(const e of [
   assert.equal(verify(cwd, args, provider).evidence.checks[0].reused, undefined);
   git('commit', '--allow-empty', '-qm', 'new head');
   assert.equal(verify(cwd, args, provider).evidence.checks[0].reused, undefined);
+});
+
+test('a ticket is verified by the same commits and types that call it done', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'harness-tags-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+  const write = (name, body) => writeFileSync(path.join(cwd, name), body);
+  git('init', '-qb', 'wt/demo');
+  mkdirSync(path.join(cwd, 'docs/slices/demo'), { recursive: true });
+  for (const [name, body] of Object.entries({ TICKETS: '## T-1 — uno\nTipo: web, dati\n\n## T2 — due\nTipo: web', FILES: 'a.md', EXIT: 'x', MAP: 'x' })) write(`docs/slices/demo/${name}.md`, body);
+  git('add', '-A');
+  git('commit', '-qm', 'plan');
+  const commit = (file, subject) => {
+    write(file, subject);
+    git('add', '-A');
+    git('commit', '-qm', subject);
+  };
+  commit('a.md', 'feat: a (demo T-1)');
+  commit('b.md', 'feat: b (demo T2) (#12)');
+  const agents = (ticket) => {
+    const seen = [];
+    verify(cwd, ['demo', ticket], (agent) => {
+      seen.push(agent);
+      const model = agent === 'security-reviewer' ? 'opus' : 'sonnet';
+      return [
+        { type: 'assistant', message: { model: `claude-${model}-fixture`, content: [{ type: 'tool_use', name: 'Bash', id: '1', input: { command: 'node --test harness/demo.test.mjs' } }] } },
+        { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '# tests 3\n# pass 3\n# fail 0' }] } },
+        { type: 'result', subtype: 'success', is_error: false, result: `PASS ${ticket} ${git('rev-parse', 'HEAD')} | # pass 3` },
+      ];
+    });
+    return seen;
+  };
+  assert.deepEqual(agents('T1'), ['security-reviewer', 'security-verifier'], 'the second type is the sensitive one');
+  assert.deepEqual(agents('T2'), ['verifier']);
+  git('revert', '--no-edit', 'HEAD');
+  assert.throws(() => agents('T2'), /Commit del ticket assente/);
+});
+
+test('a finding written after a torn line is kept, and the torn line is still reported', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'harness-findings-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-qb', 'wt/demo'], { cwd });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'one', '--allow-empty'], { cwd });
+  const scope = reviewScope(cwd);
+  writeFileSync(scope.file, '{"kind":"block","id":"x');
+  recordBlock(scope, '- a.mjs:1 perde il totale');
+  const hint = findingHint(cwd);
+  assert.match(hint, /illeggibile in parte/);
+  assert.match(hint, /perde il totale/);
+});
+
+test('a history of many thousand commits does not stop the commands that look for a ticket', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'harness-long-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-qb', 'wt/demo'], { cwd });
+  const files = Object.entries({ TICKETS: '## T1 — uno\n\n## T2 — due', FILES: 'a.md', EXIT: 'x', MAP: 'Stato: pronta' }).map(([name, body]) => `M 100644 inline docs/slices/demo/${name}.md\ndata ${Buffer.byteLength(body)}\n${body}\n`).join('');
+  const subject = `chore: ${'x'.repeat(200)}`;
+  const commit = (message, extra = '') => `commit refs/heads/wt/demo\ncommitter t <t@example.invalid> 1700000000 +0000\ndata ${Buffer.byteLength(message)}\n${message}\n${extra}`;
+  const input = commit('feat: a (demo T1)', files) + commit(subject).repeat(4500);
+  execFileSync('git', ['fast-import', '--quiet'], { cwd, input });
+  execFileSync('git', ['reset', '-q', '--hard'], { cwd });
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
+  assert.ok(git('log', '--format=%H%x1f%P%x1f%ct%x1f%s').length > 1 << 20);
+  const seen = [];
+  verify(cwd, ['demo', 'T1'], (agent) => (seen.push(agent), []));
+  assert.deepEqual(seen, ['verifier']);
+  assert.match(continuity(cwd, 'demo'), /PASS mancante o superato: T1/);
+  const work = spawnSync(process.execPath, [fileURLToPath(new URL('./work.mjs', import.meta.url)), 'start', 'demo'], { cwd, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: 'lunga' } });
+  assert.doesNotMatch(work.stderr, /ENOBUFS/);
 });

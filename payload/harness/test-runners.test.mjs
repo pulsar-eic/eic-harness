@@ -48,3 +48,9 @@ test('gradle: a green build does not hide failed or skipped tests in its own cou
   assert.equal(read('There were failing tests. See the report at: x'), 0);
   assert.equal(read(''), 1);
 });
+
+test('nextest: its zero counts do not void a green run', () => {
+  const read = (end) => summaries(`     Summary [   0.012s] 3 tests run: 3 passed${end}`, 'cargo nextest run').length;
+  for (const end of ['', ', 0 skipped', ' (1 slow), 0 skipped']) assert.equal(read(end), 1, end);
+  for (const end of [', 1 skipped', ', 10 skipped', ', 1 failed, 0 skipped', ', 1 timed out, 0 skipped']) assert.equal(read(end), 0, end);
+});

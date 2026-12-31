@@ -1,6 +1,6 @@
 ---
 name: implementa
-description: Implement a planned effort of this project. Use when the user says "implementa", "avvia implementazione", "wayfinder N", "slice <slug>", "implementa il prossimo ticket della slice <slug>", "riprendi il lavoro", "continua il ticket", "ticket T-n" or asks to build what Wayfinder or plan mode produced, whether Codex or Claude planned it.
+description: Implement a planned effort of this project. Use when the user says "implementa", "avvia implementazione", "wayfinder N", "slice <slug>", "implementa il prossimo ticket della slice <slug>", "riprendi il lavoro", "continua il ticket", "ticket T1" or asks to build what Wayfinder or plan mode produced, whether Codex or Claude planned it.
 ---
 
 # Implementa
@@ -22,7 +22,8 @@ Claude Code aperto direttamente continua qui con il loop normale.
 Se HARNESS_RUN_TICKET è impostato sei il worker del coordinatore già attivo.
 Rispetta HARNESS_RUN_SLUG e il solo ticket assegnato. In REVIEWING con PASS valido
 verifica cosa manca della review prima di agire. Non ripetere il verifier.
-Fermati su BLOCK, prove mancanti o permessi insufficienti. Dopo la review e
+Fermati su BLOCK, prove mancanti, permessi insufficienti o una decisione che
+manca: riportala, `harness/run work ask` qui non funziona. Dopo la review e
 le verifiche registra `harness/run checkpoint COMPLETED <Tn>` e restituisci
 il controllo. Non lanciare harness/run start, altri ticket o la chiusura della slice.
 
@@ -78,7 +79,7 @@ di fine turno ti rimanda al lavoro finché ogni ticket ha commit, PASS e review.
   checkout principale `git switch -c wt/<slug> main` (o `git switch wt/<slug>` se
   esiste); se la slice ha già un worktree, lavora lì. A fine slice ricorda
   all'utente `git switch main` prima di ogni deploy.
-- `mem_current_project`, `mem_context`, `mem_search "<slug> T-n"`.
+- `mem_current_project`, `mem_context`, `mem_search "<slug> T1"`.
 - Leggi `intent.md` (il problema dell'utente), `MAP.md` (Tipo, Cosa esiste
   oggi, Rischi), il ticket in `TICKETS.md`, `FILES.md` ed `EXIT.md`.
 - Un prompt a un subagent (o a Codex) si scrive nel formato `<task>` della skill
@@ -105,7 +106,7 @@ risposta va anche nel corpo del commit di codice come riga `Rischio: …`:
 ## 4. Per tipo
 
 - **regressione**: primo commit `test(...)` con il test rosso che riproduce il
-  difetto, tag `(slug T-n)`, e la prova che fallisce per il motivo atteso. Poi
+  difetto, tag `(<slug> T1)`, e la prova che fallisce per il motivo atteso. Poi
   il `fix(...)` senza modificare quel test: `harness/run risk` lo controlla.
 - **sostituzione**: nello stesso effort sparisce il modulo vecchio; nessuna
   implementazione parallela.
@@ -124,7 +125,7 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 2. UI: verifica su superficie vera (browser, build di produzione su una porta privata), screenshot,
    confronto con il design system o con l'esistente, due o tre giri.
 3. Semplifica una volta; commit convenzionale con `(<slug> T1)` in fondo al
-   soggetto, solo i path del ticket (`git commit -F - -- <path>`).
+   soggetto, solo i path del ticket (`git add -- <file nuovi>`, poi `git commit -F - -- <path>`).
 4. `harness/run risk`: file fuori da `FILES.md`, test rosso toccato, funzioni
    senza test. Correggi o motiva.
 5. Esegui `harness/run verify <slug> <Tn>` sul commit. Aggiungi `--security`
@@ -135,8 +136,10 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
    soluzione di prima e gli errori rimasti vanno all'utente.
 6. Una review Codex secondo `REVIEW.md` per lavoro Claude, prima del ticket
    successivo: `harness/run review --commit <sha>` (può durare minuti: timeout
-   lungo o background). Mai autoreview. Una sola remediation. Per ogni errore
-   corretto `harness/run errors lesson <id>`. Salva solo il contesto durevole in Engram.
+   lungo o background). Mai autoreview. Una sola remediation, in un commit nuovo
+   `fix: … (<slug> T1)`, mai `--amend`, e di nuovo `harness/run verify`; poi
+   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto e
+   `harness/run errors lesson <id>` per ogni errore corretto, anche del verifier. Salva solo il contesto durevole in Engram.
 7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket
    esegui `harness/run intent <slug>`: un verifier separato rilegge le parole dell'utente e dice, punto
    per punto, se «Esito voluto» è risolto. Un punto aperto che sta nel piano si corregge e si riprova; uno

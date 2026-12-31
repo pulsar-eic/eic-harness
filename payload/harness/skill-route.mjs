@@ -1,6 +1,6 @@
 // Explicit scope only. Never infer a ticket from unrelated local edits.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -124,13 +124,36 @@ export function record(input) {
   return { day: new Date().toISOString().slice(0, 10), session, skill };
 }
 
+const LOG = 'harness-skills.jsonl';
+/** Earlier versions wrote in the git directory of each worktree, which goes away with the worktree. */
+function gather(common) {
+  const worktrees = path.join(common, 'worktrees');
+  for (const name of existsSync(worktrees) ? readdirSync(worktrees) : []) {
+    const old = path.join(worktrees, name, LOG);
+    if (!existsSync(old)) continue;
+    try {
+      // Renamed first: of two sessions that find it, one takes it.
+      const taken = `${old}.${process.pid}`;
+      renameSync(old, taken);
+      appendFileSync(path.join(common, LOG), `${readFileSync(taken, 'utf8').trimEnd()}\n`, { mode: 0o600 });
+      rmSync(taken);
+    } catch {
+      // Taken by another session.
+    }
+  }
+}
+
 function main(args) {
   const git = (...argv) => execFileSync('git', argv, { encoding: 'utf8' }).trim();
-  const log = path.resolve(git('rev-parse', '--git-dir'), 'harness-skills.jsonl');
+  const common = path.resolve(git('rev-parse', '--git-common-dir'));
+  const log = path.join(common, LOG);
   if (args[0] === '--hook') {
     const entry = record(JSON.parse(readFileSync(0, 'utf8')));
-    if (entry) appendFileSync(log, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    if (!entry) return;
+    gather(common);
+    appendFileSync(log, JSON.stringify(entry) + '\n', { mode: 0o600 });
   } else if (args[0] === '--usage') {
+    gather(common);
     const totals = new Map();
     for (const line of (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n')) {
       try {
@@ -140,7 +163,7 @@ function main(args) {
         /* Partial record. */
       }
     }
-    console.log('Chiamate Skill osservate in questo worktree, esclusi i precaricamenti');
+    console.log('Chiamate Skill osservate in tutti i worktree, esclusi i precaricamenti');
     console.table(Object.fromEntries(totals));
   } else {
     const { skills, guides } = route(args);
@@ -152,4 +175,4 @@ function main(args) {
     console.log('Sezioni di docs/harness/CONTINUITA.md:', guides.join(', ') || 'nessuna');
   }
 }
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main(process.argv.slice(2));

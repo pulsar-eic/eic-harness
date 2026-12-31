@@ -7,16 +7,25 @@
 // A failure of the gate itself lets the commit go and says so, as every gate of the harness does.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { checkConfigEdit, checkRls, isSecretHome, logBlock, secretIn, secretProblem } from './guard-hook.mjs';
+import { checkConfigEdit, checkRls, isConfigFile, isSecretHome, logBlock, secretIn, secretProblem } from './guard-hook.mjs';
 import { projectConfig } from './project.mjs';
-import { TEST_PATH, testIntegrityProblem } from './test-integrity.mjs';
+import { TEST_PATH, isGateFile, testIntegrityProblem } from './test-integrity.mjs';
 
 const MIGRATION = /(^|\/)migrations\/(?:[^/]+\/)*[^/]+\.sql$/;
 const OVERRIDE = /harness-allow-/;
+
+// Files whose rules look at the whole text: tests, gates and the lint configuration.
+const judgesWhole = (file) => isGateFile(file) || isConfigFile(file);
+
+/** The other sides of a merge that waits for its commit. */
+function mergeHeads(root, git) {
+  const file = path.resolve(root, git('rev-parse', '--git-path', 'MERGE_HEAD').trim());
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+}
 
 /** Path -> added hunks, from `git diff -U1`. An override on the line above a hunk stays with it. */
 export function stagedHunks(diff) {
@@ -54,7 +63,7 @@ export function stagedHunks(diff) {
   return files;
 }
 
-/** What the staged changes break, one line each. */
+/** What the staged changes break, one line each. A merge answers only for what neither side had. */
 export function stagedProblems(root) {
   const git = (...args) => {
     const result = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 256 << 20 });
@@ -62,7 +71,18 @@ export function stagedProblems(root) {
     return result.stdout;
   };
   const ok = (...args) => spawnSync('git', args, { cwd: root }).status === 0;
-  const diff = git('diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '-U1', '--src-prefix=', '--dst-prefix=');
+  const show = (spec) => {
+    const result = spawnSync('git', ['show', spec], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+    return result.status === 0 ? result.stdout : '';
+  };
+  const sides = ok('rev-parse', '-q', '--verify', 'HEAD') ? ['HEAD', ...mergeHeads(root, git)] : [];
+  const hunksFrom = (side) => stagedHunks(git('diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '-U1', '--src-prefix=', '--dst-prefix=', ...side));
+  const [staged, ...fromOthers] = sides.length ? sides.map((side) => hunksFrom([side])) : [hunksFrom([])];
+  // A moved file is compared with itself under its old name.
+  const moved = sides.map((side) => {
+    const names = git('diff', '--cached', '-M', '--diff-filter=R', '--name-status', '-z', side).split('\0');
+    return new Map(names.flatMap((_, i) => (i % 3 === 0 && names[i + 2] ? [[names[i + 2], names[i + 1]]] : [])));
+  });
   const names = git('diff', '--cached', '--no-renames', '--name-status', '-z').split('\0');
   const { tenantColumn } = projectConfig(root);
   const released = ok('rev-parse', '-q', '--verify', 'refs/heads/main') ? 'main' : 'HEAD';
@@ -82,12 +102,22 @@ export function stagedProblems(root) {
       found.push({ file, reason: `${file} e' una migration gia' in ${released}: non si modifica ne' si cancella. Crea una nuova migration in avanti.` });
     }
   }
-  for (const [file, hunks] of stagedHunks(diff)) {
-    let reason = null;
+  const secret = (file, hunks = []) => {
     for (const hunk of hunks) {
       const key = isSecretHome(file) && !TEST_PATH.test(file) ? secretIn(hunk) : null;
-      reason ??= key ? `${file}: ${key} in un file che non va committato. Toglilo con git rm --cached e aggiungilo a .gitignore.` : null;
-      reason ??= secretProblem(file, hunk) ?? checkConfigEdit(file, hunk) ?? testIntegrityProblem(file, hunk);
+      const reason = key ? `${file}: ${key} in un file che non va committato. Toglilo con git rm --cached e aggiungilo a .gitignore.` : secretProblem(file, hunk);
+      if (reason) return reason;
+    }
+    return null;
+  };
+  for (const [file, hunks] of staged) {
+    if (!hunks.length || fromOthers.some((other) => !other.get(file)?.length)) continue;
+    let reason = fromOthers.every((other) => secret(file, other.get(file))) ? secret(file, hunks) : null;
+    if (!reason && judgesWhole(file)) {
+      const now = show(`:${file}`);
+      // The old text is read only when the new one has something to answer for.
+      const problem = (before) => checkConfigEdit(file, now, before) ?? testIntegrityProblem(file, now, before);
+      if (problem('')) reason = problem(sides.map((side, i) => show(`${side}:${moved[i].get(file) ?? file}`)));
     }
     if (!reason && tenantColumn && MIGRATION.test(file)) reason = checkRls(file, hunks, git('show', `:${file}`), tenantColumn);
     if (reason && !pristine(file)) found.push({ file, reason });

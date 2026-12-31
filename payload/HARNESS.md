@@ -5,7 +5,7 @@ Contratto operativo del progetto. `CLAUDE.md` e `AGENTS.md` portano le regole co
 ## Ruoli
 
 - **Planner** (Claude Code, o Codex in Plan mode): intent, censimento, mappa, ticket. Non scrive prodotto.
-- **Claude Code**: un ticket alla volta, una slice verticale, un commit convenzionale con `(<slug> T-n)` in fondo al soggetto.
+- **Claude Code**: un ticket alla volta, una slice verticale, un commit convenzionale con `(<slug> T1)` in fondo al soggetto.
 - **Verifier** (`harness/run verify`): processo Claude separato, contesto pulito. Solo lui registra il PASS.
 - **Codex**: una review per commit, secondo `REVIEW.md`. Il secondo giudizio e' umano.
 

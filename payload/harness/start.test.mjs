@@ -3,7 +3,7 @@ import { lock } from './run-lock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -185,5 +185,55 @@ test('coordinator and direct verifier cannot overlap independently', (t) => {
     assert.match(r.stderr, /Coordinatore attivo/);
   } finally {
     end();
+  }
+});
+
+test('a verified ticket whose review was not declared over comes before the next one', (t) => {
+  const { cwd, git, run } = fixture(t);
+  const phase = (name) => execFileSync(process.execPath, [cli('checkpoint'), name, 'T1'], { cwd });
+  git('commit', '-q', '--allow-empty', '-m', 'feat: x (demo T1)');
+  phase('VERIFYING');
+  assert.match(run('--status').stdout, /Passo operativo VERIFYING T1/);
+  writeFileSync(path.join(cwd, '.git/harness-verifier.log'), JSON.stringify({ key: 'demo T1', head: git('rev-parse', 'HEAD'), verdict: 'PASS' }));
+  assert.match(run('--status').stdout, /Passo operativo REVIEWING T1/);
+  // A later commit, and the hook that rewrites the checkpoint, do not lose it.
+  git('commit', '-q', '--allow-empty', '-m', 'docs: resume');
+  execFileSync(process.execPath, [cli('checkpoint'), '--hook'], { cwd, input: JSON.stringify({ cwd, hook_event_name: 'Stop' }) });
+  assert.match(run('--status').stdout, /Passo operativo REVIEWING T1/);
+  phase('COMPLETED');
+  assert.match(run('--status').stdout, /Passo operativo IMPLEMENTING T2/);
+});
+
+test('a review already recorded, or a later ticket already reviewed, ends a forgotten checkpoint', (t) => {
+  for (const reviewed of ['T1', 'T2']) {
+    const { cwd, git, run, write, base } = fixture(t);
+    write(base + 'TICKETS.md', '## T1 — First\n## T2 — Second\nBloccato da: T1\n## T3 — Third\nBloccato da: T2');
+    git('commit', '-qam', 'plan');
+    const node = (args, input) => execFileSync(process.execPath, args, { cwd, input });
+    const hook = () => node([cli('checkpoint'), '--hook'], JSON.stringify({ cwd, hook_event_name: 'Stop' }));
+    const deliver = (id) => {
+      git('commit', '-q', '--allow-empty', '-m', `feat: x (demo ${id})`);
+      const head = git('rev-parse', 'HEAD');
+      appendFileSync(path.join(cwd, '.git/harness-verifier.log'), JSON.stringify({ key: 'demo ' + id, head, verdict: 'PASS' }) + '\n');
+      return head;
+    };
+    const review = (sha) => appendFileSync(path.join(cwd, '.git/codex-review-recovered.log'), `${new Date().toISOString()} ${git('rev-parse', sha + '^')}..${sha} exit 0\n`);
+    const first = deliver('T1');
+    node([cli('checkpoint'), 'VERIFYING', 'T1']);
+    assert.match(run('--status').stdout, /REVIEWING T1/);
+    if (reviewed === 'T1') {
+      review(first);
+      assert.match(run('--status').stdout, /IMPLEMENTING T2/, 'same HEAD');
+    }
+    node([cli('checkpoint'), 'REVIEWING', 'T1']);
+    const second = deliver('T2');
+    hook();
+    if (reviewed === 'T2') {
+      assert.match(run('--status').stdout, /REVIEWING T1/);
+      review(second);
+    }
+    const status = run('--status').stdout;
+    assert.match(status, /IMPLEMENTING T3/, reviewed);
+    assert.match(status, /Candidato T3/, reviewed);
   }
 });

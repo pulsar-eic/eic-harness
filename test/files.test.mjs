@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dropNotebook, uninstall } from '../lib/commands.mjs';
-import { conflicts, dropBlock, installState, mergeJson, mergedFiles, ownedFiles, projectOf, putBlock, readState, seedFiles, slugOf, trackedText, walk, write, writeState } from '../lib/files.mjs';
+import { clashText, dropNotebook, uninstall } from '../lib/commands.mjs';
+import { MERGED, conflicts, dropBlock, installState, mergeJson, mergedFiles, obstacles, ownedFiles, projectOf, putBlock, readState, seedFiles, slugOf, trackedText, userTexts, walk, write, writeState } from '../lib/files.mjs';
 import { download, pluginHere, prerequisites } from '../lib/tools.mjs';
 import { PACKAGE_ROOT, sha256 } from '../lib/util.mjs';
 
@@ -30,6 +30,22 @@ const emptySkills = (dir) => {
   return path.join(dir, 'skills');
 };
 
+const read = (dir, rel) => readFileSync(path.join(dir, rel), 'utf8');
+const json = (dir, rel) => JSON.parse(read(dir, rel));
+// The part of install() that touches merged files, without programs and downloads.
+function merge(dir) {
+  const state = installState(dir);
+  const merged = mergedFiles(dir, project, state);
+  const owned = Object.fromEntries([...ownedFiles(emptySkills(path.join(dir, '.git')), project)].map(([rel, { data }]) => [rel, sha256(data)]));
+  writeState(dir, { version: '9', owned, seeds: [], replaced: state.replaced, made: state.made, merged: userTexts(dir, project, state, Object.keys(owned)) });
+  for (const [rel, text] of merged) write(dir, rel, text);
+  write(dir, 'harness/installed.json', trackedText('9', project, {}));
+}
+// The state 4.5 to 4.6.1 left: the text before the first installation, and the hash of now.
+function oldState(dir, before) {
+  const merged = Object.fromEntries(MERGED.map((rel) => [rel, { before: before[rel] ?? null, hash: existsSync(path.join(dir, rel)) ? sha256(read(dir, rel)) : null }]));
+  writeState(dir, { version: '4.6.1', owned: {}, merged, seeds: [] });
+}
 test('merging keeps the values of the project and adds only what is missing', () => {
   const merged = mergeJson({ model: 'opus', list: ['a'], deep: { x: false } }, { model: 'fable', list: ['a', 'b'], deep: { x: true, y: 1 } });
   assert.deepEqual(merged, { model: 'opus', list: ['a', 'b'], deep: { x: false, y: 1 } });
@@ -90,6 +106,249 @@ test('a clone keeps the name of the project and tells our previous files from ch
   assert.equal(readState(dir).version, undefined);
   write(dir, 'harness/installed.json', '{ rotto');
   assert.deepEqual(installState(dir).owned, {});
+});
+
+test('what the user wrote between two installations survives the uninstall', (t) => {
+  for (const old of [false, true]) {
+    const dir = repo(t);
+    const first = { 'CLAUDE.md': 'Le mie regole\n', '.gitignore': 'node_modules\n', '.claude/settings.json': '{"permissions":{"allow":["Bash(make:*)","Bash(git log:*)"]}}\n' };
+    for (const [rel, text] of Object.entries(first)) write(dir, rel, text);
+    merge(dir);
+    write(dir, 'CLAUDE.md', `${read(dir, 'CLAUDE.md')}\nAggiunta\n`);
+    write(dir, 'AGENTS.md', `${read(dir, 'AGENTS.md')}\nSolo Codex\n`);
+    write(dir, '.gitignore', `${read(dir, '.gitignore')}\n.env\n`);
+    write(dir, '.codex/config.toml', `${read(dir, '.codex/config.toml').replace('model_reasoning_effort = "medium"', 'model_reasoning_effort = "high"')}\n[mcp_servers.mio]\ncommand = "mio"\n`);
+    const settings = json(dir, '.claude/settings.json');
+    settings.permissions.deny.push('Bash(terraform apply:*)');
+    settings.model = 'opus';
+    settings.hooks.PreToolUse[1].hooks[0].timeout = 30;
+    write(dir, '.claude/settings.json', JSON.stringify(settings));
+    // As 4.6.1 left it after an update: the edits are in the file, the recorded text is the first one.
+    if (old) oldState(dir, first);
+    merge(dir);
+    assert.equal(json(dir, '.claude/settings.json').hooks.PreToolUse.length, 2);
+    assert.equal(uninstall(dir), 0);
+    assert.equal(read(dir, 'CLAUDE.md'), 'Le mie regole\nAggiunta\n');
+    assert.equal(read(dir, 'AGENTS.md'), 'Solo Codex\n');
+    assert.equal(read(dir, '.gitignore'), 'node_modules\n.env\n');
+    assert.equal(read(dir, '.codex/config.toml').trim(), 'model_reasoning_effort = "high"\n\n[mcp_servers.mio]\ncommand = "mio"');
+    assert.deepEqual(json(dir, '.claude/settings.json'), { permissions: { allow: ['Bash(make:*)', 'Bash(git log:*)'], deny: ['Bash(terraform apply:*)'] }, model: 'opus' });
+    assert.equal(existsSync(path.join(dir, '.mcp.json')), false);
+  }
+});
+
+test('nothing of ours stays after an interrupted installation or in a clone', (t) => {
+  const dir = repo(t);
+  write(dir, 'CLAUDE.md', 'Le mie regole\n');
+  merge(dir);
+  // No record of the text before: the clone received the files already merged.
+  rmSync(path.join(dir, '.git/harness-install'), { recursive: true });
+  merge(dir);
+  uninstall(dir);
+  assert.equal(read(dir, 'CLAUDE.md'), 'Le mie regole\n');
+  for (const rel of MERGED.filter((name) => name !== 'CLAUDE.md')) assert.equal(existsSync(path.join(dir, rel)), false, rel);
+});
+
+test('a server of the project is never entered, ours follows the pinned version', (t) => {
+  const dir = repo(t);
+  const mine = { context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] }, engram: { type: 'http', url: 'http://localhost:1' } };
+  const text = `${JSON.stringify({ mcpServers: mine })}\n`;
+  write(dir, '.mcp.json', text);
+  merge(dir);
+  assert.deepEqual(json(dir, '.mcp.json').mcpServers, mine);
+
+  // The damage of 4.6.1: our arguments after those of the project.
+  const ours = json(PACKAGE_ROOT, 'templates/mcp.json').mcpServers;
+  write(dir, '.mcp.json', JSON.stringify({ mcpServers: { context7: mergeJson(mine.context7, ours.context7), engram: mine.engram } }));
+  oldState(dir, { '.mcp.json': text });
+  merge(dir);
+  assert.deepEqual(json(dir, '.mcp.json').mcpServers, mine);
+  uninstall(dir);
+  assert.equal(read(dir, '.mcp.json'), text);
+
+  const pin = /context7-mcp@([\d.]+)/.exec(JSON.stringify(ours))[1];
+  // In the second project the older version is the one we wrote; in the first the user chose it.
+  for (const [recorded, expected] of [[pin, '4.0.0'], ['4.0.0', pin]]) {
+    const other = repo(t);
+    merge(other);
+    for (const rel of ['.mcp.json', '.codex/config.toml']) write(other, rel, read(other, rel).replaceAll(`context7-mcp@${pin}`, 'context7-mcp@4.0.0'));
+    write(other, 'harness/installed.json', JSON.stringify({ ...JSON.parse(trackedText('4.7.0', project, {})), context7: recorded }));
+    merge(other);
+    merge(other);
+    for (const rel of ['.mcp.json', '.codex/config.toml']) assert.deepEqual(read(other, rel).match(/context7-mcp@[\d.]+/g), [`context7-mcp@${expected}`], rel);
+  }
+});
+
+test('a hook whose timeout the user changed is not added a second time', (t) => {
+  const dir = repo(t);
+  merge(dir);
+  const settings = json(dir, '.claude/settings.json');
+  settings.hooks.Stop[1].hooks[0].timeout = 60;
+  write(dir, '.claude/settings.json', JSON.stringify(settings));
+  merge(dir);
+  assert.deepEqual(json(dir, '.claude/settings.json').hooks, settings.hooks);
+});
+
+test('a Codex server is recognised however it is written', (t) => {
+  for (const [toml, added] of [
+    ['[mcp_servers."context7"]\ncommand = "mio"\n', ['engram']],
+    ['[mcp_servers]\ncontext7 = { command = "mio" }\n', ['engram']],
+    ['mcp_servers = { context7 = { command = "mio" } }\n', []],
+    ['# [mcp_servers.engram]\nmodel = "mio"\n', ['engram', 'context7']],
+  ]) {
+    const dir = repo(t);
+    write(dir, '.codex/config.toml', toml);
+    const text = mergedFiles(dir, project).get('.codex/config.toml') ?? toml;
+    assert.deepEqual([...text.matchAll(/^\[mcp_servers\.(\w+)\]/gm)].map(([, name]) => name), added, toml);
+  }
+});
+
+test('an update can start again after an interruption, from this clone or from a pulled one', (t) => {
+  const dir = repo(t);
+  const next = new Map([['REVIEW.md', { data: Buffer.from('nuovo') }]]);
+  write(dir, 'REVIEW.md', 'vecchio');
+  assert.deepEqual(conflicts(dir, next, { owned: { 'REVIEW.md': sha256('nuovo') }, previous: { 'REVIEW.md': [sha256('vecchio')] } }), []);
+  // A colleague updated the project: the clone's own record is older than the files.
+  writeState(dir, { version: '4.5.0', owned: { 'REVIEW.md': sha256('ancora prima') }, merged: {}, seeds: [] });
+  write(dir, 'harness/installed.json', trackedText('4.6.0', project, { 'REVIEW.md': sha256('vecchio') }));
+  assert.deepEqual(conflicts(dir, next, installState(dir)), []);
+  write(dir, 'REVIEW.md', 'mio');
+  assert.deepEqual(conflicts(dir, next, installState(dir)), ['REVIEW.md']);
+  uninstall(dir);
+  assert.equal(read(dir, 'REVIEW.md'), 'mio');
+});
+
+test('line endings rewritten by Git are not a change of the user', (t) => {
+  const dir = repo(t);
+  write(dir, 'REVIEW.md', 'uno\r\ndue\r\n');
+  assert.deepEqual(conflicts(dir, new Map([['REVIEW.md', { data: Buffer.from('uno\ndue\n') }]]), { owned: {} }), []);
+  assert.deepEqual(conflicts(dir, new Map([['REVIEW.md', { data: Buffer.from('uno\ntre\n') }]]), { owned: {} }), ['REVIEW.md']);
+});
+
+test('linked folders and files in the way are all named before the first write', (t) => {
+  const dir = repo(t);
+  mkdirSync(path.join(dir, 'shared'));
+  mkdirSync(path.join(dir, '.claude'));
+  symlinkSync('../shared', path.join(dir, '.claude/skills'));
+  writeFileSync(path.join(dir, 'scripts'), 'x');
+  mkdirSync(path.join(dir, 'CLAUDE.md'));
+  const found = obstacles(dir, ['.claude/skills/a/SKILL.md', 'scripts/graphify', 'harness/run', ...MERGED]);
+  assert.deepEqual(found.map((line) => line.split(' ')[0]), ['.claude/skills', 'scripts', 'CLAUDE.md']);
+});
+
+test('a merged file keeps its permissions, and one that is not UTF-8 stops the installation', (t) => {
+  const dir = repo(t);
+  write(dir, '.mcp.json', '{}');
+  chmodSync(path.join(dir, '.mcp.json'), 0o600);
+  merge(dir);
+  assert.equal(statSync(path.join(dir, '.mcp.json')).mode & 0o777, 0o600);
+  uninstall(dir);
+  assert.equal(statSync(path.join(dir, '.mcp.json')).mode & 0o777, 0o600);
+  writeFileSync(path.join(dir, 'CLAUDE.md'), Buffer.from('Città', 'latin1'));
+  assert.throws(() => mergedFiles(dir, project), /CLAUDE\.md non e' in UTF-8/);
+});
+
+for (const [file, link] of [['CLAUDE.md', 'AGENTS.md'], ['AGENTS.md', 'CLAUDE.md']]) test(`uninstall puts back what --force replaced, also the link ${link}`, (t) => {
+  const dir = repo(t);
+  write(dir, file, 'Regole\n');
+  symlinkSync(file, path.join(dir, link));
+  const state = { ...installState(dir), replaced: { [link]: `ora/${link}`, 'REVIEW.md': 'ora/REVIEW.md' }, made: ['graphify-out'] };
+  const merged = mergedFiles(dir, project);
+  const backup = path.join(dir, '.git/harness-install/backup/ora');
+  mkdirSync(backup, { recursive: true });
+  writeFileSync(path.join(backup, 'REVIEW.md'), 'mia');
+  writeState(dir, { ...state, version: '9', owned: { 'REVIEW.md': sha256('vostra') }, merged: userTexts(dir, project, state, []) });
+  renameSync(path.join(dir, link), path.join(backup, link));
+  for (const [rel, text] of merged) write(dir, rel, text);
+  write(dir, 'REVIEW.md', 'vostra');
+  write(dir, 'graphify-out/graph.json', '{}');
+  write(dir, '.atl/mio.md', 'gia presente');
+  assert.notEqual(read(dir, 'CLAUDE.md'), read(dir, 'AGENTS.md'));
+  uninstall(dir);
+  assert.equal(readlinkSync(path.join(dir, link)), file);
+  assert.equal(read(dir, file), 'Regole\n');
+  assert.equal(read(dir, 'REVIEW.md'), 'mia');
+  assert.equal(existsSync(path.join(dir, 'graphify-out')), false);
+  assert.equal(existsSync(path.join(dir, '.atl/mio.md')), true);
+});
+
+// What uninstall says, one line per item.
+function uninstallSays(t, dir) {
+  const lines = [];
+  const log = t.mock.method(console, 'log', (text) => lines.push(text));
+  uninstall(dir);
+  log.mock.restore();
+  return lines.join('\n');
+}
+
+test('uninstall keeps and names a server of ours the user edited, before or after an update', (t) => {
+  for (const updated of [false, true]) {
+    const dir = repo(t);
+    merge(dir);
+    const { mcpServers } = json(dir, '.mcp.json');
+    mcpServers.engram.env = { ENGRAM_DATA_DIR: '/dati' };
+    mcpServers.context7.env = { CONTEXT7_API_KEY: 'mia' };
+    write(dir, '.mcp.json', JSON.stringify({ mcpServers }));
+    // A key inside our table, and a table of the user's below the other one.
+    write(dir, '.codex/config.toml', `${read(dir, '.codex/config.toml').replace('[mcp_servers.engram]\n', '[mcp_servers.engram]\nenabled = false\n').trimEnd()}\n\n[mcp_servers.context7.env]\nCONTEXT7_API_KEY = "mia"\n`);
+    if (updated) merge(dir);
+    const said = uninstallSays(t, dir);
+    assert.deepEqual(json(dir, '.mcp.json').mcpServers, mcpServers);
+    const toml = read(dir, '.codex/config.toml');
+    assert.match(toml, /\[mcp_servers\.engram\]\nenabled = false\ncommand = /);
+    assert.match(toml, /\[mcp_servers\.context7\]\ncommand = [\s\S]*\[mcp_servers\.context7\.env\]\nCONTEXT7_API_KEY = "mia"/);
+    assert.doesNotMatch(toml, /permissions/);
+    for (const rel of ['.mcp.json', '.codex/config.toml']) assert.match(said, new RegExp(`^- ${rel.replaceAll('.', '\\.')}`, 'm'));
+  }
+});
+
+test('a generated folder goes away only when every file in it is ours', (t) => {
+  const generated = ['graphify-out/graph.json', 'graphify-out/.graphify_root', 'graphify-out/cache/stat-index.json', 'graphify-out/cache/ast/v1/0a1b.json', '.code-review-graph/graph.db', '.code-review-graph/.gitignore', '.atl/skill-registry.md'];
+  for (const extra of [[], ['graphify-out/note.md', '.atl/mio/appunti.md', '.code-review-graph/note.md'], ['graphify-out/cache/ast/note.md']]) {
+    const dir = repo(t);
+    for (const rel of [...generated, ...extra]) write(dir, rel, 'x');
+    writeState(dir, { version: '9', owned: {}, merged: {}, seeds: [], made: ['graphify-out', '.code-review-graph', '.atl'] });
+    const said = uninstallSays(t, dir);
+    for (const folder of ['graphify-out', '.code-review-graph', '.atl']) {
+      const mine = extra.find((rel) => rel.startsWith(`${folder}/`));
+      assert.equal(existsSync(path.join(dir, folder)), Boolean(mine), folder);
+      if (mine) assert.ok(said.includes(`- ${folder}`) && said.includes(mine), said);
+    }
+    for (const rel of extra) assert.equal(read(dir, rel), 'x');
+  }
+});
+
+test('the stop for a link says that it is one and what --force does, in both directions', (t) => {
+  assert.match(clashText(['AGENTS.md'], ['AGENTS.md']), /^1 file .*collegament[\s\S]*- AGENTS\.md[\s\S]*--force[\s\S]*file[\s\S]*disinstalla/);
+  assert.doesNotMatch(clashText(['AGENTS.md'], ['AGENTS.md']), /diversi da quelli del pacchetto/);
+  assert.doesNotMatch(clashText(['REVIEW.md'], []), /collegament/);
+  const both = clashText(['REVIEW.md', 'CLAUDE.md'], ['CLAUDE.md']);
+  assert.match(both, /diversi da quelli del pacchetto[\s\S]*- REVIEW\.md[\s\S]*collegament[\s\S]*- CLAUDE\.md/);
+});
+
+test('uninstall takes out only our lines of a Git hook, and never works from a linked worktree', (t) => {
+  const dir = repo(t);
+  mkdirSync(path.join(dir, 'harness'));
+  writeFileSync(path.join(dir, 'harness/refresh-graphs.sh'), read(PACKAGE_ROOT, 'payload/harness/refresh-graphs.sh'), { mode: 0o755 });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  execFileSync(path.join(dir, 'harness/refresh-graphs.sh'), ['--install-hooks'], { env, stdio: 'ignore' });
+  const gate = path.join(dir, '.git/hooks/pre-commit');
+  writeFileSync(gate, readFileSync(gate, 'utf8').replace('exec node', 'npm run lint || exit 1\nexec node'));
+  writeState(dir, { version: '9', owned: {}, merged: {}, seeds: [] });
+  const linked = `${dir}-wt`;
+  t.after(() => rmSync(linked, { recursive: true, force: true }));
+  execFileSync('git', ['worktree', 'add', '-q', linked], { cwd: dir, env: { ...env, HARNESS_GRAPH_REFRESH: '0' }, stdio: 'ignore' });
+  assert.throws(() => uninstall(linked), /worktree collegato/);
+  assert.equal(readState(dir).version, '9');
+  uninstall(dir);
+  assert.equal(readFileSync(gate, 'utf8'), '#!/bin/sh\nroot="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0\nnpm run lint || exit 1\n');
+  assert.ok(statSync(gate).mode & 0o100);
+  for (const name of ['post-commit', 'post-merge', 'post-checkout']) assert.equal(lstatSync(path.join(dir, '.git/hooks', name), { throwIfNoEntry: false }), undefined);
+});
+
+test('a project name with quotes or `$&` is written as it is', (t) => {
+  const dir = repo(t);
+  assert.match(mergedFiles(dir, { slug: 'x', name: 'a "$&" b' }).get('.codex/config.toml'), /^name = "a \\"\$&\\" b"$/m);
 });
 
 test('nothing is written through a linked directory', (t) => {
@@ -168,6 +427,8 @@ test('missing programs are planned, or named with the command to run', () => {
   assert.deepEqual(prerequisites(lock, has(...base, 'claude', 'codex'), 'linux'), []);
   assert.deepEqual(prerequisites(lock, has(...base, 'claude'), 'linux'), [['npm', ['install', '-g', lock.npm.codex]]]);
   assert.deepEqual(prerequisites(lock, has('git', 'npm', 'python3', 'brew', 'claude', 'codex'), 'darwin'), [['brew', ['install', 'flock', 'coreutils']]]);
+  assert.throws(() => prerequisites(lock, has(...base, 'claude', 'codex'), 'linux', 'git version 2.25.1'), /2\.25\.1: serve la 2\.31/);
+  assert.deepEqual(prerequisites(lock, has(...base, 'claude', 'codex'), 'linux', 'git version 2.31.0'), []);
   assert.throws(() => prerequisites(lock, has('git', 'npm', 'python3'), 'linux'), /apt-get install -y util-linux coreutils/);
 });
 

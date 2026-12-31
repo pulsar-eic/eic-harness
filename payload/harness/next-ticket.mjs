@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // harness/run next <n|slug>: which effort "wayfinder N" is, whether its map is ready, and the
-// next ticket to implement. A ticket is done when a commit subject ends with "(<slug> T-n)";
+// next ticket to implement. A ticket is done when a standing commit subject ends with "(<slug> T-n)";
 // nothing else holds state (docs/agents/issue-tracker.md).
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -12,6 +12,73 @@ import { intentState } from './intent.mjs';
 import { ticketOf } from './metrics.mjs';
 import { TYPES } from './skill-route.mjs';
 import { deniedCommands } from './test-evidence.mjs';
+
+// One line per commit; the body is read only where it names a revert, so a long history stays cheap.
+const LOG = ['log', '--topo-order', '--format=%H%x1f%P%x1f%ct%x1f%s'];
+const REVERTS = ['log', '--fixed-strings', '--grep=This reverts commit', '--format=%H%x1f%b%x1e'];
+
+/** Every commit reachable from HEAD, children first: `{ sha, parents, at, subject, body }`. */
+export function history(git) {
+  const bodies = new Map(git(...REVERTS).split('\x1e').map((row) => row.trim().split('\x1f')));
+  return git(...LOG)
+    .split('\n')
+    .filter(Boolean)
+    .map((row) => {
+      const [sha, parents, seconds, subject = ''] = row.split('\x1f');
+      return { sha, parents: parents ? parents.split(' ') : [], at: Number(seconds) * 1000, subject, body: bodies.get(sha) ?? '' };
+    });
+}
+
+const ancestors = (commits, from) => {
+  const seen = new Set();
+  const stack = [from];
+  while (stack.length) {
+    const sha = stack.pop();
+    if (seen.has(sha) || !commits.has(sha)) continue;
+    seen.add(sha);
+    stack.push(...commits.get(sha).parents);
+  }
+  return seen;
+};
+
+/** Commits undone by a `git revert` that still stands. Children come first, so a reverted revert undoes nothing. */
+function revertedCommits(rows) {
+  const undone = new Set();
+  const commits = new Map(rows.map((row) => [row.sha, row]));
+  const find = (prefix) => rows.find(({ sha }) => sha.startsWith(prefix))?.sha;
+  for (const { sha, body } of rows) {
+    if (!body || undone.has(sha)) continue;
+    for (const [, target, kept] of body.matchAll(/This reverts commit ([0-9a-f]{7,40})(?:, reversing\s+changes made to ([0-9a-f]{7,40}))?/g)) {
+      const reverted = find(target);
+      if (!reverted) continue;
+      undone.add(reverted);
+      const base = kept && find(kept);
+      if (!base) continue;
+      const before = ancestors(commits, base);
+      for (const brought of ancestors(commits, reverted)) if (!before.has(brought)) undone.add(brought);
+    }
+  }
+  return undone;
+}
+
+/**
+ * The commits that deliver each ticket of `slug`, newest first: `Map(id -> commits)`. `T-1` is T1 and
+ * the `(#12)` of a squash merge is not part of the tag. A reverted commit delivers nothing, nor does
+ * the red test of a regression alone.
+ */
+export function ticketCommits(rows, slug, tickets = []) {
+  const undone = revertedCommits(rows);
+  const found = new Map();
+  for (const row of rows) {
+    if (undone.has(row.sha) || (row.body && /^revert\b/i.test(row.subject))) continue;
+    const tag = ticketOf(row.subject);
+    const id = tag?.slug === slug && /^T(\d+[a-z]?)$/.exec(tag.key.slice(slug.length + 1))?.[1];
+    if (id) found.set(`T${id}`, [...(found.get(`T${id}`) ?? []), row]);
+  }
+  for (const { id, types } of tickets)
+    if (types.includes('difetto') && found.get(id)?.every(({ subject }) => /^test[(!:]/.test(subject))) found.delete(id);
+  return found;
+}
 
 // `| 2 | ordini-ricorrenti | Titolo | pronta | Claude | 04/10/2026 |` -> { n: 2, slug, status }.
 export function indexRows(content) {
@@ -35,7 +102,7 @@ export function resolveEffort(arg, indexContent) {
 export function openDecisions(mapContent) {
   const section = /^## Decisioni aperte\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(mapContent);
   if (!section) return [];
-  return [...section[1].matchAll(/^###\s+(D\d+)\b/gm)].map((m) => m[1]);
+  return [...section[1].matchAll(/^###\s+D-?(\d+)\b/gm)].map((m) => `D${m[1]}`);
 }
 
 // The readiness contract of docs/agents/issue-tracker.md §4: no open decision, no fog left in
@@ -52,25 +119,39 @@ export function mapNotReady(mapContent) {
   return reasons;
 }
 
-// "## T3 — titolo" or "## T3 - titolo", with optional "Tipo: web" and "Bloccato da: T1, T2" lines.
+/** The types of `web, dati (solo schema)`: one or more, notes in brackets left out. */
+export const ticketTypes = (line) =>
+  line
+    .replace(/\([^)]*\)/g, '')
+    .split(/[,+/|]|\s+e\s+/)
+    .map((item) => item.trim().split(/\s+/)[0].replace(/[.;:]$/, '').toLowerCase())
+    .filter(Boolean);
+
+// "## T3 — titolo", "## T3 - titolo" or "## T-3 — titolo", with optional "Tipo: web, dati" and
+// "Bloccato da: T1, T2" lines. `type` is the first of `types`.
 export function parseTickets(ticketsContent) {
   const tickets = [];
-  for (const block of ticketsContent.split(/^(?=## T\d+[a-z]?\b)/m)) {
-    const head = /^## (T\d+[a-z]?)\b\s*[—-]?\s*(.*)$/m.exec(block);
+  for (const block of ticketsContent.split(/^(?=## T-?\d+[a-z]?\b)/m)) {
+    const head = /^## T-?(\d+[a-z]?)\b\s*[—-]?\s*(.*)$/m.exec(block);
     if (!head || !block.startsWith('## T')) continue;
     const blockers = /^Bloccato da:\s*(.*)$/m.exec(block)?.[1] ?? '';
+    const types = ticketTypes(/^Tipo:[ \t]*(\S.*)$/m.exec(block)?.[1] ?? '');
     tickets.push({
-      id: head[1],
+      id: `T${head[1]}`,
       title: head[2].trim(),
-      type: /^Tipo:\s*([\w-]+)/m.exec(block)?.[1]?.toLowerCase() ?? null,
-      blockedBy: [...blockers.matchAll(/\bT\d+[a-z]?\b/g)].map((m) => m[0]),
+      type: types[0] ?? null,
+      types,
+      blockedBy: [...blockers.matchAll(/\bT-?(\d+[a-z]?)\b/g)].map((m) => `T${m[1]}`),
     });
   }
   return tickets;
 }
 
 /** Who works on a ticket, with which skills, and what proves it (ticket-types.json). */
-export function typeLine(type) {
+export function typeLine(types) {
+  const all = [types ?? []].flat();
+  if (all.length > 1) return all.map((type) => typeLine(type)).join('\n');
+  const [type] = all;
   if (!type) return `Tipo assente: scegline uno fra ${Object.keys(TYPES).join(', ')}.`;
   const kind = Object.hasOwn(TYPES, type) ? TYPES[type] : null;
   return kind
@@ -84,14 +165,9 @@ export function nextTicket(tickets, done) {
   );
 }
 
-export function doneTickets(subjects, slug) {
-  const done = new Set();
-  for (const subject of subjects) {
-    const ticket = ticketOf(subject);
-    if (ticket?.slug === slug) done.add(ticket.key.slice(slug.length + 1));
-  }
-  return done;
-}
+/** `rows` from history(), or bare subjects. */
+export const doneTickets = (rows, slug, tickets) =>
+  new Set(ticketCommits(rows.map((row) => (typeof row === 'string' ? { subject: row } : row)), slug, tickets).keys());
 
 // Read before the ticket starts: the author can still name a proof the verifier is able to repeat.
 export function exitWarning(exit) {
@@ -132,18 +208,14 @@ function main(argv) {
     console.log(`Mappa non pronta: ${notReady.join('; ')}. Torna al planner.`);
     return 3;
   }
-  const subjects = spawnSync('git', ['log', '--format=%s'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  }).stdout.split('\n');
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 }).stdout;
   const tickets = parseTickets(read(path.join(dir, 'TICKETS.md')));
-  const done = doneTickets(subjects, effort.slug);
+  const done = doneTickets(history(git), effort.slug, tickets);
   console.log(`Ticket: ${tickets.map((t) => `${t.id}${done.has(t.id) ? ' fatto' : ''}`).join(', ')}`);
   const next = nextTicket(tickets, done);
   if (next) {
     console.log(`Prossimo: ${next.id} — ${next.title}`);
-    console.log(typeLine(next.type));
+    console.log(typeLine(next.types));
     const warning = exitWarning(read(path.join(dir, 'EXIT.md')));
     if (warning) console.log(warning);
     const seen = errorsHint(root, filesIn(read(path.join(dir, 'FILES.md'))));

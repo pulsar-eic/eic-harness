@@ -29,7 +29,7 @@ import { coveredBy, ticketOf } from './metrics.mjs';
 import { RECOVERED_LOG, parseRecovered } from './review.mjs';
 import { projectConfig } from './project.mjs';
 import { rlsProblems } from './rls-scan.mjs';
-import { testIntegrityProblem } from './test-integrity.mjs';
+import { newItems, testIntegrityProblem } from './test-integrity.mjs';
 import { VERIFIER_LOG, passedTickets } from './verified.mjs';
 
 const OVERRIDE = 'harness-allow-config-weaken';
@@ -38,7 +38,8 @@ const CONFIG_UNSETS = /^(?:--unset|--unset-all|unset)$/;
 const GIT_CONFIG_FILE = /(^|\/)\.git\/(?:worktrees\/[^/]+\/)?config(?:\.worktree)?$/;
 const ESLINT_FILE = /(^|\/)(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.[a-z]+)?)$/;
 const TSCONFIG_FILE = /(^|\/)tsconfig[^/]*\.json$/;
-const ESLINT_WEAKEN = /["']?[@\w/-]+["']?\s*:\s*(\[\s*)?(["'](off|warn)["']|[01]\b)/;
+// From the start of the name, or a long line costs its square.
+const ESLINT_WEAKEN = /(?<![@\w/-])["']?[@\w/-]+["']?\s*:\s*(\[\s*)?(["'](off|warn)["']|[01]\b)/;
 const TS_WEAKEN =
   /"(strict|noImplicitAny|strictNullChecks|noUncheckedIndexedAccess|exactOptionalPropertyTypes|noImplicitReturns|noFallthroughCasesInSwitch)"\s*:\s*false/;
 const MIGRATION_FILE = /(^|\/)migrations\/(?:[^/]+\/)*[^/]+\.sql$/;
@@ -115,7 +116,8 @@ export function hookBypass({ env, git }, resolveAlias = () => null, depth = 0) {
     if (config.some((pair) => /^core\.hookspath=/i.test(pair))) {
       return 'git -c core.hooksPath= salta gli hook del repo';
     }
-    if (args.some((arg) => /^--no-veri(?:fy?)?$/.test(arg))) {
+    // `git grep -e --no-verify` looks for the text.
+    if (!['grep', 'log', 'show', 'diff'].includes(sub) && args.some((arg) => /^--no-veri(?:fy?)?$/.test(arg))) {
       return 'git --no-verify salta gli hook del repo';
     }
     if (sub === 'commit' && commitShortNoVerify(args)) {
@@ -157,20 +159,29 @@ export function addedHunks(toolName, toolInput) {
   return [String(toolInput.new_string ?? '')];
 }
 
-export function checkConfigEdit(relativePath, added) {
+export const isConfigFile = (file) => ESLINT_FILE.test(file) || TSCONFIG_FILE.test(file);
+
+// `before`: the file as it was (both sides of a merge), when `added` is the whole new text.
+export function checkConfigEdit(relativePath, added, before = '') {
   const pattern = ESLINT_FILE.test(relativePath)
     ? ESLINT_WEAKEN
     : TSCONFIG_FILE.test(relativePath)
       ? TS_WEAKEN
       : null;
   if (!pattern) return null;
-  const lines = added.split('\n');
-  const hits = lines.filter(
-    (line, index) => pattern.test(line) && !(lines[index - 1] ?? '').includes(OVERRIDE),
-  );
+  // The option, not its line: another layout or a comma more weakens nothing.
+  const weak = (text) => {
+    const lines = text.split('\n');
+    return lines.flatMap((line, index) =>
+      (lines[index - 1] ?? '').includes(OVERRIDE)
+        ? []
+        : [...line.matchAll(new RegExp(pattern, 'g'))].map(([option]) => ({ option: option.replace(/\s+/g, ''), line })),
+    );
+  };
+  const hits = newItems(weak(added), [before].flat().map(weak), ({ option }) => option);
   if (!hits.length) return null;
   return (
-    `la modifica indebolisce lint/type-check in ${relativePath}: ${hits[0].trim().slice(0, 160)}. ` +
+    `la modifica indebolisce lint/type-check in ${relativePath}: ${hits[0].line.trim().slice(0, 160)}. ` +
     `Correggi il codice invece della regola; se giustificato (JS/TS) metti \`// ${OVERRIDE}\` ` +
     'sulla riga precedente, tsconfig richiede una modifica umana.'
   );
@@ -196,13 +207,16 @@ export function checkMigrationRename(relativePath, releasedMigration) {
   );
 }
 
-// The migration text after this call: Write replaces it, Edit/MultiEdit patch the current file.
+const lf = (text) => String(text ?? '').replaceAll('\r\n', '\n');
+
+// The text after this call: Write replaces it, Edit/MultiEdit patch the current file. The edit tools
+// see a CRLF file with plain line ends.
 export function newText(toolName, toolInput, current) {
   if (toolName === 'Write') return String(toolInput.content ?? '');
   const edits = toolName === 'MultiEdit' ? (toolInput.edits ?? []) : [toolInput];
   return edits.reduce(
-    (text, edit) => text.replace(String(edit.old_string ?? ''), String(edit.new_string ?? '')),
-    current,
+    (text, edit) => text.replace(lf(edit.old_string), () => lf(edit.new_string)),
+    lf(current),
   );
 }
 
@@ -210,7 +224,7 @@ export function checkRls(relativePath, hunks, text, tenantColumn) {
   if (!tenantColumn || !MIGRATION_FILE.test(relativePath)) return null;
   const added = hunks.join('\n');
   const problems = rlsProblems(text, tenantColumn).filter((problem) =>
-    new RegExp(String.raw`CREATE\s+TABLE[^(]*\b${problem.split(':')[0]}\b`, 'i').test(added),
+    new RegExp(String.raw`CREATE\s+(?:UNLOGGED\s+)?TABLE[^(]*\b${problem.split(':')[0]}\b`, 'i').test(added),
   );
   if (!problems.length) return null;
   return (
@@ -241,7 +255,7 @@ const SECRETS = [
   ['token Slack', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
 ];
 
-const URL_PASSWORD = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s:@/'"`]*:([^\s@'"`]+)@([^\s:/?'"`]+)/g;
+const URL_PASSWORD = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s:@/'"`]{0,200}:([^\s@'"`]{1,2000})@([^\s:/?'"`]+)/g;
 // An example, a variable or a database on this machine is not a credential.
 const NOT_A_PASSWORD = /[$<>{}%*]|^(?:pass(?:word)?|pwd|postgres|root|user|secret|example|changeme|test|x+|\.+)$/i;
 const NOT_A_HOST = /^(?:127\.|0\.0\.0\.0|localhost$|host$|[^.]+$)|(?:\.(?:example|test|invalid|local|internal|localhost)|(?:^|\.)example\.(?:com|org|net))$/i;
@@ -286,18 +300,16 @@ function checkChange(relativePath, hunks, { isTracked, text, before, tenantColum
   const migration = checkMigrationEdit(relativePath, isTracked);
   if (migration) return migration;
   for (const hunk of hunks) {
-    const problem =
-      secretProblem(relativePath, hunk) ??
-      checkConfigEdit(relativePath, hunk) ??
-      checkGitConfigEdit(relativePath, hunk);
+    const problem = secretProblem(relativePath, hunk) ?? checkGitConfigEdit(relativePath, hunk);
     if (problem) return problem;
   }
   if (hunks.length) {
     // The whole file shows what was there already; without it only the new pieces can be judged.
-    const whole = before ? text() : '';
-    const known = whole && hunks.every((hunk) => whole.includes(hunk));
+    const whole = before ? lf(text()) : '';
+    const known = whole && hunks.every((hunk) => whole.includes(lf(hunk)));
+    const old = known ? lf(before()) : '';
     for (const piece of known ? [whole] : hunks) {
-      const problem = testIntegrityProblem(relativePath, piece, known ? before() : '');
+      const problem = checkConfigEdit(relativePath, piece, old) ?? testIntegrityProblem(relativePath, piece, old);
       if (problem) return problem;
     }
   }
@@ -398,6 +410,7 @@ function withAliasShells(effects, resolveAlias, base, depth = 0) {
     git: [...effects.git],
     writes: [...effects.writes],
     runs: [...(effects.runs ?? [])],
+    finds: [...(effects.finds ?? [])],
     sql: [...(effects.sql ?? [])],
   };
   for (const invocation of effects.git) {
@@ -409,6 +422,7 @@ function withAliasShells(effects, resolveAlias, base, depth = 0) {
     all.git.push(...nested.git.map((g) => ({ ...g, cwd: [dir, ...g.cwd] })));
     all.writes.push(...nested.writes.map((w) => ({ ...w, cwd: [dir, ...w.cwd] })));
     all.runs.push(...nested.runs);
+    all.finds.push(...nested.finds.map((f) => ({ ...f, cwd: [dir, ...f.cwd] })));
     all.sql.push(...nested.sql);
   }
   return all;
@@ -468,6 +482,8 @@ function productionScript(argv) {
   if (SCRIPT_RUNNERS.has(path.basename(argv[0]))) {
     index = scriptIndex(argv);
     if (index < 0) return null;
+    // `bash -n deploy.sh` reads the script without running it.
+    if (/^(?:ba|z|da)?sh$/.test(path.basename(argv[0])) && argv.slice(1, index).some((arg) => /^-[a-zA-Z]*n/.test(arg))) return null;
   }
   const name = path.basename(argv[index]);
   if (PRODUCTION_SCRIPT.test(name)) return name;
@@ -529,14 +545,14 @@ export function approvalReason(
       return `git push pubblica sul remote: serve il si\' esplicito dell\'utente${unreviewedNote(shas)}`;
     }
     // A merge into main is where finished tickets become everyone's: each must carry a PASS from
-    // the verifier subagent (harness/run verify), or the user says yes knowingly.
+    // the verifier (harness/run verify), or the user says yes knowingly.
     // Every merged head counts: `git merge a b` brings both. A
     // non-ref argument (the text of -m) makes git log fail, which mergeGap reads as "nothing".
     const heads = git.sub === 'merge' ? git.args.filter((arg) => !arg.startsWith('-')) : [];
     const gap = [...new Set(heads.flatMap((head) => mergeGap(head, dir)))];
     const shas = [...new Set(heads.flatMap((head) => unreviewed(`main..${head}`, dir, true)))];
     if (gap.length) {
-      return `il merge porta in main ticket senza verifier PASS (${gap.join(', ')}): lancia il subagent verifier o conferma${unreviewedNote(shas)}`;
+      return `il merge porta in main ticket senza verifier PASS (${gap.join(', ')}): lancia \`harness/run verify <slug> <Tn>\` o conferma${unreviewedNote(shas)}`;
     }
     if (shas.length) return `il merge porta in main${unreviewedNote(shas).replace(/^; /, ' ')}: conferma`;
   }
@@ -751,6 +767,7 @@ function main() {
   const raw = readFileSync(0, 'utf8').trim();
   if (!raw) return;
   const payload = JSON.parse(raw);
+  if (!payload || typeof payload !== 'object') return;
   const root = process.env.CLAUDE_PROJECT_DIR || payload.cwd || process.cwd();
   const check = process.env.HARNESS_VERIFY_CHILD === '1' && payload.tool_name === 'Bash'
     ? preflight(payload.tool_input?.command ?? '', payload.cwd || root)
@@ -766,8 +783,12 @@ function main() {
     crossWorktree: process.env.HARNESS_SINGLE_WORKTREE !== '1',
     resolveAlias: aliasIn(payload.cwd || root),
     readCurrent: (file) => {
-      const absolute = path.join(root, file);
-      return existsSync(absolute) ? readFileSync(absolute, 'utf8') : '';
+      try {
+        return readFileSync(path.join(root, file), 'utf8');
+      } catch {
+        // Not there, or a folder: the rest of the command is judged all the same.
+        return '';
+      }
     },
     isDirectory: (absolute) => existsSync(absolute) && statSync(absolute).isDirectory(),
   });

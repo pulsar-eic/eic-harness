@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -132,4 +132,37 @@ test('the command starts and explains itself instead of hanging on its own impor
   const run = spawnSync(process.execPath, [fileURLToPath(new URL('./intent.mjs', import.meta.url)), '../fuori'], { encoding: 'utf8', timeout: 20000, env });
   assert.equal(run.status, 2, run.stderr);
   assert.match(run.stderr, /Uso|Verifier attivo/);
+});
+
+test('Windows line endings do not hide the sections', () => {
+  const windows = GOOD.replaceAll('\n', '\r\n');
+  assert.deepEqual(outcomes(windows), outcomes(GOOD));
+  assert.deepEqual(intentProblems(windows), []);
+});
+
+test('code of the slice that is not committed cannot be judged at HEAD; other files do not matter', (t) => {
+  const r = repo(t);
+  const write = (name, text) => writeFileSync(path.join(r.root, name), text);
+  write('città.mjs', 'broken');
+  write('other.mjs', 'x');
+  write('docs/slices/prova/RESUME.md', 'x');
+  r.git('add', 'other.mjs');
+  r.git('commit', '-qm', 'chore: other');
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'feat: ore (prova T1)');
+  write('other.mjs', 'y');
+  write('docs/slices/prova/RESUME.md', 'y');
+  assert.equal(check(r.root, 'prova', () => answer(SOLVED)).verdict, 'RISOLTO');
+  const before = r.log();
+  assert.throws(() => check(r.root, 'prova', () => (write('città.mjs', 'fixed'), answer(SOLVED))), /cambiati durante/);
+  assert.throws(() => check(r.root, 'prova', () => assert.fail('no model for a dirty slice')), /non committate.*città\.mjs/);
+  assert.equal(r.log(), before);
+});
+
+test('a receipt written after a torn line is not lost with it', (t) => {
+  const r = repo(t);
+  r.git('commit', '-q', '--allow-empty', '-m', 'feat: ore (prova T1)');
+  appendFileSync(path.join(r.root, '.git', INTENT_LOG), '{"ts":"20');
+  check(r.root, 'prova', () => answer(SOLVED));
+  assert.equal(lastReceipt(r.log(), 'prova', GOOD).verdict, 'RISOLTO');
 });

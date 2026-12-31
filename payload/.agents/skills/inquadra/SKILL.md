@@ -46,7 +46,8 @@ and doing it here writes it twice.
    same area changes the next step.
 3. `mem_search` with two synonyms of the area (screen name, domain word). Engram is history: a
    fact from it is re-checked in code before it enters the brief.
-4. The visible text the user quoted, or the screen title, with `grep -rn` in the interface
+4. `harness/run locate "<code terms> <the user's words>"`, which also opens the graph-first gate; then
+   the visible text the user quoted, or the screen title, with `grep -rn` in the interface
    sources: it is the fastest way from «questa sezione» to a file.
 5. `graphify explain "<entry symbol>"` on the page or controller found; one
    `graphify affected "<symbol>" --depth 1` if a change of behaviour is likely.
@@ -125,7 +126,7 @@ Whoever delegates a ticket (`implementa`, the planner, a review) writes the prom
 shape, cut to the ticket, so the subagent gets facts and limits instead of a story:
 
 ```xml
-<task slice="<slug>" ticket="T-n">
+<task slice="<slug>" ticket="T1">
   <goal why="...">the ticket goal from TICKETS.md</goal>
   <read>
     <file path="docs/slices/<slug>/intent.md" />
@@ -150,7 +151,7 @@ opened is a guess.
 ## Example — «vorrei modificare questa sezione, non funziona bene e non mi piace com'è composta»
 
 Triage: target ambiguous and dissatisfaction instead of a change: brief. The user is on the
-customer detail page; `grep -rn "Dati cliente" src` gives
+customer detail page; after `harness/run locate`, `grep -rn "Dati cliente" src` gives
 `src/pages/CustomerDetailPage.tsx` and `graphify explain` names the Tabs composer.
 `docs/slices/INDEX.md` shows no open effort on it. Those paths go in `MAP.md`; the brief says «la
 pagina del cliente», keeps «non funziona bene» as a blocking question («cosa succede quando non funziona? Esempio: la scheda Documenti

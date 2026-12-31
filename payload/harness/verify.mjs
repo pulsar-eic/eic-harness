@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TICKET_PATTERN, VERIFIER_LOG, requiredChecks, verifierEntry } from './verified.mjs';
-import { parseTickets } from './next-ticket.mjs';
+import { history as commitHistory, parseTickets, ticketCommits } from './next-ticket.mjs';
 import { isTest, riskFiles, riskLevel } from './skill-route.mjs';
 import { checkpoint } from './checkpoint.mjs';
-import { closeTicket, lessonsDue, recordFound } from './errors.mjs';
-import { brokenNow, criteriaPrompt, criteriaSummary, knownCriteria, merged, parseCriteria, unanswered, withoutCriteria } from './criteria.mjs';
+import { appendRecord, closeTicket, lessonsDue, recordFound } from './errors.mjs';
+import { brokenNow, criteriaPrompt, criteriaSummary, inHistory, knownCriteria, merged, parseCriteria, unanswered, unreadable, withoutCriteria } from './criteria.mjs';
 import { retryHint } from './retry.mjs';
 import { busy, lock } from './run-lock.mjs';
 import { models } from './models.mjs';
@@ -86,12 +86,14 @@ export function evaluateRun(events, family, ticket, head, known = new Map()) {
   if (match[1] === 'FAIL') return { verdict: 'FAIL', model, defect: match[4].trim(), ...listed };
   const refused = criteria.filter(({ status }) => status === 'KO').map(({ id }) => id);
   if (refused.length) return incomplete('PASS con criteri bocciati: ' + refused.join(', '));
+  const unread = unreadable(message);
+  if (unread.length) return incomplete('Righe CRITERION non leggibili: ' + unread.length);
   const skipped = unanswered(known, criteria);
   if (skipped.length) return incomplete('Criteri già bocciati e non riletti: ' + skipped.join(', '));
   const proof = match[4].trim();
   const report = withoutCriteria(message).replace(/\b(?:fail(?:ed)?\s*[:=]?\s*0|0\s+failed)\b/gi, '');
-  // The proof must be an accepted summary line; runs of spaces inside it are not significant.
-  const squeeze = (line) => line.replace(/\s+/g, ' ').trim();
+  // The proof must be an accepted summary line; spaces and the frame of pytest are not significant.
+  const squeeze = (line) => line.replace(/^\s*=+\s|\s=+\s*$/g, '').replace(/\s+/g, ' ').trim();
   if (
     !proof ||
     /\b(?:FAIL(?:ED)?|NOT CHECKED)\b/i.test(report) ||
@@ -163,6 +165,7 @@ export function verify(cwd, args, run = invoke) {
     execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
+      maxBuffer: 64 << 20,
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trimEnd();
   const root = git('rev-parse', '--show-toplevel');
@@ -175,17 +178,7 @@ export function verify(cwd, args, run = invoke) {
     !read('FILES')
   )
     throw new Error('Ticket o criteri assenti');
-  const commits = git(
-    'log',
-    '--format=%H',
-    '--fixed-strings',
-    '--grep=(' + slug + ' ' + ticket + ')',
-  )
-    .split('\n')
-    .filter(
-      (sha) =>
-        sha && git('show', '-s', '--format=%s', sha).endsWith('(' + slug + ' ' + ticket + ')'),
-    );
+  const commits = (ticketCommits(commitHistory(git), slug).get(ticket) ?? []).map(({ sha }) => sha);
   if (!commits.length) throw new Error('Commit del ticket assente');
   const files = [
     ...new Set(
@@ -218,10 +211,10 @@ export function verify(cwd, args, run = invoke) {
       ...['EXIT', 'FILES', 'TICKETS'].map((name) => path.join(dir, name + '.md')),
     );
   if (!stable()) throw new Error('Diff del ticket assente o non committato');
-  const type = parseTickets(read('TICKETS')).find((t) => t.id === ticket)?.type;
+  const types = parseTickets(read('TICKETS')).find((t) => t.id === ticket)?.types ?? [];
   const product = files.filter((f) => !/\.(?:md|json|lock|svg|snap)$/.test(f) && !isTest(f));
   const diff = product.length ? commits.map((sha) => git('--literal-pathspecs', 'show', '--format=', '--unified=0', sha, '--', ...product)).join('\n') : '';
-  const level = riskLevel([...riskFiles(files, (f) => existsSync(path.join(root, f))), ...(type ? [type] : []), ...(option ? [option.slice(2)] : [])], diff);
+  const level = riskLevel([...riskFiles(files, (f) => existsSync(path.join(root, f))), ...types, ...(option ? [option.slice(2)] : [])], diff);
   const agents = requiredChecks(level);
   const evidence = {
     level,
@@ -245,7 +238,11 @@ export function verify(cwd, args, run = invoke) {
     .slice(0, 100);
   const denied = deniedCommands(read('EXIT')).slice(0, 50);
   const key = slug + ' ' + ticket;
-  const known = knownCriteria(existsSync(log) ? readFileSync(log, 'utf8') : '', key);
+  const history = existsSync(log) ? readFileSync(log, 'utf8') : '';
+  const here = inHistory(root);
+  const known = knownCriteria(history, key, here);
+  // What a correction can have broken: two agents that disagree on this same commit are not one.
+  const before = knownCriteria(history, key, (sha) => sha !== head && here(sha));
   let verdict = 'NOT CHECKED';
   for (const agent of agents) {
     if (previous && agent === 'security-reviewer') {
@@ -262,7 +259,7 @@ Your first tool call must be Bash: graphify explain <a symbol or file of the tic
     try {
       const events = run(agent, prompt, root, evidence.timeoutMs);
       const { defect, ...result } = evaluateRun(events, models[agent], ticket, head, known);
-      const lost = brokenNow(known, result.criteria ?? []).map(({ id }) => id);
+      const lost = brokenNow(before, result.criteria ?? []).map(({ id }) => id);
       if (defect) recordFound(root, [{ source: 'verifier', key, head, text: defect + (lost.length ? ' [prima era verificato: ' + lost.join(', ') + ']' : '') }]);
       if (result.reason) console.error(agent + ': ' + result.reason);
       evidence.checks.push({ agent, ...result, completedAt: new Date().toISOString() });
@@ -285,10 +282,10 @@ Your first tool call must be Bash: graphify explain <a symbol or file of the tic
   if (!stable() || fingerprint() !== evidence.reviewKey)
     throw new Error('HEAD o diff cambiato durante la verifica. Nessun verdetto registrato.');
   const judged = merged(evidence.checks);
-  const broken = brokenNow(known, judged);
+  const broken = brokenNow(before, judged);
   if (broken.length) evidence.broken = broken.map(({ id }) => id);
   if (verdict !== 'NOT CHECKED') console.log(criteriaSummary(judged, broken));
-  appendFileSync(
+  appendRecord(
     log,
     verifierEntry({
       ts: new Date().toISOString(),
@@ -299,7 +296,6 @@ Your first tool call must be Bash: graphify explain <a symbol or file of the tic
       line: evidence.checks.map((c) => c.agent + ' ' + c.verdict).join(', '),
       evidence,
     }),
-    { mode: 0o600 },
   );
   if (verdict === 'PASS') closeTicket(root, slug + ' ' + ticket, head);
   return { head, verdict, evidence };

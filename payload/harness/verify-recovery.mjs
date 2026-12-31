@@ -55,6 +55,8 @@ export function reviewKey(root, slug, ticket, head, evidence) {
       'run-lock',
       'verify-preflight',
       'test-evidence',
+      'test-runners',
+      'stack',
       'project',
       'verified',
       'guard-hook',

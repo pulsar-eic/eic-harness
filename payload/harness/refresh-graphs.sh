@@ -11,7 +11,8 @@
 #   refresh-graphs.sh --wait          --auto, after a refresh already running, and say how it ended
 #   refresh-graphs.sh --git-hook      from post-commit/post-merge/post-checkout
 #   refresh-graphs.sh --claude-hook   from the PostToolUse hook of Bash, Edit and Write, tool input on stdin
-#   refresh-graphs.sh --install-hooks write the three git hooks, and the pre-commit of commit-gate.mjs
+#   refresh-graphs.sh --install-hooks write the three git hooks, and the pre-commit of commit-gate.mjs,
+#                                     where the project has none of its own
 set -uo pipefail
 
 readonly REPO_ROOT="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel)"
@@ -197,6 +198,10 @@ extract_graph() {
 	return 1
 }
 
+run_crg() {
+	(cd "${REPO_ROOT}" && timeout 900 "${CRG}" "$@") >>"${LOG}" 2>&1
+}
+
 refresh_once() {
 	local head state stamp=""
 	head="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null)" || return 0
@@ -237,7 +242,8 @@ refresh_once() {
 		crg_args=(update --base "${stamp}" --skip-flows)
 	fi
 	log "code-review-graph: ${crg_args[*]}"
-	if (cd "${REPO_ROOT}" && timeout 900 "${CRG}" "${crg_args[@]}") >>"${LOG}" 2>&1; then
+	# Its graph keeps absolute paths: after the folder was moved or renamed only a full build works.
+	if run_crg "${crg_args[@]}" || { [[ "${crg_args[0]}" == update ]] && log "code-review-graph: build after a failed update" && run_crg build; }; then
 		mkdir -p "$(dirname "${CRG_STAMP}")"
 		printf '%s\n' "${head}" >"${CRG_STAMP}"
 		rm -f "$(failure_mark code-review-graph)"
@@ -318,15 +324,17 @@ start() {
 	fi
 }
 
-# Many projects have a pre-commit of their own: theirs stays, and they are told the line to add.
-install_commit_gate() {
-	local file="$1"
-	if [[ -e "${file}" ]] && ! grep -qF "${HOOK_MARKER}" "${file}"; then
-		grep -q 'commit-gate' "${file}" ||
-			echo "refresh-graphs: ${file} is yours and stays; add this line to it: harness/run commit-gate || exit 1" >&2
-		return 0
-	fi
-	cat >"${file}" <<EOF
+# The hooks folder belongs to this project: a global core.hooksPath serves every repository of the user.
+own_hooks_dir() {
+	local dir="$1" common
+	while [[ ! -d "${dir}" ]]; do dir="$(dirname "${dir}")"; done
+	dir="$(cd "${dir}" && pwd -P)" && common="$(cd "${GIT_COMMON}" && pwd -P)" || return 1
+	[[ "${dir}/" == "${REPO_ROOT}/"* || "${dir}/" == "${common}/"* ]]
+}
+
+hook_text() {
+	if [[ "$1" == pre-commit ]]; then
+		cat <<EOF
 #!/bin/sh
 ${HOOK_MARKER}
 root="\$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
@@ -334,23 +342,8 @@ root="\$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 command -v node >/dev/null 2>&1 || { echo "commit-gate: node not found, commit not checked" >&2; exit 0; }
 exec node "\$root/harness/commit-gate.mjs"
 EOF
-	chmod +x "${file}"
-}
-
-install_hooks() {
-	local dir name file
-	dir="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-path hooks)" || return 1
-	mkdir -p "${dir}"
-	for name in "${HOOKS[@]}"; do
-		file="${dir}/${name}"
-		if [[ -e "${file}" ]] && ! grep -qF "${HOOK_MARKER}" "${file}"; then
-			echo "refresh-graphs: ${file} exists and was not written by this script; refusing to overwrite it" >&2
-			return 1
-		fi
-	done
-	for name in "${HOOKS[@]}"; do
-		file="${dir}/${name}"
-		cat >"${file}" <<EOF
+	else
+		cat <<EOF
 #!/bin/sh
 ${HOOK_MARKER}
 # post-checkout: only branch checkouts (\$3 = 1) move HEAD.
@@ -360,10 +353,33 @@ root="\$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 "\$root/harness/refresh-graphs.sh" --git-hook
 exit 0
 EOF
-		chmod +x "${file}"
+	fi
+}
+
+# Many projects have hooks of their own (husky, git-lfs): theirs stay, also when they are ours with
+# lines added, and they are told the line to add. harness:doctor repeats it until it is there.
+# Whoever changes hook_text must also accept the text of the versions before.
+install_hooks() {
+	local dir name file line
+	dir="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-path hooks)" || return 1
+	if ! own_hooks_dir "${dir}"; then
+		echo "refresh-graphs: core.hooksPath (${dir}) is outside this project: no hook written; harness/run doctor lists the lines to add" >&2
+		return 0
+	fi
+	mkdir -p "${dir}" || return 1
+	for name in "${HOOKS[@]}" pre-commit; do
+		file="${dir}/${name}"
+		if [[ -e "${file}" || -L "${file}" ]]; then
+			[[ "$(cat "${file}" 2>/dev/null)" != "$(hook_text "${name}")" ]] || { chmod +x "${file}"; continue; }
+			line='harness/refresh-graphs.sh --git-hook'
+			[[ "${name}" != pre-commit ]] || line='harness/run commit-gate || exit 1'
+			grep -qE 'commit-gate|refresh-graphs\.sh"? --git-hook' "${file}" ||
+				echo "refresh-graphs: ${file} is yours and stays; add this line to it: ${line}" >&2
+			continue
+		fi
+		hook_text "${name}" >"${file}" && chmod +x "${file}" || return 1
 	done
-	echo "refresh-graphs: installed ${HOOKS[*]} in ${dir}"
-	install_commit_gate "${dir}/pre-commit"
+	echo "refresh-graphs: hooks checked in ${dir}"
 }
 
 case "${1:-}" in

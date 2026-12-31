@@ -232,3 +232,19 @@ test('fails open on unreadable input', () => {
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
 });
+
+test('documents are free however the search names them', () => {
+  const cwd = '/repo';
+  const bash = (command) => ['Bash', { command }];
+  const free = [
+    ['Grep', { pattern: 'x', glob: '*.{json,yaml}' }], ['Grep', { pattern: 'x', glob: '**/*.{md,mdx}' }], ['Grep', { pattern: 'x', type: 'md' }], ['Grep', { pattern: 'x', type: 'json' }], ['Glob', { pattern: 'docs/**/*.{md,txt}' }], ['Glob', { pattern: '.github/**/*' }], ['Grep', { pattern: 'x', path: '/repo/.gitignore' }],
+    ...['rg -t md foo', 'rg -tyaml foo', 'rg --type=json foo', 'rg --files docs', 'grep -rn foo /repo/docs', "grep -rn foo --include '*.md' .", "grep -rn foo --include='*.{md,json}' .", 'grep foo .gitignore', 'grep -n module go.mod', 'grep foo ../README.md', 'grep foo styles.css', 'grep -rn foo .github', "grep foo 'docs/note finali'", 'grep -rn foo docs --exclude-dir node_modules',
+      "rg foo -g '*.md' -g '!x.md'", "find . -name package.json -not -path '*/node_modules/*'", "find . -name '*.md' ! -path './x/*'", "sed 's/index.js/main.js/' README.md", "sed -i '' 's#src/a.ts#src/b.ts#' README.md", "awk '/a.ts/' note.md"].map(bash),
+  ];
+  const gated = [
+    ['Grep', { pattern: 'x', glob: '*.{ts,md}' }], ['Grep', { pattern: 'x', type: 'ts' }], ['Glob', { pattern: 'docs/*.{ts,md}' }], ['Glob', { pattern: '**/*' }],
+    ...['rg -t ts foo', 'rg -t md -t ts foo', 'rg --files', 'rg --files src', 'grep -rn foo /repo/src', 'grep -rn foo docs/../src', "grep -rn foo --include '*.ts' .", "rg -g '!*.md' foo", "find . -not -name '*.md'", "find . -not -path './x/*'", "find src -name '*.ts' -not -path '*.md'", "sed -n '1,20p' src/a.ts", 'sed -n -e 5p src/a.ts', "awk '{print}' src/a.ts", "sed -n '1p' < src/a.ts", 'sed -f x.sed src/a.ts'].map(bash),
+  ];
+  for (const [calls, expected] of [[free, 'allow'], [gated, 'deny']])
+    for (const [tool_name, tool_input] of calls) withStateDir((hook) => assert.equal(decision(hook({ cwd, tool_name, tool_input })), expected, JSON.stringify(tool_input)));
+});

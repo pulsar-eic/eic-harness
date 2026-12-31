@@ -52,20 +52,22 @@ export function deniedCommands(exit, permissions = verifierPermissions) {
     .filter((span) => PROGRAM.test(span))
     .filter((span) => !/<[^>]+>/.test(span));
   return [...new Set(commands)].filter(
-    (command) => /[;&|><`$]|\s--watch\b/.test(command) || !grants.some((grant) => grant.test(command)),
+    (command) => /[;&|><`$]|\s--watch\b(?!=false)/.test(command) || !grants.some((grant) => grant.test(command)),
   );
 }
 
 const runner =
   /^(?:node --test|pnpm (?:--(?:dir|filter) [\w@./-]+ )?(?:exec |run )?(?:test(?::[\w-]+)*|vitest run|jest|playwright test)|npx (?:jest|vitest run|playwright test)|(?:npm(?: --prefix [\w./-]+)?|yarn(?: --cwd [\w./-]+)?|bun) (?:run )?test(?::[\w-]+)*|(?:(?:uv|poetry) run )?(?:pytest|python3? -m pytest))(?=\s|$)/;
+// For pytest -v is «verbose»; for the other runners it is the version.
+const PYTEST = /^(?:(?:uv|poetry) run )?(?:python3? -m )?pytest(?=\s|$)/;
 export function isTestCommand(command) {
   if (/[;&|><`$\r\n]/.test(command)) return false;
   if (runnerOf(command, config.testRunners)) return true;
   return (
     runner.test(command) &&
     !refused(command) &&
-    !/(?:^|\s)(?:-[hVv]|--(?:help|version|list\S*|dry-run|collect-only|passWithNoTests|watch\S*|ui|debug|update-snapshots|updateSnapshot))(?:=|\s|$)|test:watch\b/i.test(
-      command,
+    !/(?:^|\s)(?:-[hVv]|--(?:help|version|list\S*|dry-run|collect-only|passWithNoTests|watch(?!\S*=false(?:\s|$))\S*|ui|debug|update-snapshots|updateSnapshot))(?:=|\s|$)|test:watch\b/i.test(
+      PYTEST.test(command) ? command.replace(/ -v(?= |$)/g, '') : command,
     )
   );
 }
@@ -78,10 +80,14 @@ const summaryLine = new RegExp(
 );
 const badCount = /\b[1-9]\d*\s+(?:failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed|interrupted)\b/i;
 const negative =
-  /^(?:FAIL\b|not ok\b|(?:Error: )?No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9])|\b0 (?:passed|tests?\b)|^(?:#|ℹ)\s+pass\s+0\b/i;
+  /^(?:(?:Error: )?No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9]|(?:#|ℹ)\s+pass\s+0\b)/i;
+// Written by the runners in this case only: «fail: retry policy» is a message of the code under test.
+const redLine = /^(?:FAIL|not ok)\b/;
+const nothingRan = /\b0 (?:passed|tests?\b)/i;
 const refuses = (line, index, lines) =>
   negative.test(line) ||
-  (summaryLine.test(line) && badCount.test(line)) ||
+  redLine.test(line) ||
+  (summaryLine.test(line) && (badCount.test(line) || nothingRan.test(line))) ||
   // After its last count the runner speaks, not the code under test.
   (/^Error:/i.test(line) && !lines.slice(index + 1).some((later) => summaryLine.test(later) || /^(?:#|ℹ) pass/.test(later)));
 const clean = (output) => stripVTControlCharacters(output).split(/\r?\n/).map((line) => line.trim());
@@ -94,7 +100,7 @@ export function rejectedLine(output, command = '') {
     : 'riepilogo assente, tagliato o incompleto';
 }
 const positive =
-  /^(?:(?:#|ℹ)\s+pass\s+[1-9]\d*|(?:Tests:?\s+|=+\s*)?[1-9]\d* passed(?:, [1-9]\d* total|\s+\([^)]+\)| in [\d.]+s(?: =+)?)?)$/i;
+  /^(?:(?:#|ℹ)\s+pass\s+[1-9]\d*|(?:Tests:?\s+|=+\s*)?[1-9]\d* passed(?:, [1-9]\d* total|\s+\([^)]+\)|(?:, \d+ (?:warnings?|deselected))* in [\d.]+s(?: \(\d+:\d\d:\d\d\))?(?: =+)?)?)$/i;
 export function summaries(output, command = '') {
   const lines = clean(output);
   const own = runnerOf(command, config.testRunners);

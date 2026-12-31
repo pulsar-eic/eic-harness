@@ -95,12 +95,38 @@ export function codexPluginCheck(pluginRoot) {
 }
 
 // What the guard cannot read in a command is stopped by the pre-commit hook, when there is one.
-export function commitGateCheck(hook) {
+// `where`: the folder to edit when it is not simply the one of this repository. A hook outside the
+// project serves other repositories too, where the harness is not there.
+const hookLine = (script, call, outside) => `\`${outside ? `[ ! -x ${script} ] || ` : ''}${script} ${call}\``;
+
+export function commitGateCheck(hook, { outside = false, where = '' } = {}) {
   const name = 'controllo al commit';
   if (hook?.includes('commit-gate')) return { name, status: 'OK', detail: '' };
-  return hook
-    ? { name, status: 'WARN', detail: 'il tuo pre-commit non lo chiama: aggiungi `harness/run commit-gate || exit 1`' }
+  return hook || outside
+    ? { name, status: 'WARN', detail: `il tuo pre-commit non lo chiama: aggiungi ${hookLine('harness/run', 'commit-gate || exit 1', outside)}${where && ` in ${where}`}` }
     : { name, status: 'ROSSO', detail: 'assente: harness/refresh-graphs.sh --install-hooks' };
+}
+
+// The graphs also follow the edits made in Claude Code: a hook of the project in the way costs only delay.
+export function graphHooksCheck(hooks, { outside = false, where = '' } = {}) {
+  const name = 'aggiornamento dei grafi dagli hook Git';
+  const silent = Object.keys(hooks).filter((hook) => !/refresh-graphs\.sh"? --git-hook/.test(hooks[hook]));
+  const missing = outside ? [] : silent.filter((hook) => !hooks[hook]);
+  if (missing.length) return { name, status: 'ROSSO', detail: `${missing.join(', ')} assenti: harness/refresh-graphs.sh --install-hooks` };
+  return silent.length
+    ? { name, status: 'WARN', detail: `i tuoi ${silent.join(', ')} non lo chiamano: aggiungi ${hookLine('harness/refresh-graphs.sh', '--git-hook', outside)}${where && ` in ${where}`}` }
+    : { name, status: 'OK', detail: '' };
+}
+
+/** The Git hooks in force here, with the files the user edits when a tool stands in between. */
+export function readHooks(root, dir, gitDir) {
+  const real = (file) => (existsSync(file) ? realpathSync(file) : path.resolve(file));
+  const outside = [root, gitDir].every((base) => path.relative(real(base), real(dir)).startsWith('..'));
+  // Husky runs its own file, which calls the one of the user in the folder above.
+  const husky = path.basename(dir) === '_';
+  const text = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+  const hooks = Object.fromEntries(['pre-commit', 'post-commit', 'post-merge', 'post-checkout'].map((name) => [name, text(path.join(dir, name)) + (husky ? text(path.join(dir, '..', name)) : '')]));
+  return { hooks, outside, where: husky ? path.dirname(dir) : outside ? dir : '' };
 }
 
 // A fresh clone has the files of the harness and none of its programs, graphs and git hooks.
@@ -205,7 +231,8 @@ function main() {
     breaker = null;
   }
   results.push(toolsCheck(existsSync(path.join(root, 'harness/.tools/bin/engram'))));
-  results.push(commitGateCheck(read(path.resolve(root, git(['rev-parse', '--git-path', 'hooks']).stdout.trim(), 'pre-commit'))));
+  const { hooks: { 'pre-commit': preCommit, ...graphHooks }, ...place } = readHooks(root, path.resolve(git(['rev-parse', '--git-path', 'hooks']).stdout.trim()), gitDir);
+  results.push(commitGateCheck(preCommit, place), graphHooksCheck(graphHooks, place));
   results.push(setupCheck(projectConfig(root)));
   const drift = outdated(root);
   results.push({ name: 'istruzioni del progetto', status: drift.length ? 'WARN' : 'OK', detail: drift.length ? `${drift.join(', ')}: esegui harness/run instructions` : '' });

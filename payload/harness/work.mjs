@@ -12,9 +12,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { INTENT_LOG, intentState, lastReceipt } from './intent.mjs';
-import { ticketOf } from './metrics.mjs';
-import { mapNotReady, parseTickets, resolveEffort } from './next-ticket.mjs';
-import { RECOVERED_LOG } from './review.mjs';
+import { history, mapNotReady, parseTickets, resolveEffort, ticketCommits } from './next-ticket.mjs';
+import { RECOVERED_LOG, reviewedCommits } from './review.mjs';
 import { TICKET_PATTERN, VERIFIER_LOG, passedTickets } from './verified.mjs';
 
 const COMMAND = 'harness/run work';
@@ -27,8 +26,27 @@ const PAUSE = new RegExp(
 );
 const RESUME = new RegExp(`${YES}(?:continua|continuiamo|procedi|procediamo|prosegui|proseguiamo|riprendi|riprendiamo|riparti|vai|andiamo|avanti)(?![\\p{L}])`, 'iu');
 // A server left running never finishes: it is not something the session is waiting for.
-const SERVER = /(?:^|[\s:])(?:dev|serve|preview|start|watch|storybook)(?=\s|$)|\btail\s+-f\b/i;
-const isServer = (command = '') => !command.includes('harness') && SERVER.test(command);
+const SERVER_WORD = /(?:^|[\s:])(?:dev|serve|preview|start|watch|storybook|runserver)(?=\s|$)/i;
+// What may stand before a program: assignments, wrappers, package runners, a folder.
+const BEFORE = String.raw`^(?:\w+=\S*\s+|(?:sudo|time|nohup|exec|env)\s+)*(?:(?:npx|bunx)\s+(?:-\S+\s+)*|(?:npm|pnpm|yarn|bun)\s+(?:(?:exec|dlx|run|x)\s+)?(?:--\s+)?|(?:uv|poetry|pipenv)\s+run\s+)?(?:python[\d.]*\s+-m\s+)?(?:\S*/)?`;
+const SERVER_PROGRAM = new RegExp(
+  `${BEFORE}(?:${[
+    String.raw`tail\s+-f\b`,
+    String.raw`vite(?!\S)(?!\s+(?:build|optimize)\b)`,
+    String.raw`http\.server\b`,
+    // Detached, it returns at once.
+    String.raw`docker[ -]compose\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*up(?=\s|$)(?!.*\s(?:-d|--detach|--wait)(?=\s|$))`,
+    String.raw`(?:uvicorn|hypercorn|gunicorn)\s.*\w:\w`,
+    String.raw`nodemon\s`,
+  ].join('|')})`,
+  'i',
+);
+/** What a command line ends up waiting for: its last part, an `echo` after it left out. */
+function isServer(command = '') {
+  const parts = command.split(/&&|\|\||;|\n|(?<![>&])&(?![>&])/).map((part) => part.replace(/^[\s({]+|[\s)}]+$/g, ''));
+  const last = parts.filter((part) => part && !/^(?:echo|true|exit)\b/.test(part)).at(-1) ?? '';
+  return !/\bharness\/run\s/.test(last) && (SERVER_WORD.test(last) || SERVER_PROGRAM.test(last));
+}
 
 const gitIn = (cwd) => (...args) =>
   execFileSync('git', args, {
@@ -70,16 +88,11 @@ export function openItems(state) {
     return state.steps
       .map((step, i) => ({ id: String(i + 1), title: step.text, why: 'da fare', ready: true, proof: step.proof }))
       .filter((step) => !step.proof);
+  if (!existsSync(state.root)) throw new Error(`il worktree ${state.root} non esiste più: chiudi il lavoro con ${COMMAND} stop, o riaprilo da un altro checkout con start`);
   const git = gitIn(state.root);
   const dir = commonDir(git, state.root);
-  const commits = new Map();
-  for (const row of git('log', '--format=%H%x1f%ct%x1f%s').split('\n')) {
-    const [sha, seconds, subject] = row.split('\x1f');
-    const tag = ticketOf(subject ?? '');
-    if (tag?.slug !== state.slug) continue;
-    const id = tag.key.split(' ')[1];
-    commits.set(id, [...(commits.get(id) ?? []), { sha, at: Number(seconds) * 1000 }]);
-  }
+  const tickets = parseTickets(planOf(state.root, state.slug, 'TICKETS.md'));
+  const commits = ticketCommits(history(git), state.slug, tickets);
   const passes = passedTickets(read(path.join(dir, VERIFIER_LOG)));
   const verified = (id) => {
     const pass = passes.get(`${state.slug} ${id}`);
@@ -93,19 +106,8 @@ export function openItems(state) {
     }
   };
   const since = Math.floor(Date.parse(state.since) / 1000) * 1000;
-  // A review that ran and failed (quota, outage) is logged as absent: it cannot hold the session.
-  const reviewed = new Set();
-  for (const line of read(path.join(dir, RECOVERED_LOG)).split('\n')) {
-    const [, ts, range] = /^(\S+) ([0-9a-f]+\.\.[0-9a-f]+) exit \d+$/.exec(line) ?? [];
-    if (!range || Date.parse(ts) < since) continue;
-    try {
-      for (const sha of git('rev-list', range).split('\n')) reviewed.add(sha);
-    } catch {
-      // A range of a branch that is gone.
-    }
-  }
+  const reviewed = reviewedCommits(git, read(path.join(dir, RECOVERED_LOG)), since);
   const items = [];
-  const tickets = parseTickets(planOf(state.root, state.slug, 'TICKETS.md'));
   for (const { id, title, blockedBy } of tickets) {
     if (state.tickets && !state.tickets.includes(id)) continue;
     const own = commits.get(id);
@@ -259,6 +261,13 @@ export function command(argv, { cwd, session, now = () => new Date().toISOString
     const reasons = mapNotReady(planOf(root, slug, 'MAP.md'));
     if (intentState(planOf(root, slug, 'intent.md')) === 'bozza') reasons.push('intent.md non approvato dall’utente');
     if (reasons.length) throw new Error(`Mappa non pronta: ${reasons.join('; ')}`);
+    let left = [];
+    try {
+      if (state && state.slug !== slug) left = openItems(state);
+    } catch {
+      // Its worktree is gone: there is nothing to go back to.
+    }
+    if (left.length) throw new Error(`È aperto altro lavoro${state.slug ? ` (${state.slug})` : ''}: ${list(left)}. Finiscilo o chiudilo prima con ${COMMAND} stop`);
     const tickets = args.slice(1);
     const unknown = tickets.filter((id) => !known.includes(id));
     if (unknown.length) throw new Error(`Ticket sconosciuti: ${unknown.join(', ')}`);
@@ -272,9 +281,12 @@ export function command(argv, { cwd, session, now = () => new Date().toISOString
   }
   if (!state) throw new Error('Nessun lavoro aperto in questa sessione.');
   if (action === 'stop') {
-    const left = describe(state);
     save(null);
-    return `Lavoro chiuso. ${left}`;
+    try {
+      return `Lavoro chiuso. ${describe(state)}`;
+    } catch {
+      return 'Lavoro chiuso.';
+    }
   }
   const target = (id) => {
     if (!openItems(state).some((item) => item.id === id)) throw new Error(`${id} non è tra ciò che resta aperto`);

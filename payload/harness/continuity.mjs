@@ -1,13 +1,13 @@
 // Read-only hints. Git is the work ledger, never the compacted conversation.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseRecovered, RECOVERED_LOG } from './review.mjs';
 import { findingHint } from './review-findings.mjs';
 import { currentCheckpoint, readCheckpoint } from './checkpoint.mjs';
-import { coveredBy, ticketOf } from './metrics.mjs';
-import { indexRows, mapNotReady, nextTicket, parseTickets, resolveEffort } from './next-ticket.mjs';
+import { coveredBy } from './metrics.mjs';
+import { history, indexRows, mapNotReady, nextTicket, parseTickets, resolveEffort, ticketCommits } from './next-ticket.mjs';
 import { VERIFIER_LOG, passedTickets } from './verified.mjs';
 import { lessonsDue } from './errors.mjs';
 
@@ -60,20 +60,11 @@ export function snapshot(cwd, arg) {
     lines.push(
       'Modifiche locali. Separa il diff pertinente con FILES.md, preserva il resto. Nessun cambio ramo.',
     );
-  const history = git('log', '--topo-order', '--format=%H%x1f%P%x1f%s').split('\n');
-  const commits = new Map();
-  const parents = new Map();
-  const tagged = new Map();
-  for (const row of history) {
-    const [sha, previous, subject] = row.split('\x1f');
-    parents.set(sha, previous ? previous.split(' ') : []);
-    const tag = ticketOf(subject ?? '');
-    if (tag?.slug !== slug) continue;
-    const id = tag.key.split(' ')[1];
-    if (!/^T\d+[a-z]?$/.test(id)) continue;
-    tagged.set(sha, id);
-    if (!commits.has(id)) commits.set(id, sha);
-  }
+  const rows = history(git);
+  const parents = new Map(rows.map((row) => [row.sha, row.parents]));
+  const delivered = ticketCommits(rows, slug, tickets);
+  const commits = new Map([...delivered].map(([id, own]) => [id, own[0].sha]));
+  const tagged = new Map([...delivered].flatMap(([id, own]) => own.map(({ sha }) => [sha, id])));
   // Check all revisions including parallel branches. Resolve ancestry in memory,
   // avoiding a subprocess per commit or historical review.
   function ancestor(sha, head) {
@@ -148,10 +139,10 @@ export function snapshot(cwd, arg) {
   )
     problems.push('riga non univoca in INDEX.md');
   if (
-    !/^pronta\b/i.test(effort.status ?? '') ||
-    (/Stato:/i.test(map) && !/Stato:\s*pronta\b/i.test(map))
+    !/^(?:pronta|in corso)\b/i.test(effort.status ?? '') ||
+    (/Stato:/i.test(map) && !/Stato:\s*(?:pronta|in corso)\b/i.test(map))
   )
-    problems.push('stato diverso da pronta');
+    problems.push('stato diverso da pronta o in corso');
   for (const name of ['intent', 'FILES', 'EXIT'])
     if (!read(path.join(dir, name + '.md')).trim()) problems.push(name + '.md assente o vuoto');
   if (
@@ -183,6 +174,6 @@ export function snapshot(cwd, arg) {
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   console.log(continuity(process.cwd(), process.argv[2]));
 }

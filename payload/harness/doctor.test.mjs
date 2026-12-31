@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
-import { breakerCheck, classify, codexBinaryCheck, codexPluginCheck, commitGateCheck, graphCheck, summarize, shadowedSkillsCheck, toolsCheck } from './doctor.mjs';
+import { breakerCheck, classify, codexBinaryCheck, codexPluginCheck, commitGateCheck, graphCheck, graphHooksCheck, readHooks, summarize, shadowedSkillsCheck, toolsCheck } from './doctor.mjs';
 
 test('the discovery graph: missing is red, behind is a warning, at HEAD is OK', () => {
   assert.equal(graphCheck('graphify', null, 'h1').status, 'ROSSO');
@@ -103,4 +106,28 @@ test('a clone without programs or commit gate is red; a pre-commit of the projec
   assert.equal(commitGateCheck('').status, 'ROSSO');
   assert.equal(commitGateCheck('#!/bin/sh\nnpx lint-staged\n').status, 'WARN');
   assert.equal(commitGateCheck('npx lint-staged\nharness/run commit-gate || exit 1\n').status, 'OK');
+});
+
+test('graph hooks: missing is red, the ones of the project are a warning with the line to add', (t) => {
+  const ours = '"$root/harness/refresh-graphs.sh" --git-hook\n';
+  assert.equal(graphHooksCheck({ 'post-commit': ours, 'post-merge': `echo mine\nharness/refresh-graphs.sh --git-hook\n` }).status, 'OK');
+  assert.equal(graphHooksCheck({ 'post-commit': '', 'post-merge': 'echo mine' }).status, 'ROSSO');
+  const foreign = graphHooksCheck({ 'post-commit': 'git lfs post-commit "$@"', 'post-merge': ours });
+  assert.equal(foreign.status, 'WARN');
+  assert.match(foreign.detail, /post-commit .*`harness\/refresh-graphs\.sh --git-hook`/);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'doctor-hooks-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A global core.hooksPath is never written, so nothing there can be "missing".
+  const global = readHooks(path.join(root, 'project'), path.join(root, 'global'), path.join(root, 'project/.git'));
+  assert.equal(global.outside, true);
+  assert.equal(graphHooksCheck(global.hooks, global).status, 'WARN');
+  assert.match(commitGateCheck(global.hooks['pre-commit'], global).detail, /`\[ ! -x harness\/run \] \|\| harness\/run commit-gate \|\| exit 1` in /);
+  // Husky: the line the user adds is in the folder above the one Git runs.
+  mkdirSync(path.join(root, 'project/.husky/_'), { recursive: true });
+  writeFileSync(path.join(root, 'project/.husky/_/pre-commit'), '. "$(dirname "$0")/h"\n');
+  const husky = () => readHooks(path.join(root, 'project'), path.join(root, 'project/.husky/_'), path.join(root, 'project/.git'));
+  assert.match(commitGateCheck(husky().hooks['pre-commit'], husky()).detail, /\.husky$/);
+  writeFileSync(path.join(root, 'project/.husky/pre-commit'), 'harness/run commit-gate || exit 1\n');
+  assert.equal(commitGateCheck(husky().hooks['pre-commit'], husky()).status, 'OK');
 });

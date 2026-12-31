@@ -10,11 +10,11 @@
 // It works in this checkout, where dependencies and graph are ready. Before moving the branch the
 // old solution gets the branch retry/<slug>-<Tn>/old; what the new agent leaves gets .../new.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { readErrors } from './errors.mjs';
+import { appendRecord, readErrors } from './errors.mjs';
 import { ticketOf } from './metrics.mjs';
 import { projectConfig } from './project.mjs';
 import { findingHint } from './review-findings.mjs';
@@ -39,13 +39,25 @@ function rows(text) {
 }
 
 const history = (cwd) => rows(read(path.join(common(cwd), RETRY_LOG)));
-const note = (cwd, event) => appendFileSync(path.join(common(cwd), RETRY_LOG), `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
+const note = (cwd, event) => appendRecord(path.join(common(cwd), RETRY_LOG), `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`);
 const UNDELIVERED = 'NON CONSEGNATO';
 /** Attempts that say something: one stopped by a permission or a missing decision may be repeated. */
 const counted = (events) =>
   events.reduce((kept, event) => (event.verdict === UNDELIVERED ? kept.toSpliced(kept.findLastIndex(({ kind, key }) => kind === 'started' && key === event.key), 1) : [...kept, event]), []);
 const receipts = (cwd) => read(path.join(common(cwd), VERIFIER_LOG));
 const open = (events) => events.filter(({ kind, key }) => kind === 'started' && !events.some((other) => other.kind === 'ended' && other.key === key));
+
+/** The other worktree an open attempt belongs to, or null: the log is shared, the lock is not. */
+function elsewhere(cwd, { root, branch }) {
+  if (root) return root !== cwd && existsSync(root) ? root : null;
+  // Noted by an older version: it is where the branch is checked out.
+  for (const block of gitIn(cwd)('worktree', 'list', '--porcelain').split('\n\n')) {
+    const place = /^worktree (.+)$/m.exec(block)?.[1];
+    if (place !== cwd && block.split('\n').includes(`branch refs/heads/${branch}`)) return place;
+  }
+  return null;
+}
+const awayFrom = (place, key) => `${key}: il tentativo è nel worktree ${place}. Può essere ancora in corso: attendi la fine; se si è interrotto, harness/run retry --restore da lì.`;
 
 /** FAIL verdicts of the ticket since its last PASS; NOT CHECKED proves nothing either way. */
 function failsInARow(text, key) {
@@ -105,7 +117,9 @@ function plan(cwd, slug, ticket) {
     throw new Error(text);
   };
   const events = counted(history(cwd));
-  if (open(events).length) stop(`Un tentativo è rimasto a metà (${open(events)[0].key}): harness/run retry --restore`);
+  const [left] = open(events);
+  if (left && elsewhere(cwd, left)) stop(awayFrom(elsewhere(cwd, left), left.key));
+  if (left) stop(`Un tentativo è rimasto a metà (${left.key}): harness/run retry --restore`);
   if (events.some((event) => event.key === key)) stop(`${key} è già ripartito una volta. Porta all’utente gli errori rimasti.`);
   const limit = limitOf(cwd);
   if (!limit) stop('Spento: freshRetry è 0 in harness.config.json.');
@@ -161,7 +175,15 @@ function restore(cwd, { key, branch, base, old }) {
   }
   if (kept !== base && kept !== old) git('branch', fresh, kept);
   git('reset', '-q', '--hard', old);
-  git('clean', '-qfd');
+  const list = (...args) => git(...args, '-z').split('\0').filter(Boolean);
+  const saved = new Set(list('ls-tree', '-r', '--name-only', kept));
+  const untracked = () => list('ls-files', '--others', '--exclude-standard');
+  for (const name of untracked()) if (saved.has(name)) rmSync(path.join(cwd, name), { force: true });
+  // What is left was ignored by a rule of the new agent that is gone now: it is in no commit, so it is
+  // not ours to delete.
+  const unsaved = untracked();
+  if (unsaved.length) console.log(`Restano sul disco, fuori da ogni commit: ${unsaved.slice(0, 5).join(', ')}${unsaved.length > 5 ? ` e altri ${unsaved.length - 5}` : ''}. Il nuovo tentativo li ignorava: toglili se non servono.`);
+  else git('clean', '-qfd');
   return kept !== base && kept !== old ? fresh : null;
 }
 
@@ -196,12 +218,20 @@ function retry(cwd, slug, ticket) {
   const saved = names(key).old;
   const errors = readErrors(cwd).filter((item) => item.source === 'verifier' && item.key === key && !item.fix).map(({ text }) => text);
   git('branch', saved, old);
-  note(cwd, { kind: 'started', key, branch, base, old });
+  note(cwd, { kind: 'started', key, root: cwd, branch, base, old });
   const began = Date.now();
   let verdict = 'INTERROTTO';
   let reason = '';
   try {
     git('reset', '-q', '--keep', base);
+    // An ignore rule of the ticket went away with it: its files would look like work of the new agent,
+    // and end up in a commit.
+    const bared = git('status', '--porcelain');
+    if (bared) {
+      git('reset', '-q', '--keep', old);
+      verdict = UNDELIVERED;
+      throw new Error(`Senza le regole di .gitignore del ticket questi file finirebbero in un commit: ${bared.split('\n').slice(0, 5).map((line) => line.slice(3)).join(', ')}. Spostali o ignorali in .git/info/exclude`);
+    }
     console.log(`${key}: riparte da ${base.slice(0, 9)}. La soluzione di prima è nel ramo ${saved}.`);
     const env = { ...process.env, HARNESS_RUN_SLUG: slug, HARNESS_RUN_TICKET: ticket, HARNESS_CODEX_STOP_GATE: '0' };
     const worker = spawnSync('claude', ['-p', '--model', 'opus', '--permission-mode', 'acceptEdits', '--allowedTools', ...WORKER_TOOLS, '--', prompt(key, errors)], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -254,6 +284,8 @@ function main(args) {
     if (!undo) return retry(cwd, slug, ticket);
     const [left] = open(counted(history(cwd)));
     if (!left) throw new Error('Nessuna ripartenza rimasta a metà.');
+    const place = elsewhere(cwd, left);
+    if (place) throw new Error(awayFrom(place, left.key));
     const kept = restore(cwd, left);
     note(cwd, { kind: 'ended', key: left.key, verdict: 'INTERROTTO' });
     console.log(`${left.key}: tornata la soluzione di prima.${kept ? ` Il resto è in ${kept}.` : ''}`);

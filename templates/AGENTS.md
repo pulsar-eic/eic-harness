@@ -13,8 +13,8 @@ Non modificare `AGENTS.md`, `CLAUDE.md`, skill o `harness/` durante un task di p
 - Slice verticale con il test come prova; dopo il verde una sola semplificazione; un modulo sostituito non resta in parallelo al nuovo.
 
 ### Osmani
-- Una fetta sottile alla volta: test rosso, codice minimo, verde, commit. Mai più di un comportamento nuovo senza una prova eseguita (`incremental-implementation`, `test-driven-development`).
-- Prima di togliere o semplificare codice capisci perché c'è (`code-simplification`). Dati in ingresso, permessi e segreti si controllano al confine del sistema (`security-and-hardening`, `api-and-interface-design`).
+- Una fetta sottile alla volta: test rosso, codice minimo, verde, commit. Mai più di un comportamento nuovo senza una prova eseguita (`test-driven-development`).
+- Prima di togliere o semplificare codice capisci perché c'è. Dati in ingresso, permessi e segreti si controllano al confine del sistema.
 - Una libreria o un comando si usa dalla documentazione corrente (Context7), non a memoria.
 
 ### Ordine di partenza
@@ -50,9 +50,9 @@ Per errori ricorrenti o correzioni esplicite usa self-improve in chiusura: regis
 
 - In pianificazione lavora in Plan mode: `intent.md`, `MAP.md`, `TICKETS.md`, `FILES.md` ed `EXIT.md` in `docs/slices/<slug>/`, con la riga in `docs/slices/INDEX.md`. Non scrive prodotto.
 - Per implementare usa `harness/run start <N>`: lancia Claude Code sul prossimo ticket.
-- Non scrive ticket: pianifica se richiesto e rivede. Il verdetto e' di `harness/run verify <slug> <Tn>`.
+- Non implementa ticket: pianifica se richiesto e rivede. Il verdetto e' di `harness/run verify <slug> <Tn>`.
 - Progetto Engram: `__PROJECT_SLUG__`.
-- Non committare, pushare o aprire PR salvo richiesta.
+- Non committare, pushare o aprire PR salvo richiesta. Un piano approvato (solo `docs/slices/`) si committa.
 
 ## Progetto
 

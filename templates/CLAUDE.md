@@ -12,8 +12,8 @@ Contratto: `HARNESS.md`. Durante i task di prodotto modifica l'harness solo su r
 - Slice verticale con il test come prova; dopo il verde una sola semplificazione; un modulo sostituito non resta in parallelo al nuovo.
 
 ### Osmani
-- Una fetta sottile alla volta: test rosso, codice minimo, verde, commit. Mai più di un comportamento nuovo senza una prova eseguita (`incremental-implementation`, `test-driven-development`).
-- Prima di togliere o semplificare codice capisci perché c'è (`code-simplification`). Dati in ingresso, permessi e segreti si controllano al confine del sistema (`security-and-hardening`, `api-and-interface-design`).
+- Una fetta sottile alla volta: test rosso, codice minimo, verde, commit. Mai più di un comportamento nuovo senza una prova eseguita (`test-driven-development`).
+- Prima di togliere o semplificare codice capisci perché c'è. Dati in ingresso, permessi e segreti si controllano al confine del sistema.
 - Una libreria o un comando si usa dalla documentazione corrente (Context7), non a memoria.
 
 ### Ordine di partenza

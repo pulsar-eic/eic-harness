@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { cloneLine, dailyWatch, inboxLine, sessionContext } from './session-resume.mjs';
 
@@ -64,4 +69,44 @@ test('after a compaction the loop entry points come back too', () => {
 test('a clone without the programs says so, with the command for a worktree', () => {
   assert.match(cloneLine('/missing', false), /install\.sh/);
   assert.match(cloneLine('/missing', true), /worktree\.sh setup \/missing/);
+});
+
+const script = fileURLToPath(new URL('./session-resume.mjs', import.meta.url));
+const context = (input) => {
+  const run = spawnSync(process.execPath, [script], { cwd: tmpdir(), input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: '' } });
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout).hookSpecificOutput.additionalContext;
+};
+function project(t) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'session-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'wt/demo');
+  mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });
+  writeFileSync(path.join(root, 'harness/.tools/bin/engram'), '');
+  mkdirSync(path.join(root, 'docs/slices/demo'), { recursive: true });
+  mkdirSync(path.join(root, 'src/deep'), { recursive: true });
+  writeFileSync(path.join(root, 'harness.config.json'), '{"configured":true}');
+  writeFileSync(path.join(root, 'docs/slices/demo/MAP.md'), 'Stato: pronta');
+  writeFileSync(path.join(root, 'docs/slices/demo/TICKETS.md'), '## T1 — Uno\n');
+  git('add', '-A');
+  git('commit', '-qm', 'docs: piano');
+  return { root, git };
+}
+
+test('a session that moved into a subfolder gets the context of its checkout', (t) => {
+  const { root } = project(t);
+  const deep = context({ source: 'compact', cwd: path.join(root, 'src/deep') });
+  assert.equal(deep, context({ source: 'compact', cwd: root }));
+  assert.doesNotMatch(deep, /install\.sh|avvia-progetto|Altri worktree/);
+  assert.match(context(null), /Sessione radicata/);
+});
+
+test('open work that cannot be read does not hide where to resume', (t) => {
+  const { root } = project(t);
+  mkdirSync(path.join(root, '.git/harness-work'));
+  writeFileSync(path.join(root, '.git/harness-work/s1.json'), JSON.stringify({ root: `${root}-gone`, since: '2026-01-01T00:00:00Z', armedAt: '2026-01-01T00:00:00Z', slug: 'demo', steps: [], questions: [], tickets: null }));
+  const text = context({ source: 'compact', cwd: root, session_id: 's1' });
+  assert.match(text, /non esiste più/);
+  assert.match(text, /Candidato T1/);
 });

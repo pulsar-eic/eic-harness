@@ -18,7 +18,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { recordAllow, recordBlock, reviewScope } from './review-findings.mjs';
-import { readTurn, runLocalGates as defaultRunLocalGates } from './stop-gates.mjs';
+import { appendLog, defaultRepoRoot, readTurn, runLocalGates as defaultRunLocalGates } from './stop-gates.mjs';
 
 // The Stop hook is registered with `timeout: 900` (.claude/settings.json): the Codex task gets what
 // the local gates left of it, minus a margin to record the review as ABSENT before the hook dies.
@@ -96,6 +96,8 @@ export function decide({ now, breaker, runTask, probe }) {
   const task = runTask();
   if (task.verdict === 'allow') return { block: false, absent: false, breaker: null };
   if (task.verdict === 'block') return { block: true, reason: task.reason, breaker: null };
+  // Not a fault of Codex: the breaker stays as it is.
+  if (task.verdict === 'skipped') return { block: false, absent: true, reason: task.reason, breaker };
 
   const probeText = probe();
   const retryAt = parseRetryAt(probeText);
@@ -133,12 +135,19 @@ export function treeState(cwd) {
   };
   try {
     const top = git('rev-parse', '--show-toplevel').trim();
-    const hash = createHash('sha256').update(git('rev-parse', 'HEAD')).update(git('diff', 'HEAD', '--binary', '--no-ext-diff'));
-    for (const name of git('ls-files', '--others', '--exclude-standard', '-z', '--full-name', top).split('\0').filter(Boolean)) {
+    const diff = git('diff', 'HEAD', '--binary', '--no-ext-diff');
+    const hash = createHash('sha256').update(git('rev-parse', 'HEAD')).update(diff);
+    const untracked = git('ls-files', '--others', '--exclude-standard', '-z', '--full-name', top).split('\0').filter(Boolean);
+    for (const name of untracked) {
       const stat = lstatSync(path.join(top, name), { throwIfNoEntry: false });
       hash.update(`${name}\0${stat?.size}\0${stat?.mtimeMs}\0`);
     }
-    return { state: hash.digest('hex'), file: path.join(git('rev-parse', '--absolute-git-dir').trim(), 'harness-reviewed.json') };
+    return {
+      state: hash.digest('hex'),
+      file: path.join(git('rev-parse', '--absolute-git-dir').trim(), 'harness-reviewed.json'),
+      clean: !diff && !untracked.length,
+      headAt: Number(git('log', '-1', '--format=%ct')) * 1000,
+    };
   } catch {
     return null;
   }
@@ -146,28 +155,51 @@ export function treeState(cwd) {
 
 const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'Skill', 'WebSearch', 'WebFetch', 'AskUserQuestion', 'ToolSearch', 'TodoWrite']);
 
-// A turn that changed nothing has nothing to review. The first time in a checkout there is no state
-// to compare with, so any tool that could have written counts as a change.
-function nothingToReview(tree, transcript) {
-  if (!tree) return false;
+/**
+ * What this checkout knows of its trees: `state` had an ALLOW, `absent` was already reported as not
+ * reviewed, `seen` was there at `seenAt` before any work, and was not reviewed either.
+ */
+function readTree(tree) {
   try {
-    return JSON.parse(readFileSync(tree.file, 'utf8')).state === tree.state;
+    return JSON.parse(readFileSync(tree.file, 'utf8')) ?? {};
   } catch {
-    // Never reviewed here.
-  }
-  try {
-    return !readTurn(transcript).turn.some((entry) => entry?.type === 'assistant' && Array.isArray(entry.message?.content) &&
-      entry.message.content.some((block) => block?.type === 'tool_use' && !READ_ONLY.has(block.name)));
-  } catch {
-    return false;
+    return null;
   }
 }
 
-function markReviewed(tree) {
+function writeTree(tree, known) {
   try {
-    if (tree) writeFileSync(tree.file, `${JSON.stringify({ state: tree.state })}\n`);
+    if (tree) writeFileSync(tree.file, `${JSON.stringify(known)}\n`);
   } catch {
     // A read-only .git costs one more review, never a turn.
+  }
+}
+
+const markReviewed = (tree) => writeTree(tree, { state: tree?.state });
+
+// A turn that changed nothing has nothing to review. The first time in a checkout there is no state to
+// compare with: what counts is whether this session, not only this turn (Esc runs no Stop), could have
+// written. A tree is recorded as reviewed without a review only when it holds no work: clean, with a
+// HEAD older than the session. Other code that was already there is only marked as seen: it is due
+// when the tree changes, or to a session that was writing before then.
+function nothingToReview(tree, transcript) {
+  if (!tree) return false;
+  const known = readTree(tree);
+  if (known?.state === tree.state) return true;
+  if (known && known.seen !== tree.state) return false;
+  try {
+    const { whole } = readTurn(transcript);
+    const writes = whole.filter((entry) => entry?.type === 'assistant' && Array.isArray(entry.message?.content) &&
+      entry.message.content.some((block) => block?.type === 'tool_use' && !READ_ONLY.has(block.name)));
+    if (known) return writes.every((entry) => Date.parse(entry.timestamp) >= known.seenAt);
+    // Git keeps whole seconds.
+    const began = Math.floor(Date.parse(whole.find((entry) => entry?.timestamp)?.timestamp) / 1000) * 1000;
+    if (tree.clean && (!writes.length || tree.headAt < began)) markReviewed(tree);
+    else if (writes.length) return false;
+    else writeTree(tree, { state: null, seen: tree.state, seenAt: Date.now() });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -329,38 +361,58 @@ async function review(input, deps) {
   if (local?.waiting || env.HARNESS_CODEX_STOP_GATE === '0') return notice;
   // Read before the review: what changes while it runs is still to be reviewed.
   const tree = treeState(cwd);
-  if (nothingToReview(tree, input.transcript_path)) {
-    markReviewed(tree);
-    return notice;
-  }
+  if (nothingToReview(tree, input.transcript_path)) return notice;
 
   const pluginRoot = resolvePluginRoot();
   const dir = resolveGitDir(cwd);
   if (!dir) return notice;
   const breakerFile = path.join(dir, 'codex-gate-breaker.json');
-  const absentLog = path.join(dir, 'codex-review-absent.log');
+  // Once per tree: a question asked while Codex is away adds nothing. False when it was already said.
+  const recordAbsent = (reason) => {
+    const known = tree && readTree(tree);
+    if (tree && known?.absent === tree.state) return false;
+    const head = spawn('git', ['rev-parse', '--short', 'HEAD'], { cwd, encoding: 'utf8' });
+    appendFileSync(
+      path.join(dir, 'codex-review-absent.log'),
+      `${new Date(now()).toISOString()} ${String(head.stdout ?? '').trim()} review Codex ASSENTE: ${reason}\n`,
+    );
+    stderr(`review Codex ASSENTE: ${reason}\n`);
+    // Without a state the next question would take this tree for one that needs no review.
+    if (tree) writeTree(tree, { state: null, ...known, absent: tree.state });
+    return true;
+  };
   // A plugin that is not on disk is an absent review, not a silent pass: once its cache
   // had been gone for days and harness:metrics still counted zero absences.
   if (!pluginRoot) {
-    const head = spawn('git', ['rev-parse', '--short', 'HEAD'], { cwd, encoding: 'utf8' });
-    appendFileSync(
-      absentLog,
-      `${new Date(now()).toISOString()} ${String(head.stdout ?? '').trim()} review Codex ASSENTE: plugin codex@openai-codex not installed\n`,
-    );
-    stderr('review Codex ASSENTE: plugin codex@openai-codex not installed\n');
+    recordAbsent('plugin codex@openai-codex not installed');
     return notice;
   }
-  const breaker = existsSync(breakerFile) ? JSON.parse(readFileSync(breakerFile, 'utf8')) : null;
+  let breaker = null;
+  try {
+    breaker = JSON.parse(readFileSync(breakerFile, 'utf8'));
+  } catch {
+    // Absent, or torn by a hook killed while writing: a review more, never one less.
+  }
 
-  const { loadPromptTemplate, interpolateTemplate } = await import(
-    pathToFileURL(path.join(pluginRoot, 'scripts/lib/prompts.mjs')).href
-  );
   const last = String(input.last_assistant_message ?? '').trim();
-  const model = reviewModel(cwd);
-  const prompt = interpolateTemplate(loadPromptTemplate(pluginRoot, 'stop-review-gate'), {
-    CLAUDE_RESPONSE_BLOCK: last ? `Previous Claude response:\n${last}` : '',
-  }) + '\nFor BLOCK, list each finding as a separate "- " bullet after the summary. Include file, lines and regression. Omit secrets and personal data.';
+  const model = reviewModel(defaultRepoRoot(cwd));
+  let prompt;
+  try {
+    const { loadPromptTemplate, interpolateTemplate } = await import(
+      pathToFileURL(path.join(pluginRoot, 'scripts/lib/prompts.mjs')).href
+    );
+    prompt = interpolateTemplate(loadPromptTemplate(pluginRoot, 'stop-review-gate'), {
+      CLAUDE_RESPONSE_BLOCK: last ? `Previous Claude response:\n${last}` : '',
+    });
+  } catch (error) {
+    // A plugin half removed or changed.
+    const reason = `plugin non leggibile: ${String(error?.message ?? error).split('\n')[0]}`;
+    if (recordAbsent(reason)) appendLog(dir, 'codex-stop-gate', 'error', reason, now);
+    return notice;
+  }
+  prompt += '\nFor BLOCK, list each finding as a separate "- " bullet after the summary. Include file, lines and regression. Omit secrets and personal data.';
 
+  const left = () => HOOK_TIMEOUT_MS - (now() - started);
   let scope;
   let report = '';
   let thread;
@@ -368,6 +420,7 @@ async function review(input, deps) {
     now: now(),
     breaker,
     runTask: () => {
+      if (left() < TASK_TIMEOUT_MIN_MS + HOOK_MARGIN_MS) return { verdict: 'skipped', reason: 'i controlli locali non hanno lasciato tempo alla review' };
       // Capture the reviewed revision before other sessions can advance HEAD.
       try {
         scope = reviewScope(cwd);
@@ -396,7 +449,8 @@ async function review(input, deps) {
         cwd,
         encoding: 'utf8',
         input: '',
-        timeout: PROBE_TIMEOUT_MS,
+        // After a task that timed out only the margin is left, and the outcome is still to be written.
+        timeout: Math.min(PROBE_TIMEOUT_MS, Math.max(1000, left() - HOOK_MARGIN_MS / 2)),
       });
       return `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`;
     },
@@ -406,12 +460,7 @@ async function review(input, deps) {
     writeFileSync(breakerFile, result.breaker ? `${JSON.stringify(result.breaker)}\n` : 'null\n');
   }
   if (result.absent) {
-    const head = spawn('git', ['rev-parse', '--short', 'HEAD'], { cwd, encoding: 'utf8' });
-    appendFileSync(
-      absentLog,
-      `${new Date(now()).toISOString()} ${String(head.stdout ?? '').trim()} review Codex ASSENTE: ${result.reason}\n`,
-    );
-    stderr(`review Codex ASSENTE: ${result.reason}\n`);
+    recordAbsent(result.reason);
   } else if (result.block) {
     let tracking;
     try {

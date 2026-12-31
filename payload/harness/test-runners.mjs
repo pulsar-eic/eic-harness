@@ -27,7 +27,7 @@ export const RUNNERS = [
     id: 'rust', command: /^cargo (?:\+[\w.-]+ )?(?:test|nextest run)(?= |$)/, refuse: /--(?:no-run|list|help)\b/,
     read: byLine((line) => {
       const next = /^Summary \[.*\]\s+(\d+) tests? run: (\d+) passed(.*)$/.exec(line);
-      if (next) return next[1] === next[2] && count(next[1]) > 0 && !/failed|skipped|timed out/.test(next[3]);
+      if (next) return next[1] === next[2] && count(next[1]) > 0 && !/[1-9]\d* (?:failed|skipped|timed out)/.test(next[3]);
       const end = /^test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;/.exec(line);
       if (!end) return /^error(?:\[|:)/.test(line) ? false : null;
       // An empty binary or doc-test section is normal: it neither proves nor refutes.

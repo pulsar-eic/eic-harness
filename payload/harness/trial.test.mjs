@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { add, approve, list, rollback } from './propose.mjs';
-import { caseProblems, judgeTrial, margin } from './trial.mjs';
+import { add, approve, list, reject, rollback } from './propose.mjs';
+import { caseProblems, copyProject, judgeTrial, margin } from './trial.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RULE = '.claude/rules/zero.md';
@@ -149,4 +149,129 @@ test('a case must measure something, stay in its copy and not give the answer aw
   assert.match(bad({ check: { files: work.check.files, run: 'node hidden.mjs' } }), /run/);
   assert.match(bad({ expect: { match: ['('] } }), /espressione/);
   assert.match(bad({ model: 'opus' }), /model/);
+});
+
+const NEG = 'grep -qs uno docs/project/*.md && ! grep -qs due .claude/rules/*.md && echo si > uno.txt; grep -qs due .claude/rules/*.md && echo si > due.txt';
+
+test('an approved change under docs/project counts before its commit too', (t) => {
+  const { root, run } = project(t, NEG);
+  const first = add(root, { ...pair('regola uno vale\n', '', 'uno'), target: 'docs/project/note.md' });
+  assert.equal(run('try', first).status, 0);
+  approve(root, first);
+  assert.match(run('try', add(root, pair('regola due vale\n', '', 'due'))).stdout, new RegExp(`rompe la modifica approvata ${first}`));
+});
+
+test('instructions that Git ignores are tried like the others', (t) => {
+  const { root, run } = project(t, PAIR.replaceAll('.claude/rules/zero.md', '.claude/rules/*.md'));
+  writeFileSync(path.join(root, '.gitignore'), '.claude/\n');
+  const first = add(root, pair('regola uno vale\n', '', 'uno'));
+  assert.match(run('try', first).stdout, /con 3\/3: migliora/);
+  approve(root, first);
+  const next = run('try', add(root, { ...pair('regola due vale\n', '', 'due'), target: '.claude/rules/altra.md' }));
+  assert.match(next.stdout, /funzionano ancora le modifiche approvate prima \(1\)/, next.stderr);
+});
+
+test('of what Git ignores only the instructions reach a copy: no programs, no secrets', (t) => {
+  const { root } = project(t, '');
+  const skill = '.claude/skills/foo';
+  const write = (name, text = 'x') => {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text);
+  };
+  writeFileSync(path.join(root, '.gitignore'), '.claude/\n');
+  // Long enough together to exceed the arguments of one command.
+  for (let i = 0; i < 6000; i += 1) write(`${skill}/node_modules/${'pacchetto-'.repeat(18)}${i % 20}/${'file-'.repeat(30)}${i}.js`);
+  for (const name of ['SKILL.md', 'references/uso.md', '.env', '.env.local', 'chiave.pem', '.venv/bin/x', 'dati.json']) write(`${skill}/${name}`);
+  // Not ignored, not committed: a secret does not travel either.
+  for (const name of ['.env', 'server.key', 'id_rsa', 'node_modules/a/SKILL.md', 'SKILL.md', 'scripts/uso.sh']) write(`.agents/skills/bar/${name}`);
+  const link = path.join(root, '.claude/skills/fuori');
+  symlinkSync(path.join(root, 'harness'), link);
+  const copy = copyProject(root, { '.claude/rules/zero.md': 'regola\n' });
+  t.after(copy.drop);
+  copy.reset();
+  const inside = (name) => readdirSync(path.join(copy.dir, name), { recursive: true, withFileTypes: true }).filter((item) => !item.isDirectory()).map((item) => path.relative(copy.dir, path.join(item.parentPath ?? item.path, item.name))).sort();
+  assert.deepEqual(inside('.claude'), ['.claude/rules/zero.md', `${skill}/SKILL.md`, `${skill}/references/uso.md`]);
+  assert.deepEqual(inside('.agents'), ['.agents/skills/bar/SKILL.md', '.agents/skills/bar/scripts/uso.sh']);
+});
+
+test('the reason of an approved change never blocks the next one', (t) => {
+  const { root, run } = project(t, PAIR.replaceAll('.claude/rules/zero.md', '.claude/rules/*.md'));
+  const first = add(root, { ...pair('regola uno vale\n', '', 'uno'), why: 'L’agente ha usato git commit --no-verify due volte.' });
+  assert.equal(run('try', first).status, 0);
+  approve(root, first);
+  const second = add(root, { ...pair('regola due vale\n', '', 'due'), target: '.claude/rules/altra.md' });
+  const result = run('try', second);
+  assert.equal(result.status, 0, result.stderr);
+  approve(root, second);
+});
+
+test('the agent never finds the hidden checks of the approved cases', (t) => {
+  const { root, run } = project(t, `ls evals/harness >> "$(dirname "$0")/seen" 2>/dev/null; ${PAIR.replaceAll('.claude/rules/zero.md', '.claude/rules/*.md')}`);
+  const first = add(root, pair('regola uno vale\n', '', 'uno'));
+  run('try', first);
+  approve(root, first);
+  const second = run('try', add(root, { ...pair('regola due vale\n', '', 'due'), target: '.claude/rules/altra.md' }));
+  assert.match(second.stdout, /funzionano ancora le modifiche approvate prima \(1\)/, second.stderr);
+  assert.equal(readFileSync(path.join(root, '.git/seen'), 'utf8'), '');
+});
+
+const started = async (root, id, env = {}) => {
+  const child = spawn(process.execPath, [path.join(root, 'harness/propose.mjs'), 'try', id], { cwd: root, env: { ...process.env, HARNESS_CLAUDE_BIN: path.join(root, '.git/claude'), HARNESS_RUN_TICKET: '', ...env } });
+  let err = '';
+  child.stderr.on('data', (data) => (err += data));
+  const ended = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal, err })));
+  while (!existsSync(path.join(root, '.git/where'))) await new Promise((resolve) => setTimeout(resolve, 50));
+  return { child, ended };
+};
+
+test('a proposal decided while it was being tried does not come back', async (t) => {
+  const { root } = project(t, `sleep 1\n${OBEYS}`);
+  const id = add(root, proposal);
+  const { ended } = await started(root, id);
+  reject(root, id);
+  const { code, err } = await ended;
+  assert.equal(code, 1);
+  assert.match(err, /durante la prova/);
+  assert.deepEqual(list(root), []);
+});
+
+test('an interrupted trial leaves no copy, and the next one removes those of a killed process', async (t) => {
+  const { root, run } = project(t, `sleep 2\n${OBEYS}`);
+  const tmp = path.join(root, '.git/tmp');
+  mkdirSync(tmp);
+  const id = add(root, proposal);
+  const { child, ended } = await started(root, id, { TMPDIR: tmp });
+  child.kill('SIGTERM');
+  assert.equal((await ended).signal, 'SIGTERM');
+  assert.deepEqual(readdirSync(tmp), []);
+  const dead = spawnSync(process.execPath, ['-e', '']).pid;
+  const mine = `harness-trial-${process.pid}-viva`;
+  for (const name of [`harness-trial-${dead}-morta`, mine]) mkdirSync(path.join(tmp, name));
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  t.after(() => (before === undefined ? delete process.env.TMPDIR : (process.env.TMPDIR = before)));
+  assert.equal(run('try', id).status, 0);
+  assert.deepEqual(readdirSync(tmp), [mine]);
+});
+
+test('a copy does not write into the programs of the project and ignores the user\'s clone settings', (t) => {
+  const { root } = project(t, '');
+  mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });
+  symlinkSync(process.execPath, path.join(root, 'harness/.tools/bin/node'));
+  writeFileSync(path.join(root, '.gitignore'), '/harness/.tools\n.claude/\n');
+  mkdirSync(path.join(root, '.claude/skills/clonata'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: path.join(root, '.claude/skills/clonata') });
+  writeFileSync(path.join(root, '.claude/skills/clonata/SKILL.md'), 'x');
+  const config = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'clone.defaultRemoteName', GIT_CONFIG_VALUE_0: 'upstream' };
+  Object.assign(process.env, config);
+  t.after(() => Object.keys(config).forEach((name) => delete process.env[name]));
+  const copy = copyProject(root);
+  t.after(copy.drop);
+  copy.reset();
+  assert.equal(readlinkSync(path.join(copy.dir, 'harness/.tools/bin/node')), process.execPath);
+  writeFileSync(path.join(copy.dir, 'harness/.tools/bin/nuovo'), 'x');
+  copy.reset();
+  assert.ok(existsSync(path.join(copy.dir, '.claude/skills/clonata/SKILL.md')));
+  assert.deepEqual(readdirSync(path.join(root, 'harness/.tools/bin')), ['node']);
+  assert.deepEqual(readdirSync(path.join(copy.dir, 'harness/.tools/bin')), ['node'], 'each run finds the same programs');
 });

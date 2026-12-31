@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -71,9 +72,12 @@ test('Gentle custom resolves only the requested project components', () => {
   assert.doesNotMatch(dryRun.stdout, /^Components order: .*\b(?:persona|sdd|rdd|gga)\b/m);
 });
 
+// A server the project already had under the same name is its own: these probes are about ours.
+const theirs = (name, mark) => !JSON.stringify(mcpConfig.mcpServers?.[name] ?? mark).includes(mark) && `${name} e' del progetto`;
+
 test(
   'Engram direct MCP exposes and executes the local five-tool profile',
-  { timeout: 30_000 },
+  { timeout: 30_000, skip: theirs('engram', 'harness/.tools/bin/engram') },
   async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'harness-engram-'));
     try {
@@ -120,7 +124,7 @@ test(
   },
 );
 
-test('Context7 direct MCP starts from the pinned package', { timeout: 120_000 }, async () => {
+test('Context7 direct MCP starts from the pinned package', { timeout: 120_000, skip: theirs('context7', '--package=@upstash/context7-mcp@') }, async () => {
   await withMcpServer(getServerConfig('context7'), {}, async (client) => {
     const listed = await client.request('tools/list', {});
     assert.deepEqual(
@@ -204,6 +208,38 @@ test('Graphify warns about untracked code newer than the graph', { timeout: 30_0
   }
 });
 
+test('a graph built after an edit or a deletion is not called stale', { timeout: 30_000 }, () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'graphify-current-'));
+  try {
+    const git = (...args) =>
+      spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', ...args], { cwd: root, encoding: 'utf8' });
+    mkdirSync(path.join(root, 'scripts'));
+    copyFileSync(path.join(repoRoot, 'scripts/graphify'), path.join(root, 'scripts/graphify'));
+    const files = ['perché "no".ts', 'è via.ts', 'resta.ts'];
+    for (const file of files) writeFileSync(path.join(root, file), 'export const a = 1;\n');
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'probe');
+    writeFileSync(path.join(root, files[0]), 'export const a = 2;\n');
+    rmSync(path.join(root, files[1]));
+    mkdirSync(path.join(root, 'graphify-out'));
+    const graph = path.join(root, 'graphify-out/graph.json');
+    const warning = (names, date) => {
+      // Graphify may write a name with escapes.
+      const nodes = JSON.stringify(names.map((name) => ({ id: name, source_file: name }))).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+      writeFileSync(graph, `{"nodes":${nodes},"built_at_commit": "${git('rev-parse', 'HEAD').stdout.trim()}"}`);
+      utimesSync(graph, date, date);
+      return spawnSync(path.join(root, 'scripts/graphify'), ['explain', 'a'], { cwd: root, encoding: 'utf8', timeout: 25_000 }).stderr;
+    };
+    const later = new Date(Date.now() + 60_000);
+    assert.doesNotMatch(warning([files[0], files[2]], later), /cambiati/);
+    assert.match(warning(files, later), /1 file di codice cambiati/, 'it still answers with a deleted file');
+    assert.match(warning(files, new Date(2000, 0, 1)), /2 file di codice cambiati/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('code-review-graph is pinned for the graph refresh', () => {
   const result = spawnSync(
     path.join(repoRoot, 'harness/.tools/bin/code-review-graph'),
@@ -223,8 +259,12 @@ test('git hooks refresh both graphs after commit, merge and branch checkout', ()
     cwd: repoRoot,
     encoding: 'utf8',
   }).stdout.trim();
+  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim();
+  // A global core.hooksPath, or a hook the project already had, is the user's: doctor says what to add.
+  if ([repoRoot, common].every((dir) => path.relative(realpathSync(dir), existsSync(hooks) ? realpathSync(hooks) : hooks).startsWith('..'))) return;
   for (const name of ['post-commit', 'post-merge', 'post-checkout']) {
     const file = path.join(hooks, name);
+    if (existsSync(file) && !readFileSync(file, 'utf8').includes('installed by harness/refresh-graphs.sh')) continue;
     assert.ok(
       existsSync(file),
       `${file} is missing: run harness/refresh-graphs.sh --install-hooks`,

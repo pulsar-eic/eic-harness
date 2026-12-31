@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -479,4 +479,143 @@ test('the first turn that ran a command is reviewed, and so is one that cannot b
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd });
   await run({ cwd, transcript_path: '/missing' }, h.deps);
   assert.equal(companion(h.spawned).length, 1);
+});
+
+async function checkout(t, h) {
+  const { execFileSync } = await import('node:child_process');
+  const cwd = path.join(h.deps.gitDir(), 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  git('init', '-q');
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd, env: { ...process.env, GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' } });
+  // One transcript per session; every turn adds a prompt and one tool call.
+  const turn = async (session, tool) => {
+    const transcript = path.join(h.deps.gitDir(), `${session}.jsonl`);
+    const timestamp = new Date().toISOString();
+    appendFileSync(transcript, [
+      { type: 'user', origin: { kind: 'human' }, timestamp, message: { content: 'x' } },
+      { type: 'assistant', timestamp, message: { content: [{ type: 'tool_use', id: '1', name: tool, input: {} }] } },
+    ].map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+    return transcript;
+  };
+  const stop = async (transcript) => {
+    const before = companion(h.spawned).length;
+    await run({ cwd, transcript_path: transcript }, h.deps);
+    return companion(h.spawned).length - before;
+  };
+  return { cwd, git, turn, stop };
+}
+
+test('a first review that was ABSENT is still due, also after a commit and in another session', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  const answer = h.deps.spawn;
+  h.deps.spawn = (...args) => ({ ...answer(...args), status: 1, stdout: '' });
+  const first = await r.turn('prima', 'Edit');
+  writeFileSync(path.join(r.cwd, 'a.ts'), 'uno');
+  r.git('add', 'a.ts');
+  r.git('commit', '-qm', 'a');
+  assert.equal(await r.stop(first), 1);
+  h.deps.spawn = answer;
+  rmSync(path.join(h.deps.gitDir(), 'codex-gate-breaker.json'));
+  assert.equal(await r.stop(await r.turn('seconda', 'Read')), 1, 'a question in a new session');
+  assert.equal(await r.stop(await r.turn('seconda', 'Bash')), 0, 'reviewed now');
+});
+
+test('a turn stopped with Esc leaves its code to review', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  await r.turn('prima', 'Edit');
+  writeFileSync(path.join(r.cwd, 'a.ts'), 'uno');
+  // Another session only asks something: nothing is spent, and nothing is recorded as reviewed.
+  assert.equal(await r.stop(await r.turn('seconda', 'Read')), 0);
+  assert.equal(await r.stop(await r.turn('prima', 'Read')), 1, 'the next Stop of the same session');
+});
+
+test('a clean fresh clone is not reviewed, even after a command', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  assert.equal(await r.stop(await r.turn('prima', 'Bash')), 0);
+  r.git('commit', '-q', '--allow-empty', '-m', 'lavoro');
+  assert.equal(await r.stop(await r.turn('prima', 'Bash')), 1);
+});
+
+test('the review leaves time to record that it was ABSENT', async (t) => {
+  for (const [local, tasks] of [[0, 1], [700_000, 1], [830_000, 0]]) {
+    const h = harness(t);
+    let clock = 0;
+    let recorded;
+    await run({ cwd: '/repo' }, {
+      ...h.deps,
+      now: () => clock,
+      runLocalGates: () => {
+        clock += local;
+        return { block: false };
+      },
+      spawn: (command, args, options) => {
+        h.spawned.push({ command, args, options });
+        if (options.timeout) clock += options.timeout;
+        return { status: null, stdout: '', stderr: '' };
+      },
+      stderr: () => {
+        recorded ??= clock;
+      },
+    });
+    assert.equal(companion(h.spawned).length, tasks);
+    assert.ok(recorded <= Math.max(local, 870_000), `recorded at ${recorded}`);
+    const breaker = path.join(h.deps.gitDir(), 'codex-gate-breaker.json');
+    assert.equal(existsSync(breaker), tasks === 1, 'no time left is not a fault of Codex');
+  }
+});
+
+test('an unreadable breaker is ignored; a broken plugin is an absent review and a logged error', async (t) => {
+  const h = harness(t);
+  const file = (name) => path.join(h.deps.gitDir(), name);
+  writeFileSync(file('codex-gate-breaker.json'), '{"retryAt":"20');
+  await run({ cwd: '/repo' }, h.deps);
+  assert.equal(companion(h.spawned).length, 1);
+  const broken = harness(t);
+  rmSync(path.join(broken.deps.pluginRoot(), 'scripts/lib/prompts.mjs'));
+  await run({ cwd: '/repo' }, broken.deps);
+  assert.match(readFileSync(path.join(broken.deps.gitDir(), 'codex-review-absent.log'), 'utf8'), /ASSENTE: .*prompts\.mjs/);
+  assert.match(readFileSync(path.join(broken.deps.gitDir(), 'harness-blocks.log'), 'utf8'), /"hook":"codex-stop-gate","decision":"error"/);
+});
+
+test('the review model of the checkout is used from a subfolder too', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  mkdirSync(path.join(r.cwd, '.codex'));
+  mkdirSync(path.join(r.cwd, 'src'));
+  writeFileSync(path.join(r.cwd, '.codex/config.toml'), 'review_model = "gpt-test"\n');
+  await run({ cwd: path.join(r.cwd, 'src') }, h.deps);
+  assert.ok(companion(h.spawned)[0].args.includes('gpt-test'));
+});
+
+test('an absence is reported once for the same tree, and the review stays due', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  const lines = () => readFileSync(path.join(h.deps.gitDir(), 'codex-review-absent.log'), 'utf8').trim().split('\n').length;
+  const plugin = h.deps.pluginRoot;
+  h.deps.pluginRoot = () => null;
+  writeFileSync(path.join(r.cwd, 'a.ts'), 'uno');
+  await r.stop(await r.turn('prima', 'Edit'));
+  for (const session of ['prima', 'seconda', 'seconda']) await r.stop(await r.turn(session, 'Read'));
+  assert.equal(lines(), 1);
+  writeFileSync(path.join(r.cwd, 'a.ts'), 'due!');
+  await r.stop(await r.turn('seconda', 'Edit'));
+  assert.equal(lines(), 2, 'another tree');
+  h.deps.pluginRoot = plugin;
+  assert.equal(await r.stop(await r.turn('seconda', 'Read')), 1, 'Codex is back');
+  assert.equal(await r.stop(await r.turn('seconda', 'Read')), 0);
+});
+
+test('code that was there before the session is reviewed only once something changes', async (t) => {
+  const h = harness(t);
+  const r = await checkout(t, h);
+  writeFileSync(path.join(r.cwd, 'a.ts'), 'di prima');
+  assert.equal(await r.stop(await r.turn('prima', 'Read')), 0);
+  assert.equal(await r.stop(await r.turn('prima', 'Bash')), 0, 'ls');
+  assert.equal(await r.stop(await r.turn('seconda', 'Bash')), 0, 'ls in a later session');
+  writeFileSync(path.join(r.cwd, 'b.ts'), 'nuovo');
+  assert.equal(await r.stop(await r.turn('seconda', 'Edit')), 1);
 });

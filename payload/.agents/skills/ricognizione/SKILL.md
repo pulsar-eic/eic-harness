@@ -23,6 +23,8 @@ truth: every fact you keep from it is re-checked in the code.
 
 **2. The graph, then the code.** Graphify is the only discovery graph (CLAUDE.md, Discovery):
 
+- `harness/run locate "<two to four words of the code> <the user's words>"` when the request names no file or symbol:
+  it ranks the files to start from. Both languages together find more than either.
 - `graphify explain "<entry symbol>"` on each entry point: the page or route composer, the API
   controller, the service, the table.
 - `graphify affected "<symbol>" --depth 1` on each: who depends on it, which tests guard it.

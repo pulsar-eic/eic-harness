@@ -171,3 +171,68 @@ test('the results are compared with what happens without a fresh agent, and the 
   assert.match(retryHint(cwd, 'demo', 'T1'), /--results/);
   assert.match(retry('demo', 'T1').stderr, /esperimento è finito/);
 });
+
+test('an attempt of another worktree is named and cannot be undone from here', (t) => {
+  const { cwd, env, git, base, old } = fixture(t);
+  const other = `${cwd}-b`;
+  t.after(() => rmSync(other, { recursive: true, force: true }));
+  git('worktree', 'add', '-qb', 'wt/other', other, base);
+  writeFileSync(path.join(other, 'mine.txt'), 'mine');
+  const inOther = (...args) => spawnSync(process.execPath, [cli('retry'), ...args], { cwd: other, env, encoding: 'utf8' });
+  const log = path.join(cwd, '.git/harness-retries.jsonl');
+  const started = (more) => writeFileSync(log, `${JSON.stringify({ kind: 'started', key: 'demo T1', branch: 'wt/demo', base, old, ...more })}\n`);
+  // Without `root` it was written by an older version: the branch in use says where it is.
+  for (const more of [{ root: cwd }, {}]) {
+    started(more);
+    for (const args of [['--restore'], ['demo', 'T2']]) {
+      const run = inOther(...args);
+      assert.equal(run.status, 2);
+      assert.ok(run.stderr.includes(cwd), run.stderr);
+    }
+    assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: other, encoding: 'utf8' }).trim(), 'wt/other');
+    assert.equal(readFileSync(path.join(other, 'mine.txt'), 'utf8'), 'mine');
+    assert.equal(git('rev-parse', 'HEAD'), old);
+  }
+  started({ root: `${cwd}-gone` });
+  assert.equal(spawnSync(process.execPath, [cli('retry'), '--restore'], { cwd, env, encoding: 'utf8' }).status, 0, 'a worktree that is gone does not block it for ever');
+});
+
+test('a private file the ticket itself ignores is neither committed nor counted against the new agent', (t) => {
+  const { cwd, git, write, commit, verdict, retry, text } = fixture(t, { fails: 0 });
+  write('.gitignore', '.env.local\n');
+  const old = commit('chore: ignore (demo T1)');
+  for (let i = 0; i < 2; i += 1) verdict('FAIL', 'demo T1', old);
+  write('.env.local', 'private');
+  const run = retry('demo', 'T1');
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stdout, /\.env\.local[\s\S]*non conta/);
+  assert.equal(existsSync(path.join(cwd, '.git/prompt')), false, 'no agent was started');
+  assert.equal(git('rev-parse', 'HEAD'), old);
+  assert.equal(text('.env.local'), 'private');
+  assert.equal(git('log', '--all', '--format=%h', '--', '.env.local'), '');
+  assert.equal(git('branch', '--list', 'retry/*'), '');
+  rmSync(path.join(cwd, '.env.local'));
+  assert.equal(retry('demo', 'T1').status, 0, 'and it can be repeated');
+});
+
+test('files ignored only by the new agent are not deleted when the first solution comes back', (t) => {
+  const { cwd, git, base, old, retry, text, write } = fixture(t);
+  appendFileSync(path.join(cwd, '.git/harness-retries.jsonl'), `${JSON.stringify({ kind: 'started', key: 'demo T1', root: cwd, branch: 'wt/demo', base, old })}\n`);
+  git('reset', '-q', '--hard', base);
+  write('.gitignore', 'out/\n');
+  write('out/report.txt', 'result');
+  write('left.txt', 'half');
+  const run = retry('--restore');
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(text('out/report.txt'), 'result');
+  assert.match(run.stdout, /out\/report\.txt/);
+  assert.equal(existsSync(path.join(cwd, 'left.txt')), false);
+  assert.equal(git('show', 'retry/demo-T1/new:left.txt'), 'half');
+});
+
+test('an attempt noted after a torn line is still found', (t) => {
+  const { cwd, retry } = fixture(t);
+  appendFileSync(path.join(cwd, '.git/harness-retries.jsonl'), '{"ts":"20');
+  assert.equal(retry('demo', 'T1').status, 0);
+  assert.match(retry('--results').stdout, /1 su 5 tentativi previsti, 1 chiusi/);
+});

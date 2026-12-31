@@ -145,12 +145,14 @@ function isLinked(root) {
 function main() {
   let input = {};
   try {
-    input = JSON.parse(readFileSync(0, 'utf8') || '{}');
+    input = JSON.parse(readFileSync(0, 'utf8') || '{}') ?? {};
   } catch {
     // No input: still print the context.
   }
   // cwd first: with `claude -w` CLAUDE_PROJECT_DIR is the main checkout, cwd the worktree.
-  const root = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  // After a `cd` a compaction starts from a subfolder: the state is the one of its checkout.
+  const root = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' }).stdout?.trim() || cwd;
   const branch = spawnSync('git', ['branch', '--show-current'], {
     cwd: root,
     encoding: 'utf8',
@@ -159,7 +161,12 @@ function main() {
   if (!input.agent_id) {
     try {
       const hint = branch?.startsWith('wt/') ? continuity(root) : findingHint(root);
-      const work = workHint(root, input.session_id);
+      let work = '';
+      try {
+        work = workHint(root, input.session_id);
+      } catch (error) {
+        hints.push(`Lavoro aperto non letto: ${String(error.message).slice(0, 300)}`);
+      }
       if (work) hints.push(work);
       if (hint) hints.push(...(work ? [] : ['Solo per ripresa, non avviare lavoro autonomamente.']), hint);
     } catch {

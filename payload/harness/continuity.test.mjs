@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { continuity } from './continuity.mjs';
+import { continuity, snapshot } from './continuity.mjs';
 import { record, route } from './skill-route.mjs';
 import { parseTickets } from './next-ticket.mjs';
 
@@ -87,6 +87,28 @@ test('resume preserves unfinished work and checks the latest tagged commit', (t)
   assert.match(continuity(cwd, '../demo'), /non univoco/);
   git('branch', '-m', 'main');
   assert.match(continuity(cwd), /non univoco/);
+});
+test('a revert reopens its ticket; a slice in corso can start; a link to the project resumes too', (t) => {
+  const base = mkdtempSync(path.join(tmpdir(), 'harness-revert-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const cwd = path.join(base, 'p');
+  mkdirSync(path.join(cwd, 'docs/slices/demo'), { recursive: true });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'wt/demo');
+  writeFileSync(path.join(cwd, 'docs/slices/INDEX.md'), '| 1 | demo | Demo | in corso |');
+  const slice = { MAP: 'Stato: in corso', intent: 'x', FILES: 'x', EXIT: 'x', TICKETS: '## T1 — Uno\n## T2 — Due\nBloccato da: T1\n' };
+  for (const [name, text] of Object.entries(slice)) writeFileSync(path.join(cwd, `docs/slices/demo/${name}.md`), text);
+  git('add', '-A');
+  git('commit', '-qm', 'docs: piano');
+  assert.equal(snapshot(cwd).ready, true, snapshot(cwd).text);
+  git('commit', '-q', '--allow-empty', '-m', 'feat: x (demo T1)');
+  writeFileSync(path.join(cwd, '.git/harness-verifier.log'), JSON.stringify({ key: 'demo T1', head: git('rev-parse', 'HEAD'), verdict: 'PASS' }));
+  assert.match(continuity(cwd), /Candidato T2/);
+  git('commit', '-q', '--allow-empty', '-m', 'Revert "feat: x (demo T1)"', '-m', `This reverts commit ${git('rev-parse', 'HEAD')}.`);
+  assert.match(continuity(cwd), /Candidato T1/);
+  assert.deepEqual(snapshot(cwd).passed, []);
+  symlinkSync(path.dirname(fileURLToPath(import.meta.url)), path.join(base, 'link'));
+  assert.match(execFileSync(process.execPath, [path.join(base, 'link/continuity.mjs')], { cwd, encoding: 'utf8' }), /Ripresa demo/);
 });
 test('lettered blockers remain distinct', () => {
   const tickets = parseTickets('## T6b — test\n## T7 — run\nBloccato da: T6b');

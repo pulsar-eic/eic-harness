@@ -110,3 +110,10 @@ test('a project that never ran the evals gets no draft about them', (t) => {
   writeFileSync(path.join(root, '.git/harness-evals.json'), JSON.stringify({ commit: 'a', passed: 1, total: 2 }));
   assert.equal(evalsState(root).stale, 1);
 });
+
+test('a project without the folder of the cases has no cases', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'harness-watch-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  assert.deepEqual(evalsState(root), { stale: null, evidence: null });
+});

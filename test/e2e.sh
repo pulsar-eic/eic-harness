@@ -15,7 +15,8 @@ for name in node npm npx git python3 claude codex flock gtimeout; do
 done
 export PATH="$HOME/.local/bin:$work/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset CLAUDECODE
-project="$work/progetto-prova"
+# A space in the path, as many real folders have.
+project="$work/progetto prova"
 rm -rf "$project"
 mkdir -p "$project/src" "$project/.claude"
 cd "$project"
@@ -157,7 +158,7 @@ git checkout -q REVIEW.md
 echo "modifica dell'utente rispettata"
 
 node "$repo/bin/eic-harness.mjs" uninstall "$project"
-[[ ! -e package.json && ! -e AGENTS.md ]]
+[[ ! -e package.json && ! -e AGENTS.md && ! -e graphify-out && ! -e .atl ]]
 [[ "$(cat CLAUDE.md)" == "$(printf '# Le mie regole\n\nNon toccare questa riga.')" ]]
 [[ ! -e harness && ! -e .mcp.json && ! -e .git/hooks/post-commit && ! -e .git/hooks/pre-commit ]]
 echo "disinstallazione: file originali ripristinati"

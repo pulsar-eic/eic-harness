@@ -99,7 +99,7 @@ mappa a ticket di decisione: scrivi direttamente `MAP.md` corta, un `T1` in
 
 ### 3. La mappa
 
-`MAP.md` è la mappa Wayfinder. Le decisioni non sono issue: sono voci `D-n`
+`MAP.md` è la mappa Wayfinder. Le decisioni non sono issue: sono voci `D1`, `D2`…
 dentro la mappa.
 
 ```markdown
@@ -120,7 +120,7 @@ Planner: Codex | Claude. Intent: `intent.md`.
 ## Decisioni aperte
 ### D1 — <titolo> (grilling | research | prototype | task; HITL | AFK)
 Domanda: ...
-Bloccata da: D-n | nessuna
+Bloccata da: D1 | nessuna
 Presa da: <runtime, data> | libera
 ## Decisioni prese
 - **D1 — <titolo>**: <risposta in una riga> (<data>)
@@ -132,7 +132,7 @@ Presa da: <runtime, data> | libera
 
 - **Prendere** una decisione: scrivi `Presa da:` prima di lavorarci.
 - **Chiudere**: sposta la voce in `Decisioni prese` con la risposta; i dettagli
-  lunghi vanno in `docs/slices/<slug>/decisions/D-n.md`, linkati.
+  lunghi vanno in `docs/slices/<slug>/decisions/D1.md`, linkati.
 - **Frontiera**: le `Decisioni aperte` libere con i bloccanti già presi.
 - Il grill va avanti a giri nella stessa sessione finché la mappa non ha più
   decisioni aperte né nebbia. Vince sul limite di un ticket per sessione della
@@ -155,8 +155,8 @@ chiesto solo il piano, finisce qui.
 
 Solo Claude, con la skill `implementa`: «avvia implementazione di wayfinder 2»
 oppure «implementa <slug> T3». `harness/run next <n|slug>` dice il prossimo
-ticket. Un ticket è fatto quando esiste un commit con `(<slug> T-n)` in fondo al
-soggetto.
+ticket. Un ticket è fatto quando esiste un commit con `(<slug> T1)` in fondo al
+soggetto, non annullato da un revert. Per un `difetto` il solo test rosso non basta.
 
 ## Numerazione
 

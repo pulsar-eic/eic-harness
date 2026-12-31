@@ -11,7 +11,7 @@
 // every worktree sees it and no commit carries it.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -35,6 +35,8 @@ export function readErrors(cwd) {
     try {
       const event = JSON.parse(line);
       if (event.kind === 'found' && !found.has(event.id)) found.set(event.id, event);
+      // Found again after the correction: open again, with the lesson it had.
+      else if (event.kind === 'found' && event.source === 'verifier') delete found.get(event.id).fix;
       else if (event.kind === 'fixed' && found.has(event.id)) found.get(event.id).fix ??= event.fix;
       // The last one counts: a lesson can be corrected.
       else if (event.kind === 'lesson' && found.has(event.id)) found.get(event.id).lesson = event.lesson;
@@ -45,10 +47,26 @@ export function readErrors(cwd) {
   return [...found.values()];
 }
 
+/** Adds whole lines to a log. After a write cut short they start on a new one, or they would be lost with it. */
+export function appendRecord(file, lines) {
+  let torn = false;
+  if (existsSync(file)) {
+    const fd = openSync(file, 'r');
+    try {
+      const { size } = fstatSync(fd);
+      const last = Buffer.alloc(1);
+      torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
+    } finally {
+      closeSync(fd);
+    }
+  }
+  appendFileSync(file, (torn ? '\n' : '') + lines, { mode: 0o600 });
+}
+
 // Losing a note must not stop the check that found the defect.
 function append(cwd, events) {
   try {
-    if (events.length) appendFileSync(logOf(cwd), events.map((event) => `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`).join(''), { mode: 0o600 });
+    if (events.length) appendRecord(logOf(cwd), events.map((event) => `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`).join(''));
     return true;
   } catch {
     process.stderr.write('Registro degli errori non scritto.\n');
@@ -60,7 +78,9 @@ function append(cwd, events) {
 export function recordFound(cwd, items) {
   let known;
   try {
-    known = new Set(readErrors(cwd).map(({ id }) => id));
+    // The verifier judges the code as it is now: what it finds again was not corrected. A review can be
+    // repeated on an old commit, so its corrected findings stay closed.
+    known = new Set(readErrors(cwd).filter(({ source, fix }) => source !== 'verifier' || !fix).map(({ id }) => id));
   } catch {
     known = new Set();
   }

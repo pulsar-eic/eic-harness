@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -279,4 +279,60 @@ test('a draft does not start; an intent older than the format asks nothing', (t)
   old.work('start', 'prova');
   old.finish('T1');
   assert.deepEqual(old.gate(), { block: false, notice: 'Lavoro finito.' });
+});
+
+test('a reverted ticket is open again', (t) => {
+  const r = repo(t);
+  r.work('start', 'prova', 'T1');
+  r.finish('T1');
+  assert.match(r.work(), /Niente di aperto/);
+  r.git('commit', '-q', '--allow-empty', '-m', 'Revert "feat: x (prova T1)"', '-m', `This reverts commit ${r.git('rev-parse', 'HEAD')}.`);
+  assert.match(r.work(), /T1 \(da fare\)/);
+});
+
+test('a server started with another tool does not end the turn; a job in a folder named harness still does', (t) => {
+  const r = repo(t);
+  r.work('start', 'prova');
+  const gate = (command) => r.gate([prompt(command)], { background_tasks: [{ type: 'shell', status: 'running', command }] });
+  for (const command of ['npx vite', 'vite --host', 'python3 -m http.server 8000', 'docker compose up', 'docker compose -f a.yml up', 'uvicorn app:app --reload', 'gunicorn -w 4 app:app', 'npx nodemon app.js', 'python manage.py runserver', 'cd /p/eic-harness && npm run dev'])
+    assert.equal(gate(command).block, true, command);
+  for (const command of ['npx vitest run', 'npx vite build', 'pip install uvicorn', 'docker compose build', 'harness/run start 44', '/p/harness/run watch', 'npm test'])
+    assert.deepEqual(gate(command), { block: false, waiting: true }, command);
+});
+
+test('open steps or another open slice are not replaced in silence', (t) => {
+  const r = repo(t);
+  r.work('steps', 'togli il file');
+  assert.throws(() => r.work('start', 'prova'), /1 \(da fare\).*work stop/);
+  r.work('done', '1', 'git rm');
+  r.work('start', 'prova', 'T1');
+  cpSync(path.join(r.root, 'docs/slices/prova'), path.join(r.root, 'docs/slices/altra'), { recursive: true });
+  assert.throws(() => r.work('start', 'altra'), /prova/);
+  assert.match(r.work('start', 'prova'), /T3/, 'the same slice may be opened again on more tickets');
+});
+
+test('work of a removed worktree can be read about, closed and replaced', (t) => {
+  const r = repo(t);
+  const gone = `${r.root}-gone`;
+  const lost = () => {
+    r.git('worktree', 'add', '-q', '--detach', gone);
+    command(['start', 'prova'], { cwd: gone, session: SESSION });
+    r.git('worktree', 'remove', '--force', gone);
+  };
+  lost();
+  assert.throws(() => r.work(), /non esiste più/);
+  assert.match(r.work('stop'), /Lavoro chiuso/);
+  assert.equal(readWork(r.dir, SESSION), null);
+  lost();
+  assert.match(r.work('start', 'prova', 'T1'), /T1/);
+});
+
+test('a compound command is judged by its last part, and a server by its program', (t) => {
+  const r = repo(t);
+  r.work('start', 'prova');
+  const gate = (command) => r.gate([prompt(command)], { background_tasks: [{ type: 'shell', status: 'running', command }] });
+  for (const command of ['docker compose up -d db && npm test', 'docker compose up -d --wait && npx playwright test', 'docker compose up --detach', 'cd packages/vite && pnpm test', 'pnpm add -D vite && pnpm test', 'pnpm add -D vite', 'npm run dev & npx playwright test', 'pip install nodemon x'])
+    assert.deepEqual(gate(command), { block: false, waiting: true }, command);
+  for (const command of ['pnpm build && pnpm vite --host', 'cd web && PORT=1 npx vite > out.log 2>&1', 'npm run dev | tee dev.log', 'npm run dev; echo fine', 'npm run dev &', '(cd web && npm run dev)', 'docker compose up -d db && docker compose up web', 'python -m uvicorn app:app', './node_modules/.bin/vite', 'uv run uvicorn app:app'])
+    assert.equal(gate(command).block, true, command);
 });

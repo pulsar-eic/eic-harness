@@ -37,7 +37,4 @@ feature reviewers' job).
 1. Decide: `pass` or `revise`. Default to `revise` when the diff adds an
    abstraction with a single caller and no written rung-6 justification.
 2. Report findings as: `file:line — issue — minimal_fix` (one line each).
-3. Append EXACTLY one JSON line to `progress/harness/reviews.jsonl`
-   (create dirs if missing):
-   `{"ts":"<ISO>","verdict":"pass|revise","rung_reached":0-6,"findings":<count>,"scope":"<short task label>"}`
-4. Your final message: verdict, rung estimate, findings list. Raw data, no prose padding.
+3. Your final message: verdict, rung estimate, findings list. Raw data, no prose padding.

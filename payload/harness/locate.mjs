@@ -44,11 +44,11 @@ export function root(word) {
 
 export const terms = (request) => [...new Set(tokens(request).filter((word) => !STOP.has(word)).map(root))].slice(0, 16);
 
-// A short root must be the whole word: «ore» is not in «store», nor in «oreficeria».
-const matches = (token, term) => (term.length < 4 ? token === term : token.startsWith(term));
+// A short root must be the whole word, in any of its forms: «tag» is in «tags», «ore» is not in «store».
+const matches = (token, term) => (term.length < 4 ? token === term || root(token) === term : token.startsWith(term));
 function pattern(term) {
   const capital = term[0].toUpperCase() + term.slice(1);
-  const end = term.length < 4 ? '(?![a-z])' : '';
+  const end = term.length < 4 ? '(?:s|es|ed|ing)?(?![a-z])' : '';
   return `(?<![A-Za-z])${term}${end}|${capital}${end}|(?<![A-Za-z])${term.toUpperCase()}`;
 }
 
@@ -78,11 +78,11 @@ export async function locate(top, request, { limit = 10 } = {}) {
   };
   if (!wanted.length) return { files: [], missing: [], hasGraph: false };
   const [listed, log] = await Promise.all([
-    git('ls-files', '--cached', '--others', '--exclude-standard', '--deduplicate'),
-    git('log', '--no-merges', '-n', String(COMMITS), '--name-only', '--format=%x01%s'),
+    git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate'),
+    git('log', '-z', '--no-merges', '-n', String(COMMITS), '--name-only', '--format=%x01%s'),
   ]);
   const docs = new Map();
-  for (const file of listed.split('\n')) {
+  for (const file of listed.split('\0')) {
     if (!CODE.test(file) || TEST.test(file) || NOT_PRODUCT.test(file) || MIGRATION.test(file)) continue;
     const size = statSync(path.join(top, file), { throwIfNoEntry: false })?.size;
     if (size === undefined) continue;
@@ -110,7 +110,7 @@ export async function locate(top, request, { limit = 10 } = {}) {
     });
   }
   for (const commit of log.split('\x01').slice(1)) {
-    const [subject, ...files] = commit.split('\n').filter(Boolean);
+    const [subject, ...files] = commit.split(/[\0\n]+/).filter(Boolean);
     if (!subject || files.length > MAX_FILES_PER_COMMIT) continue;
     const words = tokens(subject);
     for (const file of files) if (docs.has(file)) note(docs.get(file), 'history', words);

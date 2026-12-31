@@ -1,7 +1,7 @@
 // harness/run instructions [--check]: the part of CLAUDE.md and AGENTS.md that belongs to this
 // project, written from harness.config.json and from the build files. Same input, same text: running
 // it again changes nothing. Everything outside the two markers stays as the user wrote it.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -66,7 +66,7 @@ export function outdated(root, config = projectConfig(root)) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
   const config = projectConfig(root);
   const stale = outdated(root, config);

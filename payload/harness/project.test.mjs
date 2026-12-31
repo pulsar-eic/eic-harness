@@ -89,5 +89,6 @@ test('design-check measures contrast and names what is missing, in both themes',
   assert.match(designProblems(css(noFocus)).join('\n'), /tema chiaro: manca --color-focus/);
   assert.match(designProblems(css(colors, `[data-theme="dark"] {\n${theme({ ...colors, bg: '#111111' })}\n}`)).join('\n'), /tema scuro: text su bg/);
   assert.match(designProblems(css(colors).replace(/@media[\s\S]*/, '')).join('\n'), /prefers-reduced-motion/);
+  for (const first of ['@import "tailwindcss";', '@charset "utf-8";', '@layer base, components;']) assert.deepEqual(designProblems(`${first}\n${css(colors)}`), [], first);
   assert.deepEqual(designProblems('.x { color: red }'), ['nessun blocco :root con i token']);
 });

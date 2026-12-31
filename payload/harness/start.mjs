@@ -17,7 +17,7 @@ function inspect(cwd, arg) {
   const allowed = (t) => t.blockedBy.every((id) => done.has(id));
   const waiting = state.tickets.find((t) => state.pending.includes(t.id) && allowed(t));
   const resume = state.tickets.find(
-    (t) => t.id === unfinished && allowed(t) && (!done.has(t.id) || last.phase === 'REVIEWING'),
+    (t) => t.id === unfinished && allowed(t) && (!done.has(t.id) || last.due || last.phase === 'REVIEWING'),
   );
   const target = resume ?? (state.pending.length ? waiting : nextTicket(state.tickets, done));
   const ticket = target?.id;

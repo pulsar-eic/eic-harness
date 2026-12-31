@@ -94,3 +94,48 @@ test('a line that looks like a diff header is content; the first commit and a br
   execFileSync('git', ['add', 'k.ts'], { cwd: empty });
   assert.equal(spawnSync(process.execPath, [GATE], { cwd: empty }).status, 1);
 });
+
+test('what the file already held is not new: a move, another indentation, a line of a condition', (t) => {
+  const { git, put, reasons } = repo(t);
+  const body = Array.from({ length: 8 }, (_, i) => `  passo(${i});\n`).join('');
+  put('old.test.ts', `describe.skip('old', () => {\n${body}});\n`);
+  put('c.test.ts', 'const d = process.env.DB\n  ? describe\n  : xdescribe;\n');
+  put('tsconfig.json', '{ "compilerOptions": { "strict": false } }\n');
+  git('commit', '-qm', 'base');
+  git('mv', 'old.test.ts', 'moved.test.ts');
+  assert.equal(reasons(), '');
+  put('moved.test.ts', `describe.skip('old', () => {\n${body}});\nit.only('q', f);\n`);
+  assert.match(reasons(), /moved\.test\.ts: it\.only/);
+  git('reset', '-q', '--hard');
+  put('old.test.ts', `describe('all', () => {\n  describe.skip('old', () => {\n${body}  });\n});\n`);
+  put('c.test.ts', 'const d = process.env.DB\n  ? describe\n  : describe.skip;\n');
+  put('tsconfig.json', '{\n  "compilerOptions": {\n    "strict": false,\n    "target": "es2023"\n  }\n}\n');
+  assert.equal(reasons(), '');
+  put('c.test.ts', 'const d = false\n  ? describe\n  : describe.skip;\n');
+  assert.match(reasons(), /c\.test\.ts/, 'the condition was taken away');
+});
+
+test('a merge answers for what it adds itself, not for what either side already had', (t) => {
+  const { root, git, put, reasons } = repo(t);
+  put('src/a.ts', 'export const a = 1;\n');
+  git('commit', '-qm', 'base');
+  git('switch', '-qc', 'wt/x');
+  put('src/a.ts', 'export const a = 2;\n');
+  put('ours.test.ts', "it.skip('ours', () => {});\n");
+  git('commit', '-qm', 'ours');
+  git('switch', '-q', 'main');
+  put('src/a.ts', 'export const a = 3;\n');
+  put('rel.test.ts', "it.skip('released', () => {});\n");
+  put('src/k.ts', `export const k = '${aws}';\n`);
+  put('a.test.ts', "it.skip('gia qui', () => {});\nit.skip('x', () => {});\n");
+  git('commit', '-qm', 'theirs');
+  git('switch', '-q', 'wt/x');
+  assert.notEqual(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'merge', 'main'], { cwd: root }).status, 0);
+  put('src/a.ts', 'export const a = 4;\n');
+  assert.equal(reasons(), '');
+  put('rel.test.ts', "it.skip('released', () => {});\nit.only('mine', () => {});\n");
+  put('src/a.ts', `export const a = '${aws}';\n`);
+  assert.match(reasons(), /rel\.test\.ts: it\.only/);
+  assert.match(reasons(), /src\/a\.ts: chiave AWS/);
+  assert.doesNotMatch(reasons(), /k\.ts/);
+});

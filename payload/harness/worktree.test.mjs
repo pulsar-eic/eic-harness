@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -62,4 +63,80 @@ test('clean: only a clean worktree already in main goes, and only with --yes', (
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+function repo(t, branch) {
+  // Physical path, with a space and a letter that lsof escapes in the C locale.
+  const base = path.join(realpathSync(mkdtempSync(path.join(os.tmpdir(), 'wt-clean-'))), 'perché no');
+  t.after(() => rmSync(path.dirname(base), { recursive: true, force: true }));
+  const main = path.join(base, 'repo');
+  mkdirSync(path.join(main, 'harness'), { recursive: true });
+  const git = (cwd, ...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+  copyFileSync(script, path.join(main, 'harness/worktree.sh'));
+  writeFileSync(path.join(main, '.gitignore'), '.env\n.env.*\nnode_modules\n');
+  git(main, 'init', '-q', '-b', branch);
+  git(main, 'add', '.');
+  git(main, 'commit', '-qm', 'init');
+  const add = (name) => {
+    git(main, 'worktree', 'add', '-q', '-b', name, path.join(base, name));
+    return path.join(base, name);
+  };
+  const clean = (env = {}) => spawnSync(path.join(main, 'harness/worktree.sh'), ['clean', '--yes'], { cwd: main, encoding: 'utf8', env: { ...process.env, ...env } });
+  return { base, main, git, add, clean };
+}
+
+test('clean: nothing to remove is not an error, and a repository without main works', (t) => {
+  const r = repo(t, 'trunk');
+  const none = r.clean();
+  assert.equal(none.status, 0, none.stderr);
+  const merged = r.add('merged');
+  const ahead = r.add('ahead');
+  r.git(ahead, 'commit', '-q', '--allow-empty', '-m', 'x');
+  const run = r.clean();
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /ahead.*1 commit non in trunk/);
+  assert.equal(existsSync(merged), false);
+  assert.ok(existsSync(ahead));
+});
+
+test('clean: a worktree in use, or with an ignored .env, stays', async (t) => {
+  const r = repo(t, 'main');
+  const [used, secret, modules] = ['used', 'secret', 'modules'].map(r.add);
+  mkdirSync(path.join(secret, 'app'));
+  writeFileSync(path.join(secret, 'app/.env.local'), 'A=1');
+  mkdirSync(path.join(modules, 'node_modules/x'), { recursive: true });
+  writeFileSync(path.join(modules, 'node_modules/x/.env'), 'A=1');
+  const session = spawn(process.execPath, ['-e', 'console.log(1); setTimeout(() => {}, 60000)'], { cwd: used });
+  t.after(() => session.kill());
+  await once(session.stdout, 'data');
+  const run = r.clean();
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, new RegExp(`TENUTO.*used.*processo attivo ${session.pid}`));
+  assert.match(run.stdout, /TENUTO.*secret.*app\/\.env\.local/);
+  assert.ok(existsSync(used) && existsSync(path.join(secret, 'app/.env.local')));
+  assert.equal(existsSync(modules), false, 'a dependency with its own .env is rebuilt by setup');
+});
+
+test('clean: when no tool can tell who works there, the worktree stays', { skip: existsSync('/proc/self') && 'this system has /proc' }, (t) => {
+  const r = repo(t, 'main');
+  const dir = r.add('forse');
+  const bin = path.join(r.base, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const run = r.clean({ PATH: `${bin}:${process.env.PATH}` });
+  assert.match(run.stdout, /TENUTO.*forse.*non so/);
+  assert.ok(existsSync(dir));
+});
+
+test('clean: an ignored example of .env does not keep a worktree; thousands of .env files do not stop the command', (t) => {
+  const r = repo(t, 'main');
+  const [example, many] = ['example', 'many'].map(r.add);
+  for (const name of ['.env.example', '.env.sample', '.env.local.template', '.env.dist']) writeFileSync(path.join(example, name), 'A=');
+  const folder = path.join(many, 'una-cartella-dal-nome-lungo-per-riempire-la-pipe');
+  mkdirSync(folder);
+  for (let i = 0; i < 3000; i += 1) writeFileSync(path.join(folder, `.env.${i}`), '');
+  const run = r.clean();
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(example), false);
+  assert.match(run.stdout, /TENUTO.*many/);
 });

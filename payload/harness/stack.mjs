@@ -2,7 +2,7 @@
 // commands that test and check them. Read from the files only: nothing is executed. The answers are
 // proposals for harness.config.json, and the verifier's defaults until that file names its own.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -125,7 +125,7 @@ export function verifyCommands(root, config) {
 /** `checks` for harness.config.json: what to run at the end of a turn that touched those files. */
 export const proposedChecks = (units) => units.filter((unit) => unit.check && unit.id !== 'node').map((unit) => ({ files: unit.extensions, run: unit.check }));
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
   const files = projectFiles(root);
   const units = detectStacks(root, files);

@@ -35,7 +35,7 @@ test('every case in the repository has a prompt, a source and at least one check
 });
 
 test('cases name the commands as they are called today', () => {
-  for (const evalCase of loadCases(new URL('../evals/harness', import.meta.url).pathname)) assert.doesNotMatch(JSON.stringify(evalCase), /harness:[a-z]+/, evalCase.name);
+  for (const evalCase of loadCases(casesDir)) assert.doesNotMatch(JSON.stringify(evalCase), /harness:[a-z]+/, evalCase.name);
 });
 
 test('judge: every match must appear, no reject may', () => {

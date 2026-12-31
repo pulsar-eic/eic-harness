@@ -6,12 +6,12 @@
 // goes to .git/codex-review-recovered.log, so harness:metrics stops counting those commits as
 // unreviewed. One run per range: a second opinion on the same commits is the user's.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { recordFound, reviewItems } from './errors.mjs';
+import { appendRecord, recordFound, reviewItems } from './errors.mjs';
 
 export const RECOVERED_LOG = 'codex-review-recovered.log';
 
@@ -42,6 +42,21 @@ export function parseRecovered(text) {
     .map(([, base, head]) => ({ base, head }));
 }
 
+/** Commits a review ran on since `since`. One that failed counts too: an outage must not hold the work. */
+export function reviewedCommits(git, text, since = 0) {
+  const reviewed = new Set();
+  for (const line of text.split('\n')) {
+    const [, ts, range] = /^(\S+) ([0-9a-f]+\.\.[0-9a-f]+) exit \d+$/.exec(line) ?? [];
+    if (!range || Date.parse(ts) < since) continue;
+    try {
+      for (const sha of git('rev-list', range).split('\n')) reviewed.add(sha);
+    } catch {
+      // A range of a branch that is gone.
+    }
+  }
+  return reviewed;
+}
+
 function main(argv) {
   const git = (args) => spawnSync('git', args, { encoding: 'utf8' }).stdout.trim();
   const root = git(['rev-parse', '--show-toplevel']);
@@ -69,7 +84,8 @@ function main(argv) {
     }
     const run = spawnSync(codex, args, { cwd, encoding: 'utf8', maxBuffer: 32 << 20, stdio: ['ignore', 'pipe', 'inherit'] });
     process.stdout.write(run.stdout ?? '');
-    exit = run.error ? 127 : run.status;
+    // Killed by a signal: no status, and no review either.
+    exit = run.error ? 127 : (run.status ?? 128);
     if (exit === 0) {
       // Paths of the temporary copy say nothing once it is gone.
       const text = [realpathSync(cwd), cwd].reduce((all, dir) => all.replaceAll(`${dir}/`, ''), run.stdout);
@@ -79,7 +95,7 @@ function main(argv) {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
-  appendFileSync(
+  appendRecord(
     path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'])), RECOVERED_LOG),
     recoveredEntry({ ts: new Date().toISOString(), base, head, exit }),
   );

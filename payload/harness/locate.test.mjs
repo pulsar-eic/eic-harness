@@ -88,3 +88,32 @@ test('the command: usage, no result, no commits, and words that look like option
   assert.equal(JSON.parse(run('folder', '--limit', '1', '--json').stdout).files.length, 1);
   for (const odd of ['--open-files-in-pager=x folder', 'folder(.*', '$(touch pwned) folder']) assert.match(run(odd).stdout, /src\/a\.ts/, odd);
 });
+
+test('short words are found in all their forms, and never as a piece of another', async (t) => {
+  const { put, commit, top } = repo(t);
+  put('src/product-rating.ts', 'export class ProductRating {}\n');
+  put('src/table.ts', 'export const paging = 1;\n');
+  put('src/text.ts', 'export const formatString = 1;\n');
+  put('src/tags.ts', 'export const list = [];\n');
+  put('src/news.ts', 'export const list = [];\n');
+  put('src/util.ts', 'export const cache = new Map();\nconst stage = "strong";\n');
+  commit('x');
+  assert.deepEqual(await top('aggiungi il rating ai prodotti'), ['src/product-rating.ts']);
+  assert.deepEqual(await top('paging della tabella'), ['src/table.ts']);
+  assert.deepEqual(await top('string'), ['src/text.ts']);
+  assert.deepEqual(await top('tags'), ['src/tags.ts']);
+  assert.deepEqual(await top('tag'), ['src/tags.ts']);
+  assert.equal((await top('mostra le news in home'))[0], 'src/news.ts');
+});
+
+test('a file name with quotes is a file like the others', async (t) => {
+  const { put, commit, top } = repo(t);
+  put('src/vista "finale".ts', 'export const x = 1;\n');
+  put('src/a.ts', 'export const y = 1;\n');
+  commit('feat: magazzino');
+  put('src/a.ts', 'export const y = 2;\n');
+  commit('feat: calendario');
+  assert.deepEqual(await top('finale'), ['src/vista "finale".ts']);
+  assert.deepEqual((await top('magazzino')).sort(), ['src/a.ts', 'src/vista "finale".ts']);
+  assert.deepEqual(await top('calendario'), ['src/a.ts']);
+});

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   absentReviews,
+  collect,
   guardBlocks,
   measure,
   parseLog,
@@ -25,6 +31,8 @@ test('a ticket is "(slug ID)" at the end of the subject, or a program-wide id', 
   assert.deepEqual(ticketOf('fix(web): V2-14 GD-214 intestazione'), { slug: null, key: 'V2-14' });
   assert.equal(ticketOf('fix(web): T5 senza slug'), null);
   assert.equal(ticketOf('chore: pulizia'), null);
+  assert.equal(ticketOf('feat(web): login (login T1) (#12)').key, 'login T1', 'a squash merge adds the number of its pull request');
+  assert.equal(ticketOf('feat(web): login (login T1) (bozza)'), null);
 });
 
 test('the first non-docs commit implements the ticket, every later one is rework', () => {
@@ -173,4 +181,58 @@ test('the report prints rulesOverdue and the hook firings', () => {
   });
   assert.match(text, /rulesOverdue 1/);
   assert.match(text, /R2 hook:typecheck-gate scattata 2 volte/);
+});
+
+function repo(t) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'metrics-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (args, env = {}) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
+  git(['init', '-qb', 'main']);
+  const commit = (daysAgo, subject) => {
+    const date = new Date(Date.now() - daysAgo * 86400000).toISOString();
+    git(['add', '-A']);
+    git(['commit', '-q', '--allow-empty', '-m', subject], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  };
+  return { root, git, commit };
+}
+
+test('a fix inside the window of a ticket built before it is rework, not a first pass', (t) => {
+  const { root, commit } = repo(t);
+  commit(30, 'feat: vecchio (old T1)');
+  commit(20, 'feat: login (login T1)');
+  commit(2, 'fix: login (login T1)');
+  commit(1, 'feat: pagamenti (pay T1)');
+  const data = collect(root, 14);
+  const { tickets, values } = measure(data);
+  assert.deepEqual(tickets.map(({ key, commits }) => [key, commits]), [['login T1', 2], ['pay T1', 1]]);
+  assert.equal(values.onePassShare, 0.5);
+  assert.match(report(data), /Ticket: 2 · un solo commit 1 \(50%\) · commit successivi al primo 1/);
+});
+
+test('a repository without commits has empty numbers', (t) => {
+  const { root } = repo(t);
+  assert.deepEqual(measure(collect(root, 14)).values, { onePassShare: null, untaggedShare: null, absentReviews: 0, repeatedDeny: 0, rulesOverdue: 0 });
+  for (const name of ['metrics', 'watch']) {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${name}.mjs`, import.meta.url))], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+test('where a shallow clone was cut nothing was added', (t) => {
+  const { root, commit } = repo(t);
+  mkdirSync(path.join(root, 'docs/slices/login'), { recursive: true });
+  for (const name of ['intent.md', 'MAP.md']) writeFileSync(path.join(root, 'docs/slices/login', name), 'x');
+  commit(300, 'docs: mappa');
+  commit(2, 'chore: altro');
+  mkdirSync(path.join(root, 'docs/slices/pay'));
+  writeFileSync(path.join(root, 'docs/slices/pay/intent.md'), 'x');
+  commit(1, 'feat: login (login T1)');
+  const shallow = `${root}-corto`;
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '-q', '--depth', '2', `file://${root}`, shallow]);
+  const data = collect(shallow, 14);
+  assert.deepEqual(data.intents, [{ slug: 'pay' }]);
+  assert.equal(data.mapAddedAt('login'), null);
+  assert.deepEqual(data.mapCommits('login'), []);
+  assert.ok(collect(root, 14).mapAddedAt('login'));
 });

@@ -27,18 +27,18 @@ const REMOTE = {
   serverless: words('deploy|remove'),
   sam: words('deploy|delete|sync'),
   eb: words('deploy|terminate|create'),
-  aws: /(?:^| )(?:s3 (?:rm|rb)|(?:cp|mv|sync) \S+ s3:\/\/\S+|[a-z0-9-]+ (?:delete|terminate|create|update|put|modify|run|stop|start|reboot|publish|invoke|deploy)(?:-[a-z0-9-]+)?)(?= |$)/,
+  aws: /(?:^| )(?:s3 (?:rm|rb)|[a-z0-9-]+ (?:delete|terminate|create|update|put|modify|run|stop|start|reboot|publish|invoke|deploy)(?:-[a-z0-9-]+)?)(?= |$)/,
   gcloud: words('deploy|delete|create|update|reset|set-iam-policy|add-iam-policy-binding|storage (?:rm|mv|rsync)'),
   az: words('delete|create|update|deploy|up|start|stop|restart|purge'),
   gsutil: words('rm|mv|rb|rsync'),
-  docker: words('push|--push|volume (?:rm|prune)|system prune .*--volumes|(?:compose )?.*down .*(?:-v|--volumes)'),
+  docker: words('push|--push|volume (?:rm|prune)'),
   cargo: words('publish|yank'),
   twine: words('upload'),
   uv: words('publish'),
   poetry: words('publish'),
   gem: words('push|yank'),
   mvn: words('deploy|release:perform'),
-  gradle: /(?:^| |:)publish\w*(?= |$)/,
+  gradle: /(?:^| |:)publish(?!\w*ToMavenLocal(?: |$))\w*(?= |$)/,
   dotnet: words('nuget (?:push|delete)'),
   dart: words('pub publish'),
   flutter: words('pub publish'),
@@ -59,9 +59,16 @@ const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const PUBLISH = words('publish|unpublish|deprecate|dist-tag (?:add|rm)');
 const TASK_RUNNERS = new Set(['make', 'gmake', 'just', 'task', 'composer', 'rake', 'nx', 'turbo', 'invoke', 'deno']);
 const DEPLOY_TASK = /^(?!(?:build|test|lint|check)\b)(?:.*[:_./-])?(?:deploy|publish|release|ship)(?![:_-]?notes)(?:[:_./-].*)?$/i;
-const GH_READS = /^(?:view|list|status|diff|checks|watch|download|clone|checkout|browse|search)$/;
+const GH_READS = /^(?:view|list|get|status|diff|checks|watch|download|clone|checkout|browse|search)$/;
 const GH_GROUPS = /^(?:pr|issue|release|repo|workflow|run|secret|variable|gist|cache|label|project|ruleset)$/;
 const VERCEL_READS = /^(?:ls|list|inspect|logs?|whoami|dev|build|pull|link|login|logout|switch|teams?|help|telemetry)$/;
+// What a runner is asked to do before the names it is given: `cargo test publish` publishes nothing.
+const CARGO_LOCAL = /^(?:test|t|nextest|run|r|bench|build|b|check|c|clippy|doc|fmt|add|remove|install|search|info|tree)$/;
+const ONE_TASK_RUNNERS = new Set(['nx', 'deno']);
+const CHECK_TASK = /^(?:test|lint|build|check|e2e|typecheck|serve|fmt|bench)$/;
+const NOT_PUBLISHING = /^(?:add|install|i|remove|why|view|info|run|search|test(?:[:_-].*)?|t|tst|jest|vitest|mocha|ava|playwright|cypress|eslint)$/;
+// `aws` options that take the next word; an unknown one does not, so that a doubt asks.
+const AWS_VALUE = /^--(?:include|exclude|acl|content-(?:type|encoding|disposition|language)|cache-control|expires|metadata(?:-directive)?|copy-props|storage-class|grants|sse(?:-[\w-]+)?|website-redirect|page-size|source-region|request-payer|expected-size|checksum-(?:mode|algorithm)|profile|region|endpoint-url|output|query|color|ca-bundle|cli-[\w-]+)$/;
 const HARMLESS = /^(?:--dry-?run(?:=.*)?|--help|-h|--version)$/;
 const SQL_CLIENTS = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'mongosh', 'mongo']);
 const SQL_LOSS = /\bdrop\s+(?:table|database|schema|column|owned)\b|\btruncate\b|\bdelete\s+from\s+[\w."`]+\s*(?:;|$)|\bdropDatabase\b/im;
@@ -71,7 +78,7 @@ const plain = (args) => args.filter((arg) => !arg.startsWith('-'));
 // `pnpm --filter web deploy`, `npm --prefix web run deploy`, `yarn workspace web deploy`: which package
 // of the monorepo it is does not matter here.
 function withoutPackage([name, ...args]) {
-  const takesValue = new Set(['--filter', '-F', '--prefix', '-C', '--dir', '--cwd', '--workspace', ...(path.basename(name) === 'npm' ? ['-w'] : [])]);
+  const takesValue = new Set(['--filter', '-F', '--prefix', '-C', '--dir', '--cwd', '--workspace', '--tag', '--registry', '--otp', '--access', '--userconfig', '--cache', '--loglevel', ...(path.basename(name) === 'npm' ? ['-w'] : [])]);
   let k = 0;
   while (args[k]?.startsWith('-') || args[k] === 'workspace') k += takesValue.has(args[k]) || args[k] === 'workspace' ? 2 : 1;
   // Only options before the command go: `npm --help` and `--dry-run` still count.
@@ -104,11 +111,36 @@ export function launched(argv) {
   return { name: ALIASES[base] ?? base, args: rest.slice(1) };
 }
 
+/** Does `aws s3` remove from a bucket or write to one? For a copy the second operand says so. */
+function changesBucket(args) {
+  const operands = [];
+  for (let k = 0; k < args.length; k += 1) {
+    if (!args[k].startsWith('--')) operands.push(args[k]);
+    else if (AWS_VALUE.test(args[k])) k += 1;
+  }
+  const [verb, , to] = operands.slice(operands.indexOf('s3') + 1);
+  return operands.includes('s3') && (/^(?:rm|rb)$/.test(verb) || (/^(?:cp|mv|sync)$/.test(verb) && Boolean(to?.startsWith('s3://'))));
+}
+
+/** Is the first word one of these? After an option it may be its value: `cargo --config test publish`. */
+function startsWith(args, list) {
+  const at = args.findIndex((arg) => !/^[-+]/.test(arg));
+  return list.test(args[at] ?? '') && !args[at - 1]?.startsWith('-');
+}
+
+/** `docker compose down -v`, `docker system prune --volumes`. */
+function dropsVolumes(args) {
+  const after = (word) => (args.includes(word) ? args.slice(args.indexOf(word)) : []);
+  return (!startsWith(args, /^(?:run|exec|build)$/) && after('down').some((arg) => ['-v', '--volumes'].includes(arg))) || (args.includes('system') && after('prune').includes('--volumes'));
+}
+
 function remoteAction(name, args) {
   if (args.some((arg) => HARMLESS.test(arg))) return false;
   const line = args.join(' ');
   const [first = '', second = ''] = plain(args);
   if (name === 'gh') {
+    // A GraphQL query reads; only a mutation changes something.
+    if (first === 'api' && second === 'graphql' && args.some((arg) => /^query=\s*(?:query\b|\{)/.test(arg)) && !/\bmutation\b/.test(line)) return false;
     if (first === 'api') return /(?:^| )(?:(?:-X|--method)[ =]?(?!GET\b)\w+|-[fF]|--field|--raw-field|--input)/.test(line) && !/(?:-X|--method)[ =]?GET\b/.test(line);
     const own = plain(args.filter((arg, i) => !/^(?:-R|--repo)$/.test(args[i - 1] ?? '')));
     return GH_GROUPS.test(own[0] ?? '') && Boolean(own[1]) && !GH_READS.test(own[1]);
@@ -120,12 +152,19 @@ function remoteAction(name, args) {
   }
   if (name === 'ansible-playbook') return !args.includes('--check');
   if (name === 'fastlane') return Boolean(first) && !/^(?:lanes|list|init|env)$/.test(first);
-  if (name === 'rsync' || name === 'scp') return !args.includes('-n') && /^(?:[\w.-]+@)?[\w.-]+:/.test(plain(args).at(-1) ?? '');
+  if (name === 'rsync' || name === 'scp') {
+    // `-e`, `-f` and a few more take what follows them, in the same word or in the next.
+    const dry = (arg, i) => arg === '-n' || (name === 'rsync' && /^-[a-zA-Z]+$/.test(arg) && /^-[^efBMT]*n/.test(arg) && !/^-[a-zA-Z]*[efBMT]$/.test(args[i - 1] ?? ''));
+    return !args.some(dry) && /^(?:[\w.-]+@)?[\w.-]+:/.test(plain(args).at(-1) ?? '');
+  }
+  if (name === 'cargo' && startsWith(args, CARGO_LOCAL)) return false;
+  if ((name === 'aws' && changesBucket(args)) || (name === 'docker' && dropsVolumes(args))) return true;
   if (Object.hasOwn(REMOTE, name) && REMOTE[name].test(line)) return true;
   if (PACKAGE_MANAGERS.has(name)) {
-    if (PUBLISH.test(` ${plain(args).slice(0, 3).join(' ')}`) && !/^(?:add|install|i|remove|why|view|info|run)$/.test(first)) return true;
+    if (PUBLISH.test(` ${plain(args).slice(0, 3).join(' ')}`) && !NOT_PUBLISHING.test(first)) return true;
     return DEPLOY_TASK.test(/^run(?:-script)?$/.test(first) ? second : name === 'npm' ? '' : first);
   }
+  if (ONE_TASK_RUNNERS.has(name) && startsWith(args, CHECK_TASK)) return false;
   if (TASK_RUNNERS.has(name)) return plain(args).slice(0, 3).some((word) => !word.includes('=') && DEPLOY_TASK.test(word));
   return false;
 }
@@ -190,21 +229,40 @@ function removal(file, chain, { root: givenRoot, cwd, home: givenHome }) {
   return { decision: 'ask', target, reason: `rm -r ${file} cancella ${target}, fuori dal progetto` };
 }
 
+// Tests that choose which files go; all the files (`-type f`) or a depth alone are still the whole tree.
+const FIND_FILTER = /^-(?:i?name|i?path|i?wholename|i?regex|lname|ilname|empty|size|[acmB]time|[acmB]min|[acB]?newer\w*|used|xtype|executable|readable|writable|xattr\w*|acl|fstype|quit|false|user|group|uid|gid|nouser|nogroup|perm|inum|links|samefile|flags|prune)$/;
+const FIND_OPTION = /^-(?:[HLPEXdsx]+|O\d)$/;
+
+/** What `find … -delete` or `-exec rm` removes. A filtered find inside the project is ordinary cleaning. */
+function findLosses(given, chain, { root, cwd, home }) {
+  if (!given.includes('-delete') && !given.some((arg, i) => /^-(?:exec|execdir|ok)$/.test(arg) && path.basename(given[i + 1] ?? '') === 'rm')) return [];
+  let start = 0;
+  while (FIND_OPTION.test(given[start] ?? '') && given[start] !== '-delete') start += 1;
+  const args = given.slice(start);
+  const places = args.slice(0, args.findIndex((arg) => /^[-(!]/.test(arg)));
+  const chosen = args.some((arg, i) => {
+    const next = args[i + 1] ?? '';
+    if (arg === '-type') return !(/^(?:!|-not)$/.test(args[i - 1] ?? '') ? /^d$/ : /^f(?:,|$)/).test(next);
+    // `-exec grep -q x {} \;` lets through what it finds.
+    return FIND_FILTER.test(arg) || (/^-(?:exec|execdir|ok|okdir)$/.test(arg) && path.basename(next) !== 'rm');
+  });
+  return (places.length ? places : ['.']).flatMap((dir) => {
+    const loss = removal(dir, chain, { root, cwd, home });
+    if (!loss) return [];
+    if (!chosen) return [{ ...loss, reason: loss.reason.replace('rm -r', 'find') }];
+    return loss.target && !inside(loss.target, onDisk(root)) ? [{ decision: 'ask', reason: `find ${dir} cancella file in ${loss.target}, fuori dal progetto` }] : [];
+  });
+}
+
 /** The worst thing a command does, from its effects (bash-effects.mjs), or null. */
 export function danger(effects, { root, cwd = root, home = os.homedir() }) {
   const found = [];
   for (const write of effects.writes) if (write.recursive) found.push(removal(write.file, write.cwd, { root, cwd, home }));
+  for (const { args, cwd: chain } of effects.finds ?? []) found.push(...findLosses(args, chain, { root, cwd, home }));
   for (const argv of effects.runs) {
     const { name, args } = launched(argv);
     if (/^mkfs/.test(name) || (name === 'diskutil' && /^(?:erase|partition|zero)/i.test(args[0] ?? '')) || (name === 'dd' && args.some((arg) => /^of=\/dev\/(?:r?disk|sd|nvme|vd|hd)/.test(arg)))) {
       found.push({ decision: 'deny', reason: `${name} cancella un disco` });
-    } else if (name === 'find' && (args.includes('-delete') || args.some((arg, i) => /^-(?:exec|execdir|ok)$/.test(arg) && path.basename(args[i + 1] ?? '') === 'rm'))) {
-      const end = args.findIndex((arg) => /^[-(!]/.test(arg));
-      // A filtered find inside the project is ordinary cleaning.
-      for (const dir of args.slice(0, end)) {
-        const loss = removal(dir, [], { root, cwd, home });
-        if (loss?.target && !inside(loss.target, onDisk(root))) found.push({ decision: 'ask', reason: `find ${dir} cancella file in ${loss.target}, fuori dal progetto` });
-      }
     } else if (remoteAction(name, args)) {
       found.push({ decision: 'ask', reason: `${[name, ...args].join(' ').slice(0, 80)} pubblica, distribuisce o cancella dati` });
     }

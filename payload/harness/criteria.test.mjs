@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { brokenNow, criteriaPrompt, knownCriteria, merged, parseCriteria } from './criteria.mjs';
+import { brokenNow, criteriaPrompt, knownCriteria, merged, parseCriteria, unreadable } from './criteria.mjs';
 import { readErrors } from './errors.mjs';
+import { passedTickets } from './verified.mjs';
 import { evaluateRun, verify } from './verify.mjs';
 
 const events = (report, model = 'sonnet') => [
@@ -87,4 +88,106 @@ test('a correction that breaks a proven criterion is named in the receipt, on sc
   const shown = execFileSync(process.execPath, [fileURLToPath(new URL('./criteria.mjs', import.meta.url)), 'demo'], { cwd, encoding: 'utf8' });
   assert.equal(shown, `T1 T1.1 OK ${head.slice(0, 9)} somma\nT1 T1.2 OK ${head.slice(0, 9)} vuoto\n`);
   assert.equal(readFileSync(path.join(cwd, '.git/harness-verifier.log'), 'utf8').trim().split('\n').length, 4);
+});
+
+test('a refusal written in another form is read, or voids the PASS; it is never ignored', () => {
+  for (const line of ['**CRITERION C1 KO | somma: 3**', '- **CRITERION C1 KO** | somma', '1. CRITERION C1 KO | somma', 'CRITERION C1: KO | somma', 'CRITERION utente-senza-permessi KO | vede i dati', 'CRITERION AC/1 KO | x'])
+    assert.match(judge(line).reason, /bocciati/, line);
+  for (const line of ['| CRITERION C1 | KO | x |', 'CRITERION C1 KO - somma', 'CRITERION il totale KO | somma', 'Esito: CRITERION C1 KO, somma', '## CRITERION C1 FORSE | x'])
+    assert.match(judge(line).reason, /non leggibili: 1/, line);
+  assert.equal(judge(Array.from({ length: 61 }, (_, i) => `CRITERION C${i + 1} ${i === 60 ? 'KO' : 'OK'} | x`).join('\n')).verdict, 'NOT CHECKED');
+  assert.equal(judge('Ogni CRITERION di EXIT.md è coperto\n**CRITERION C1 OK | a failed login**').verdict, 'PASS', 'prose is not a result');
+  assert.deepEqual(unreadable('CRITERION C1 OK | x\n**CRITERION C2 GAP | y**'), []);
+});
+
+test('the refusals come first in the prompt, so that a long history cannot hide one', () => {
+  const known = new Map(Array.from({ length: 70 }, (_, i) => [`C${i}`, { id: `C${i}`, status: i === 69 ? 'KO' : 'OK', text: 'x' }]));
+  assert.match(criteriaPrompt(known), /"id":"C69"/);
+});
+
+test('an OK of an unfinished check or of other code does not cancel a refusal', () => {
+  const row = (head, verdict, status, level) => JSON.stringify({ key: 'a T1', head, verdict, evidence: { level, checks: [{ criteria: [{ id: 'C1', status, text: 'x' }] }] } });
+  const last = (rows, counts) => knownCriteria(rows.join('\n'), 'a T1', counts).get('C1')?.status;
+  assert.equal(last([row('1', 'FAIL', 'KO'), row('1', 'NOT CHECKED', 'OK')]), 'KO');
+  assert.equal(last([row('1', 'FAIL', 'KO', 'sensitive'), row('2', 'FAIL', 'OK', 'sensitive')]), 'KO', 'the second agent never looked');
+  assert.equal(last([row('1', 'FAIL', 'KO', 'ordinary'), row('2', 'FAIL', 'OK', 'ordinary')]), 'OK');
+  assert.equal(last([row('1', 'FAIL', 'KO'), row('2', 'PASS', 'OK')], (head) => head !== '2'), 'KO');
+  assert.equal(last([row('2', 'PASS', 'OK')], (head) => head !== '2'), undefined);
+  assert.equal(last([row('1', 'PASS', 'OK'), row('2', 'FAIL', 'KO')], (head) => head !== '2'), 'KO', 'a refusal always counts');
+});
+
+function slice(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'criteria-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-qb', 'wt/demo');
+  mkdirSync(path.join(cwd, 'docs/slices/demo'), { recursive: true });
+  for (const [name, body] of Object.entries({ TICKETS: '## T1 — demo', FILES: 'a.md', EXIT: 'T1.1 somma', MAP: 'x' })) writeFileSync(path.join(cwd, `docs/slices/demo/${name}.md`), body);
+  const commit = (text) => {
+    writeFileSync(path.join(cwd, 'a.md'), text);
+    git('add', '-A');
+    git('commit', '-qm', `feat: a ${text} (demo T1)`);
+    return git('rev-parse', 'HEAD');
+  };
+  for (const name of ['log', 'error']) t.mock.method(console, name, () => {});
+  const log = path.join(cwd, '.git/harness-verifier.log');
+  // `second` is the report of the security-verifier; without it that agent does not answer.
+  const sensitive = (first, second) =>
+    verify(cwd, ['demo', 'T1', '--security'], (agent) => {
+      if (agent === 'security-reviewer') return events(first, 'opus');
+      if (!second) throw new Error('Claude sonnet non disponibile: ETIMEDOUT');
+      return events(second);
+    });
+  return { cwd, git, commit, log, sensitive, plain: (report) => verify(cwd, ['demo', 'T1'], () => events(report)) };
+}
+
+test('sensitive ticket: running again does not pass a refusal the second agent never read again', (t) => {
+  const { commit, sensitive } = slice(t);
+  const head = commit('1');
+  const ok = `CRITERION T1.1 OK | somma\nPASS T1 ${head} | # pass 3`;
+  assert.equal(sensitive(ok, `CRITERION T1.1 KO | somma\nFAIL T1 ${head} | rotto`).verdict, 'FAIL');
+  const silent = `PASS T1 ${head} | # pass 3`;
+  for (let i = 0; i < 3; i += 1) assert.equal(sensitive(ok, silent).verdict, 'NOT CHECKED');
+  assert.equal(sensitive(ok, ok).verdict, 'PASS');
+});
+
+test('two agents that disagree on one commit are not a correction that broke something', (t) => {
+  const { commit, sensitive } = slice(t);
+  let head = commit('1');
+  const ok = () => `CRITERION T1.1 OK | somma\nPASS T1 ${head} | # pass 3`;
+  const ko = () => `CRITERION T1.1 KO | somma\nFAIL T1 ${head} | rotto`;
+  assert.equal(sensitive(ok()).verdict, 'NOT CHECKED');
+  assert.equal(sensitive(ok(), ko()).evidence.broken, undefined);
+  assert.equal(sensitive(ok(), ok()).verdict, 'PASS');
+  head = commit('2');
+  assert.equal(sensitive(ok()).verdict, 'NOT CHECKED');
+  assert.deepEqual(sensitive(ok(), ko()).evidence.broken, ['T1.1'], 'proven on the commit before');
+});
+
+test('what was proven on a discarded solution says nothing about the one that came back', (t) => {
+  const { cwd, git, commit, plain } = slice(t);
+  let head = commit('old');
+  plain(`CRITERION T1.1 KO | somma\nFAIL T1 ${head} | rotto`);
+  git('checkout', '-q', '--orphan', 'other');
+  head = commit('new');
+  plain(`CRITERION T1.1 OK | somma\nCRITERION T1.2 KO | vuoto\nFAIL T1 ${head} | rotto`);
+  git('checkout', '-q', 'wt/demo');
+  const shown = execFileSync(process.execPath, [fileURLToPath(new URL('./criteria.mjs', import.meta.url)), 'demo'], { cwd, encoding: 'utf8' });
+  assert.match(shown, /T1\.1 KO/);
+  head = commit('old2');
+  assert.match(plain(`CRITERION T1.2 OK | vuoto\nPASS T1 ${head} | # pass 3`).evidence.checks[0].reason, /non riletti: T1\.1/);
+});
+
+test('a verdict written after a torn line is not lost with it', (t) => {
+  const { commit, log, plain } = slice(t);
+  const head = commit('1');
+  appendFileSync(log, '{"ts":"2026","he');
+  assert.equal(plain(`PASS T1 ${head} | # pass 3`).verdict, 'PASS');
+  assert.deepEqual([...passedTickets(readFileSync(log, 'utf8'))], [['demo T1', head]]);
+});
+
+test('a sentence about the criteria does not void a PASS, an unread refusal does', () => {
+  const own = 'CRITERION C1 OK | somma\n';
+  for (const said of ['No CRITERION is KO.', 'The CRITERION C1 KO of before is fixed']) assert.equal(judge(own + said).verdict, 'PASS', said);
+  assert.equal(judge(`${own}Purtroppo CRITERION C2 KO per il totale`).verdict, 'NOT CHECKED');
 });

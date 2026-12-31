@@ -39,27 +39,41 @@ run() {
 	fi
 }
 
+# How many of these files the graph still has. The JSON is read, not searched: it may escape a name.
+still_named() {
+	node -e '
+		const [graph, ...files] = process.argv.slice(1);
+		const { nodes } = JSON.parse(require("node:fs").readFileSync(graph, "utf8"));
+		const named = new Set(nodes.map((node) => node.source_file));
+		console.log(files.filter((file) => named.has(file)).length);
+	' "${GRAPH}" "$@" 2>/dev/null || echo "$#"
+}
+
 # A graph-first rule over a stale graph returns confident wrong answers.
 warn_if_stale() {
 	[[ -f "${GRAPH}" ]] || return 0
-	local built changed untracked file count=0
+	local built file count=0 deleted=()
 	built="$(tail -c 300 "${GRAPH}" | sed -nE 's/.*"built_at_commit": *"([0-9a-f]+)".*/\1/p' | head -n 1)"
 	[[ -n "${built}" ]] || return 0
 	built="${built:0:8}"
-	if ! changed="$(git -C "${TOP}" diff --name-only "${built}" -- "${CODE_PATHSPEC[@]}" 2>/dev/null)"; then
+	if ! git -C "${TOP}" cat-file -e "${built}^{commit}" 2>/dev/null; then
 		echo "[graphify] grafo costruito su ${built}, commit sconosciuto: rigeneralo con \`${REFRESH}\`." >&2
 		return 0
 	fi
-	# New modules are untracked until the commit, and git diff does not see them.
-	untracked="$(git -C "${TOP}" ls-files --others --exclude-standard -- "${CODE_PATHSPEC[@]}" 2>/dev/null || true)"
 	# The graph indexes the working tree it was built from, so only files written
-	# after graph.json (or deleted since) are missing from it.
-	while IFS= read -r file; do
-		[[ -n "${file}" ]] || continue
-		if [[ ! -e "${TOP}/${file}" || "${TOP}/${file}" -nt "${GRAPH}" ]]; then
+	# after graph.json are missing from it, and a deleted one is wrong only while the graph names it.
+	# New modules are untracked until the commit, and git diff does not see them.
+	while IFS= read -r -d '' file; do
+		if [[ ! -e "${TOP}/${file}" ]]; then
+			deleted+=("${file}")
+		elif [[ "${TOP}/${file}" -nt "${GRAPH}" ]]; then
 			count=$((count + 1))
 		fi
-	done <<<"${changed}"$'\n'"${untracked}"
+	done < <(
+		git -C "${TOP}" diff -z --name-only "${built}" -- "${CODE_PATHSPEC[@]}" 2>/dev/null || true
+		git -C "${TOP}" ls-files -z --others --exclude-standard -- "${CODE_PATHSPEC[@]}" 2>/dev/null || true
+	)
+	((${#deleted[@]} == 0)) || count=$((count + $(still_named "${deleted[@]}")))
 	if ((count > 0)); then
 		echo "[graphify] grafo costruito su ${built}: ${count} file di codice cambiati da allora. Se cerchi codice cambiato, esegui \`${REFRESH}\`." >&2
 	fi

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -194,16 +195,55 @@ test('the commit gate is installed, and a pre-commit of the project stays', () =
   });
 });
 
-test('installing hooks refuses to overwrite a hook it did not write', () => {
+test('hooks of the project stay, the others are installed, and the line to add is printed', () => {
   withRepo(({ root, refresh }) => {
-    const foreign = path.join(root, '.git/hooks/post-commit');
-    writeFileSync(foreign, '#!/bin/sh\necho mine\n');
+    const hook = (name) => path.join(root, '.git/hooks', name);
+    writeFileSync(hook('post-commit'), '#!/bin/sh\necho mine\n');
 
     const result = refresh(['--install-hooks']);
 
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /post-commit/);
-    assert.equal(readFileSync(foreign, 'utf8'), '#!/bin/sh\necho mine\n');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /post-commit is yours.*harness\/refresh-graphs\.sh --git-hook/);
+    assert.equal(readFileSync(hook('post-commit'), 'utf8'), '#!/bin/sh\necho mine\n');
+    assert.match(readFileSync(hook('post-merge'), 'utf8'), /--git-hook/);
+
+    // One of ours the user added a line to is theirs too; an untouched one is not mentioned.
+    const own = `${readFileSync(hook('pre-commit'), 'utf8')}npm run lint\n`;
+    writeFileSync(hook('pre-commit'), own);
+    assert.doesNotMatch(refresh(['--install-hooks']).stderr, /pre-commit|post-merge/);
+    assert.equal(readFileSync(hook('pre-commit'), 'utf8'), own);
+  });
+});
+
+test('no hook is written in a core.hooksPath outside the project, one inside is used', () => {
+  withRepo(({ root, git, refresh }) => {
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'global-hooks-'));
+    try {
+      git(['config', 'core.hooksPath', outside]);
+      const result = refresh(['--install-hooks']);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /outside this project/);
+      assert.deepEqual(readdirSync(outside), []);
+      git(['config', 'core.hooksPath', '.githooks']);
+      assert.equal(refresh(['--install-hooks']).status, 0);
+      assert.equal(readdirSync(path.join(root, '.githooks')).length, 4);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test('a risk graph that cannot be updated, as after moving the folder, is built again', () => {
+  withRepo(({ root, env, git, refresh, readCalls, head }) => {
+    refresh();
+    writeStub(env.HARNESS_CRG_BIN, 'echo "crg $1" >> "$CALLS"\n[ "$1" = build ]\n');
+    writeFileSync(path.join(root, 'b.ts'), 'export const b = 2;\n');
+    git(['add', 'b.ts']);
+    git(['commit', '-qm', 'two']);
+    refresh();
+    assert.deepEqual(readCalls().filter((call) => call.startsWith('crg')), ['crg build', 'crg update', 'crg build']);
+    assert.equal(readFileSync(path.join(root, '.code-review-graph/harness-built-commit'), 'utf8').trim(), head());
+    assert.equal(existsSync(path.join(root, '.git/graph-refresh.failed.code-review-graph')), false);
   });
 });
 

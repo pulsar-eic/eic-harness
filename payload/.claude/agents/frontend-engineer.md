@@ -1,7 +1,7 @@
 ---
 name: frontend-engineer
 description: Frontend specialist. Pages, forms, lists and dashboards from the design system of this project.
-tools: Read, Edit, Write, Bash, Grep, Glob
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: opus
 color: yellow
 skills:

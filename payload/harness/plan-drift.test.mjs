@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { missingRisk, outsidePlan, plannedPaths, redTestsTouched } from './plan-drift.mjs';
 
@@ -67,4 +72,36 @@ test('a fix may not rewrite a test file of the red commit; code and other files 
 
 test('a diff inside the plan is clean', () => {
   assert.deepEqual(outsidePlan(['packages/ui/Tabs.tsx'], plannedPaths(FILES), 'esempio'), []);
+});
+
+test('a read-only section covers its subsections; the title of a ticket is not one', () => {
+  assert.deepEqual(plannedPaths('## Fuori scope\n### API\n- `src/api.ts`\n#### Altro\n- `src/b.ts`\n## Da modificare\n- `src/c.ts`'), ['src/c.ts']);
+  assert.deepEqual(plannedPaths('## T3 — Leggere le note fuori orario\n- `src/notes.ts`\n### Da leggere, non modificare\n- `src/x.ts`\n### Da modificare\n- `src/y.ts`\n## T4b: fuori\n- `src/z.ts`'), ['src/notes.ts', 'src/y.ts', 'src/z.ts']);
+  assert.deepEqual(plannedPaths('## Fuori scope\n### T9 — dopo\n- `src/later.ts`'), []);
+});
+
+test('two stars cover the folder itself and those below, not another one', () => {
+  assert.deepEqual(outsidePlan(['src/a.ts', 'src/x/y/b.ts', 'srcs/c.ts', 'src/d.js'], ['src/**/*.ts'], 'demo'), ['srcs/c.ts', 'src/d.js']);
+  assert.deepEqual(outsidePlan(['src/a.ts', 'src/x/y'], ['src/**'], 'demo'), []);
+});
+
+test('file names with accents are compared as they are written', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'drift-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' });
+  const commit = (subject, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+      writeFileSync(path.join(cwd, name), text);
+    }
+    git('add', '-A');
+    git('commit', '-qm', subject, '-m', 'Rischio: nessuno');
+  };
+  const drift = () => spawnSync(process.execPath, [fileURLToPath(new URL('./plan-drift.mjs', import.meta.url))], { cwd, encoding: 'utf8' });
+  git('init', '-qb', 'main');
+  commit('plan', { 'docs/slices/demo/FILES.md': '- `docs/città.md`\n- `test/più.test.mjs`' });
+  commit('test: rosso (demo T1)', { 'test/più.test.mjs': '1', 'docs/città.md': '1' });
+  assert.equal(drift().status, 0, drift().stdout);
+  commit('fix: x (demo T1)', { 'test/più.test.mjs': '2', 'altro/perché.md': '1' });
+  assert.match(drift().stdout, /rewrites the red test[\s\S]*test\/più\.test\.mjs[\s\S]*1 file outside[\s\S]*altro\/perché\.md/);
 });

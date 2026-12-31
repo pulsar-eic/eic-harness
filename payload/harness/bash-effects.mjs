@@ -10,12 +10,16 @@ import path from 'node:path';
 
 const SEPARATORS = new Set([';', '&&', '||', '|', '|&', '&', '\n', '(', ')']);
 const OUTPUT = new Set(['>', '>>', '>|', '&>', '&>>']);
+// `5,10`, `/start/,/end/!`: the lines a sed command works on.
+const ADDRESS = /(^|[\n;{}])\s*(?:\d+|\$|\/(?:\\.|[^\\/\n])*\/I?)(?:,(?:\+?\d+|\$|\/(?:\\.|[^\\/\n])*\/I?))?\s*!?/g;
 const REDIRECT = /^(?:&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<>|<&|<)/;
 const HEREDOC = /^<<(-?)\s*(['"]?)([\w.-]+)\2/;
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const KEYWORDS = new Set('! { } if then else elif fi do done while until time'.split(' '));
 const WRAPPERS = new Set(['sudo', 'doas', 'xargs', 'env', 'command', 'nohup', 'exec', 'nice', 'timeout', 'stdbuf']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+// The options of a wrapper that take the next word.
+const WRAPPER_VALUES = { xargs: ['-I', '-P', '-L', '-d', '-E'], timeout: ['-k', '--kill-after', '--signal'] };
 const DATABASES = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'mongosh', 'mongo']);
 const MAX_DEPTH = 3;
 
@@ -177,17 +181,22 @@ export function tokenize(src) {
   return { tokens, substitutions };
 }
 
-// Simple commands with their redirections, stdin text (heredoc/herestring) and pipe upstream.
+// Simple commands with their redirections, stdin text (heredoc/herestring), pipe upstream and the
+// parentheses they are in: a `cd` in a subshell ends with it.
 export function parseCommands(src) {
   const { tokens, substitutions } = tokenize(src);
   const list = [];
-  const fresh = () => ({ words: [], redirects: [], input: null, upstream: null });
+  let groups = [];
+  let opened = 0;
+  const fresh = () => ({ words: [], redirects: [], input: null, upstream: null, groups });
   let current = fresh();
   for (let k = 0; k < tokens.length; k += 1) {
     const token = tokens[k];
     if (token.type === 'op' && SEPARATORS.has(token.value)) {
       const done = current.words.length || current.redirects.length ? current : null;
       if (done) list.push(done);
+      if (token.value === '(') groups = [...groups, (opened += 1)];
+      else if (token.value === ')') groups = groups.slice(0, -1);
       current = fresh();
       if (done && (token.value === '|' || token.value === '|&')) current.upstream = done;
       continue;
@@ -222,7 +231,7 @@ function unwrap(words) {
       const wrapper = path.basename(word);
       k += 1;
       while (k < words.length && words[k].startsWith('-')) {
-        const takesValue = ['-n', '-u', '-s'].includes(words[k]) || (wrapper === 'xargs' && ['-I', '-P', '-L', '-d', '-E'].includes(words[k]));
+        const takesValue = ['-n', '-u', '-s'].includes(words[k]) || WRAPPER_VALUES[wrapper]?.includes(words[k]);
         k += takesValue ? 2 : 1;
       }
       if (wrapper === 'timeout') k += 1;
@@ -232,8 +241,8 @@ function unwrap(words) {
 }
 
 // The text a sed/perl script puts into the file: replacement parts of `s` commands, plus whatever
-// is not an `s` command (a/i/c text). The pattern side is left out, so `s/it.only(/it(/` adds
-// nothing suspicious.
+// is not an `s` command (a/i/c text). The pattern side and the addresses are left out, so
+// `s/it.only(/it(/` and `/it.only(/d` add nothing suspicious.
 export function scriptAdded(script) {
   const added = [];
   const rest = String(script).replace(
@@ -242,7 +251,7 @@ export function scriptAdded(script) {
       added.push(replacement);
       return '\n';
     },
-  );
+  ).replace(ADDRESS, '$1');
   if (rest.trim()) added.push(rest);
   return added.join('\n');
 }
@@ -283,6 +292,8 @@ function inPlaceEdit(args, scriptFlags) {
       for (let c = 0; c < cluster.length; c += 1) {
         if (cluster[c] === 'i') {
           inPlace = true;
+          // macOS takes the backup suffix as a word of its own: `-i ''`, `-i .bak`.
+          if (c === cluster.length - 1 && /^(?:\.\w+)?$/.test(args[k + 1] ?? 'x')) k += 1;
           break;
         }
         if (scriptFlags.includes(cluster[c])) {
@@ -317,6 +328,16 @@ function copyTarget(args, takesValue) {
     return { dest: target ? target.split('=')[1] : args[t + 1], sources: files };
   }
   return files.length >= 2 ? { dest: files.at(-1), sources: files.slice(0, -1) } : null;
+}
+
+// A shell without `-c` and without a script runs what it receives.
+function readsInput(args) {
+  for (let k = 0; k < args.length; k += 1) {
+    if (/^-[a-zA-Z]*s$/.test(args[k])) return true;
+    if (!/^[-+]/.test(args[k])) return false;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(args[k])) k += 1;
+  }
+  return true;
 }
 
 function gitInvocation(args) {
@@ -356,28 +377,41 @@ function emitted(name, args, command) {
  *     sub: string, args: string[]}[],
  *   writes: {file: string, cwd: string[], added: string|null, append: boolean, rename?: boolean,
  *     sources?: string[], partial?: boolean}[],
- *   runs: string[][], sql: {name: string, text: string}[] }}
+ *   runs: string[][], finds: {args: string[], cwd: string[]}[], sql: {name: string, text: string}[] }}
  * `runs` is the argv of every simple command, wrappers stripped (`bash x.sh` keeps `bash`).
  * `cwd` is the chain of literal `cd` arguments before the write, to resolve against the tool cwd.
  * `rename` marks a move or removal (mv, rm, git mv, git rm) rather than new content; `recursive` an `rm -r`.
  * `partial`: `added` is only the new piece of the file (sed, perl), not its whole text.
+ * `finds` are the arguments of every `find`, with its folder: it can remove files too.
  * `sql` is what a database client is given, by argument or by standard input.
  */
 export function bashEffects(src, depth = 0, cds = []) {
-  const effects = { env: [], git: [], writes: [], runs: [], sql: [] };
+  const effects = { env: [], git: [], writes: [], runs: [], finds: [], sql: [] };
   if (depth > MAX_DEPTH) return effects;
-  const cwd = [...cds];
+  let cwd = [...cds];
+  let previous = cwd;
+  let groups = [];
+  const outside = [];
   const merge = (nested) => {
     effects.env.push(...nested.env);
     effects.git.push(...nested.git);
     effects.writes.push(...nested.writes);
     effects.runs.push(...nested.runs);
+    effects.finds.push(...nested.finds);
     effects.sql.push(...nested.sql);
   };
   const { commands, substitutions } = parseCommands(String(src ?? ''));
   for (const inner of substitutions) merge(bashEffects(inner, depth + 1, cwd));
 
   for (const command of commands) {
+    while (groups.some((group, i) => command.groups[i] !== group)) {
+      [cwd, previous] = outside.pop();
+      groups = groups.slice(0, -1);
+    }
+    for (const group of command.groups.slice(groups.length)) {
+      outside.push([cwd, previous]);
+      groups = [...groups, group];
+    }
     const { env, argv } = unwrap(command.words);
     effects.env.push(...env);
     const name = path.basename(argv[0] ?? '');
@@ -394,7 +428,9 @@ export function bashEffects(src, depth = 0, cds = []) {
       }
     }
 
-    if (name === 'cd' && args[0] && args[0] !== '-') cwd.push(args[0]);
+    if ((name === 'cd' || name === 'pushd') && args[0]) [cwd, previous] = [args[0] === '-' ? previous : [...cwd, args[0]], cwd];
+    else if (name === 'popd') [cwd, previous] = [previous, cwd];
+    else if (name === 'find') effects.finds.push({ args, cwd: [...cwd] });
     else if (name === 'sed' || name === 'perl') {
       const edit = editScripts(name, args);
       if (edit.inPlace) for (const file of edit.files) write(file, edit.added, false, { partial: true });
@@ -424,13 +460,16 @@ export function bashEffects(src, depth = 0, cds = []) {
     } else if (name === 'git') {
       const git = { ...gitInvocation(args), cwd: [...cwd] };
       effects.git.push(git);
+      const move = git.sub === 'mv' ? copyTarget(git.args, []) : null;
+      if (move) write(move.dest, null, false, { rename: true, sources: move.sources.map((s) => path.basename(s)) });
       if (git.sub === 'rm' || git.sub === 'mv') {
-        for (const file of positional(git.args)) write(file, null, false, { rename: true });
+        for (const file of move ? move.sources : positional(git.args)) write(file, null, false, { rename: true });
       }
     } else if (SHELLS.has(name)) {
       const flag = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
       if (flag >= 0 && args[flag + 1] !== undefined)
         merge(bashEffects(args[flag + 1], depth + 1, cwd));
+      else if (flag < 0 && readsInput(args)) merge(bashEffects(command.input ?? command.upstream?.emitted, depth + 1, cwd));
     } else if (name === 'eval') {
       merge(bashEffects(args.join(' '), depth + 1, cwd));
     }

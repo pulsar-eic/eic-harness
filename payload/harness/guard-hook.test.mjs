@@ -827,3 +827,231 @@ test('another spelling of the same folder, or a link to it, does not get around 
   for (const file of ['altro/nuovo.mjs', 'file.mjs']) assert.ok(approvalReason({ tool_name: 'Write', tool_input: { file_path: path.join(project, file) } }, { root: project }), file);
   assert.equal(evaluate(payload('rm -rf dentro'), { root: project, isTracked: () => false }), null, 'only the link goes');
 });
+
+// The project on disk is `files`: what a change is compared with.
+const onFiles = (files, options = {}) => (tool_name, tool_input) =>
+  evaluate({ tool_name, tool_input }, { root, isTracked: () => false, releasedMigration: () => null, readCurrent: (file) => files[file] ?? '', ...options });
+const editOf = (file_path, old_string, new_string) => ['Edit', { file_path, old_string, new_string }];
+
+test('config: a rule already off does not stop another change; switching one more off does', () => {
+  const eslint = "export default [{ rules: {\n  'no-console': 'off',\n  'eqeqeq': 'error'\n} }];\n";
+  const judge = onFiles({ 'eslint.config.js': eslint, 'tsconfig.json': '{ "compilerOptions": { "strict": false } }\n' });
+  assert.equal(judge('Write', { file_path: 'eslint.config.js', content: eslint.replace("'error'", "'error',\n  'curly': 'error'") }), null);
+  assert.equal(judge(...editOf('eslint.config.js', "  'no-console': 'off',\n", "  'no-console': 'off',\n  'curly': 'error',\n")), null);
+  assert.equal(judge('Write', { file_path: 'tsconfig.json', content: '{\n  "compilerOptions": {\n    "strict": false,\n    "target": "es2023"\n  }\n}\n' }), null, 'only the layout and another option changed');
+  assert.match(judge(...editOf('eslint.config.js', "'eqeqeq': 'error'", "'eqeqeq': 'off'")), /indebolisce/);
+  assert.match(judge(...editOf('eslint.config.js', '} }];', "} }, { rules: { 'no-console': 'off' } }];")), /indebolisce/, 'the same rule off once more');
+  assert.match(judge('Write', { file_path: 'tsconfig.json', content: '{ "compilerOptions": { "strict": false, "noImplicitAny": false } }' }), /noImplicitAny|indebolisce/);
+});
+
+test('an Edit of a CRLF file, or with a dollar in the new text, is compared with the whole file', () => {
+  const old = "describe.skip('old', () => {\n  a();\n});\nconst z = 1;\n";
+  const judge = onFiles({ 'test/crlf.test.ts': old.replaceAll('\n', '\r\n'), 'test/lf.test.ts': old });
+  for (const file of ['test/crlf.test.ts', 'test/lf.test.ts']) {
+    assert.equal(judge(...editOf(file, "describe.skip('old', () => {\n  a();", "describe.skip('old', () => {\n  b();")), null, file);
+    assert.equal(judge(...editOf(file, "describe.skip('old', () => {\r\n  a();", "describe.skip('old', () => {\r\n  b();")), null, file);
+    assert.equal(judge(...editOf(file, "describe.skip('old', () => {\n  a();", "describe.skip('old', () => {\n  expect(p()).toBe('US$');")), null, file);
+    assert.ok(judge(...editOf(file, 'const z = 1;', "it.only('z', f);")), file);
+  }
+});
+
+test('git mv into a folder of released migrations moves the file, not the folder', () => {
+  const released = (file) => (file === 'src' || file.startsWith('src/db') || file === OLD ? 'src/db/migrations/0001_a.sql' : null);
+  const isDirectory = (absolute) => ['/repo/src', '/repo/src/db/migrations', '/repo/drafts'].includes(absolute);
+  const judge = onFiles({}, { isDirectory, releasedMigration: (file) => (file.endsWith('0002_b.sql') ? null : released(file)) });
+  for (const command of ['git mv b.ts src/', 'git mv b.ts src', 'git mv -f drafts/0002_b.sql src/db/migrations/']) assert.equal(judge('Bash', { command }), null, command);
+  for (const command of ['git mv src/db/migrations/0001_a.sql drafts/', 'git mv src lib', 'git rm -r src']) assert.match(judge('Bash', { command }) ?? '', /gia' in main/, command);
+});
+
+test('a swallowed exit code is a violation only when a check runs there', () => {
+  const pass = [
+    ['Makefile', 'clean:\n\trm -rf coverage || true\n'], ['.github/workflows/ci.yml', '      - run: docker rm -f test-db || true\n'], ['.github/workflows/ci.yml', '      - run: docker compose -f docker-compose.test.yml down || true\n'],
+    ['tests/cleanup.sh', 'rm -f test.db || true\n'], ['package.json', '    "pretest": "rm -rf coverage || true",\n'], ['package.json', '{"scripts":{"clean":"rm -rf coverage || true","test":"vitest run"}}\n'], ['tests/up.sh', 'mkdir -p test/tmp || true; npm test\n'],
+  ];
+  const deny = [
+    ['Makefile', 'check:\n\tpytest || true\n'], ['.github/workflows/ci.yml', '      - run: npm run test:unit || true\n'], ['package.json', '{"scripts":{"clean":"rm -rf x","test":"vitest run || true"}}\n'], ['package.json', '    "test": "rm -rf coverage && vitest run || true",\n'],
+    ['.github/workflows/ci.yml', '      - run: docker compose run --rm app npm test || true\n'], ['.github/workflows/ci.yml', '      - run: ./scripts/test.sh || true\n'], ['tests/run.sh', 'jest -t "a b" || true\n'], ['tests/run.sh', 'npm test; true\n'], ['Makefile', '\trm -rf coverage; go test ./... || exit 0\n'], ['tests/run.sh', 'rm -rf x || true; npm test || true\n'],
+  ];
+  for (const [file, text] of pass) assert.equal(write(file, text), null, text);
+  for (const [file, text] of deny) assert.match(write(file, text) ?? '', /inghiottito/, text);
+});
+
+test('ordinary code that says skip, pending or todo is not a disabled test', () => {
+  for (const [file, text] of [
+    ['spec/order_spec.rb', '    expect(order.status).to eq :pending'], ['spec/order_spec.rb', 'expect(Order.order(:id).skip(5)).to be_empty'], ['tests/UserTest.php', '$u = User::query()->skip(10)->take(5)->get();'], ['tests/UserTest.php', '$u = User::query()\n    ->skip($offset)\n    ->get();'],
+    ['test/todo.test.ts', 'expect(context.todo.title).toBe("x");'], ['test/todo.test.ts', 'expect(context.todo).toBe("x");'], ['tests/README.md', 'Never commit `it.only` or `describe.skip`.'], ['specs/guida.mdx', 'describe.only(…) isola una suite'], ['tests/test_a.py', 'model.fit("x")'], ['test/m.test.ts', "model.fit('x'); chart.fit('y');"],
+    ['test/p.test.ts', "test('x', () => { foo({ skip: true }); });"], ['test/p.test.ts', "test('x', { skip: !process.env.DB }, () => {});"],
+  ]) assert.equal(write(file, text), null, text);
+  for (const [file, text] of [
+    ['spec/a_spec.rb', '  skip'], ['spec/a_spec.rb', '  pending "later"'], ['spec/a_spec.rb', "  it('x') { skip 'later' }"], ['spec/a_spec.rb', '  skip("later")'], ['tests/ATest.php', "it('x', function () {})->skip();"], ['tests/ATest.php', "})->skip('later');"], ['tests/ATest.php', '})->todo();'], ['test/a.test.ts', "describe.only.each([1])('x', f);"], ['test/a.test.ts', "test.describe.serial.only('x', f);"],
+  ]) assert.match(write(file, text) ?? '', /disattivato/, text);
+});
+
+test('every way to switch a test off is seen', () => {
+  for (const [file, text] of [
+    ['test/a.test.ts', "it.skip.each([1])('x %i', () => {});"], ['test/a.test.ts', "it.concurrent.skip('x', () => {});"], ['test/a.test.ts', "it.skip(\n  'x', () => {});"], ['test/a.test.ts', "fit('x', () => {});"], ['test/a.test.ts', "fdescribe('x', () => {});"], ['test/a.test.ts', "xit.each([1])('x', () => {});"],
+    ['test/a.test.ts', "test.skip(true, 'x');"], ['test/a.test.ts', "test.skip(1 === 1, 'x');"], ['test/a.test.ts', "test.skip(() => true, 'x');"], ['test/a.test.ts', "describe.skipIf(true)('x', f);"], ['test/a.test.ts', "it.runIf(false)('x', f);"],
+    ['test/a.test.mjs', "test('x', { skip: true }, () => {});"], ['test/a.test.mjs', "test('x', {\n  skip: 'later',\n}, () => {});"], ['test/a.test.mjs', "test('x', { only: true }, () => {});"],
+    ['tests/test_a.py', 'pytestmark = pytest.mark.skip(reason="x")'], ['tests/test_a.py', 'p = pytest.param(1, marks=pytest.mark.skip)'], ['tests/test_a.py', '        self.skipTest("x")'], ['tests/test_a.py', '@unittest.skipIf(True, "x")'], ['tests/test_a.py', '@unittest.skipUnless(False, "x")'], ['tests/test_a.py', 'pytestmark = pytest.mark.skipif(True, reason="x")'], ['tests/test_a.py', '@pytest.mark.skipif("1 == 1", reason="x")'],
+  ]) assert.match(write(file, text) ?? '', /disattivato/, text);
+  for (const [file, text] of [
+    ['test/a.test.ts', "test.skip(({ browserName }) => browserName !== 'chromium', 'x');"], ['test/a.test.ts', "test.skip(\n  !process.env.DB,\n  'x',\n);"], ['test/a.test.ts', "describe.skipIf(!process.env.DB)('x', f);"], ['test/a.test.ts', "it.runIf(process.env.DB)('x', f);"], ['test/a.test.ts', "describe.skipIf(false)('x', f);"],
+    ['tests/test_a.py', '@unittest.skipIf(sys.platform == "win32", "x")'], ['tests/test_a.py', '@pytest.mark.skipif("sys.platform == \'win32\'", reason="x")'], ['tests/test_a.py', 'needs_db = pytest.mark.skipif(not DB, reason="x")'],
+  ]) assert.equal(write(file, text), null, text);
+});
+
+test('a skip at run time passes behind a real condition, not behind a constant one or none', () => {
+  const python = (head) => `def test_x():\n    ${head}\n        pytest.skip("x")\n`;
+  const go = (head) => `func TestX(t *testing.T) {\n\t${head}\n\t\tt.Skip("x")\n\t}\n}\n`;
+  for (const [file, text] of [
+    ['store/a_test.go', go('if testing.Short() {')], ['store/a_test.go', go('if err := ping(); err != nil {')], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tswitch runtime.GOOS {\n\tcase "windows":\n\t\tt.Skip("x")\n\t}\n}\n'],
+    ['tests/test_a.py', python('if not shutil.which("docker"):')], ['tests/test_a.py', python('if (\n        not DB\n        or OFF\n    ):')], ['tests/test_a.py', 'try:\n    import numpy\nexcept ImportError:\n    pytest.skip("x", allow_module_level=True)\n'], ['tests/test_a.py', '    if not DB: pytest.skip("x")'], ['tests/test_a.py', 'def test_x(self):\n    if not DB:\n        self.skipTest("x")\n'],
+    ['tests/ATest.php', "        if (! extension_loaded('redis')) {\n            $this->markTestSkipped('x');\n        }"], ['spec/a_spec.rb', '  skip "x" unless ENV["DB"]'], ['spec/a_spec.rb', '  if ENV["CI"]\n    skip "x"\n  end'], ['Tests/ATests.swift', '    guard hasNet else {\n        throw XCTSkip("x")\n    }'], ['test/a_test.cpp', '  if (!HasGpu()) {\n    GTEST_SKIP() << "x";\n  }'],
+    ['test/a.test.ts', "test('x', () => {\n  if (!process.env.DB) {\n    test.skip();\n  }\n});"],
+  ]) assert.equal(write(file, text), null, text);
+  for (const [file, text] of [
+    ['store/a_test.go', go('if true {')], ['store/a_test.go', go('if 1 == 1 {')], ['store/a_test.go', go('for _, c := range cases {')], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tt.Skip("x")\n\tif testing.Short() {\n\t}\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tswitch {\n\tcase true:\n\t\tt.Skip("x")\n\t}\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif false {\n\t} else {\n\t\tt.Skip("x")\n\t}\n}\n'],
+    ['tests/test_a.py', python('if True:')], ['tests/test_a.py', python('if DB or True:')], ['tests/test_a.py', python('with ctx():')], ['tests/test_a.py', 'if DB:\n    x = 1\ndef test_x():\n    pytest.skip("x")\n'],
+    ['spec/a_spec.rb', '  skip "x" if true'], ['spec/a_spec.rb', '  skip "broken if slow"'], ['tests/ATest.php', '        if (true) {\n            $this->markTestSkipped();\n        }'], ['test/a.test.ts', "test('x', () => {\n  test.skip();\n});"],
+    ['test/a.test.ts', "if (process.env.DB) {\n  it.only('x', f);\n}"],
+  ]) assert.match(write(file, text) ?? '', /disattivato/, text);
+});
+
+test('the condition of a chosen suite is read whole, comparisons with constants included', () => {
+  for (const text of [
+    'const d = Number(process.env.N) > 0 && x ? describe : describe.skip;', 'const d = n === 0 || ready ? describe : describe.skip;', 'const d = has(0) && ready ? describe : describe.skip;', 'const d = isReady(\n  a,\n)\n  ? describe\n  : describe.skip;',
+    'const d = process.env.DB ? test.describe : test.describe.skip;', 'const d = process.env.DB ? describe.concurrent : describe.skip;', 'const d =\n  process.env.DB &&\n  process.env.X !== "1"\n    ? describe\n    : describe.skip;',
+  ]) assert.equal(write('test/a.test.ts', text), null, text);
+  for (const text of [
+    'const d = 1 === 1 && DB ? describe.skip : describe;', 'const d = 1 < 2 || x ? describe.skip : describe;', 'const d = "a" === "a" || DB ? describe.skip : describe;', 'const d =\n  false &&\n  process.env.DB\n    ? describe\n    : describe.skip;', 'const d = false\n  // needs the database\n  ? describe\n  : describe.skip;',
+    'const d = process.env.DB ? test.describe : describe.only;', 'const d = process.env.DB ? describe.concurrent.only : describe.skip;',
+  ]) assert.match(write('test/a.test.ts', text) ?? '', /disattivato/, text);
+});
+
+test('sed on macOS and a shell that reads its commands from standard input are read too', () => {
+  for (const command of [
+    "sed -i '' 's/\"strict\": true/\"strict\": false/' tsconfig.json", "sed -i .bak 's/\"strict\": true/\"strict\": false/' tsconfig.json", "sed -i '' \"s/a();/it.only('x', f);/\" test/a.test.ts", "sed -i '' -e \"s/a();/it.only('x', f);/\" test/a.test.ts",
+    "bash <<'E'\ngit commit --no-verify -m x\nE", 'echo "git push --no-verify" | sh', "bash -s x <<'E'\ngit commit -n -m x\nE", "bash -euo pipefail <<'E'\nrm -rf ~\nE", "cat <<'E' | bash\ngit commit --no-verify\nE",
+  ]) assert.ok(bash(command), command);
+  assert.match(asks("bash <<'E'\ngit push\nE") ?? '', /git push/);
+  assert.match(asks('timeout -k 5 60 git push') ?? '', /git push/);
+  for (const command of ["sed -i '' '/describe.skip/d' test/a.test.ts", "sed -i '/describe.skip/d' test/a.test.ts", "sed -i '/describe.only/s/.only//' test/a.test.ts", "sed -i '' '5,10d' test/a.test.ts", "bash run.sh <<'E'\ngit commit --no-verify\nE", "cat > a.md <<'E'\ngit push --no-verify\nE"]) assert.equal(bash(command), null, command);
+  assert.ok(bash("sed -i '/x/a\\\nit.only(\"x\", f)' test/a.test.ts"), 'text added after an address is judged');
+});
+
+test('a cd in a subshell ends with it, and cd - goes back', () => {
+  const at = 'src/db/migrations/0001_a.sql';
+  const opts = { isTracked: (file) => file === at, releasedMigration: (file) => (at.startsWith(file) ? at : null) };
+  const judge = (command) => onFiles({}, opts)('Bash', { command });
+  for (const command of [`(cd web && ls); sed -i s/a/b/ ${at}`, '(cd /tmp && ls) && rm -rf src/db/migrations', 'cd web && npm run build && cd - && rm -rf src/db/migrations', `(cd web; (cd x; ls); cd ..; sed -i s/a/b/ ${at})`, `(cd src && sed -i s/a/b/ db/migrations/0001_a.sql)`, 'cd web && (cd .. && rm -rf src/db/migrations)']) assert.ok(judge(command), command);
+  for (const command of ['(cd ~ && ls) && rm -rf node_modules', 'cd ~ && ls && cd - && rm -rf dist', 'pushd ~ && ls && popd && rm -rf dist', 'pushd dist && find . -type f -delete']) assert.equal(asks(command), null, command);
+  assert.ok(asks('cd ~ && (ls) && rm -rf dist'), 'outside the parentheses the folder stays');
+});
+
+test('RLS: any schema is judged, and every way to write the contract is accepted', () => {
+  assert.match(write(NEW_MIGRATION, 'CREATE TABLE app.orders (id uuid);'), /orders: manca/);
+  assert.match(write(NEW_MIGRATION, 'CREATE TABLE "app"."orders" (id uuid);'), /orders: manca/);
+  assert.match(write(NEW_MIGRATION, 'CREATE UNLOGGED TABLE orders (id uuid);'), /orders: manca/);
+  const inApp = TENANT_TABLE.replace('CREATE TABLE widgets', 'CREATE TABLE app.widgets').replaceAll('ALTER TABLE widgets', 'ALTER TABLE app.widgets').replace('ON widgets', 'ON app.widgets');
+  assert.equal(write(NEW_MIGRATION, inApp), null);
+  assert.match(write(NEW_MIGRATION, inApp.replaceAll('ALTER TABLE app.', 'ALTER TABLE other.')), /ENABLE ROW LEVEL SECURITY/);
+  const alters = (text) => TENANT_TABLE.replace(/ALTER TABLE widgets ENABLE[^;]*;\nALTER TABLE widgets FORCE[^;]*;/, text);
+  assert.equal(write(NEW_MIGRATION, alters('ALTER TABLE widgets ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;')), null);
+  assert.equal(write(NEW_MIGRATION, alters('ALTER TABLE ONLY widgets ENABLE ROW LEVEL SECURITY;\nALTER TABLE IF EXISTS ONLY widgets FORCE ROW LEVEL SECURITY;')), null);
+  assert.match(write(NEW_MIGRATION, alters('ALTER TABLE widgets ENABLE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY;')), /manca FORCE/);
+});
+
+test('find -delete without a filter counts as rm -rf of its folder', () => {
+  for (const command of ['find . -delete', 'find -delete', 'find . -type f -delete', 'find . -mindepth 1 -delete', 'find -L ~ -delete', 'find . -exec rm -rf {} +', 'cd src && find .. -delete']) assert.ok(bash(command), command);
+  for (const command of ['find ../altro -delete', 'find -L ~/Documents -name x -delete', 'cd .. && find . -name x -delete']) {
+    assert.equal(bash(command), null, command);
+    assert.ok(asks(command), command);
+  }
+  for (const command of ['find . -name "*.pyc" -delete', 'find . -type d -empty -delete', 'find dist -delete', 'cd dist && find . -delete', 'find . -name node_modules -type d -prune -exec rm -rf {} +', 'find . -type f']) {
+    assert.equal(bash(command), null, command);
+    assert.equal(asks(command), null, command);
+  }
+});
+
+test('a test about publishing is not a publication, and an upload with its flags first is one', () => {
+  for (const command of [
+    'npm test publish', 'pnpm test deprecate', 'yarn jest publish', 'pnpm vitest publish', 'cargo test publish', 'cargo run -- publish', 'nx test deploy', 'npx nx test deploy', 'deno test src/deploy/', './gradlew publishToMavenLocal', 'rsync -avn dist/ host:/x', 'bash -n scripts/deploy.sh', 'gh variable get X', "gh api graphql -f query='query { viewer { login } }'",
+    'aws s3 cp --recursive s3://b/x .', 'aws s3 sync s3://b . --delete', "aws s3 cp --exclude '*' --include x s3://b/x .", 'docker run --name markdown -v /a:/b x', 'git grep -n -e --no-verify', 'git log -S --no-verify',
+  ]) {
+    assert.equal(asks(command), null, command);
+    assert.equal(bash(command), null, command);
+  }
+  for (const command of [
+    'aws s3 sync --delete dist s3://b', 'aws s3 cp --recursive dist s3://b', "aws s3 sync --exclude '*.map' dist s3://b", 'aws --profile p s3 cp a s3://b/a', 'aws s3 cp s3://a/x s3://b/x', 'cargo +nightly publish', 'cargo workspaces publish', 'pnpm changeset publish', 'nx run web:deploy', 'nx deploy web', 'make test deploy', './gradlew publishToMavenLocal publish',
+    'rsync -av dist/ host:/x', 'bash -x scripts/deploy.sh', "gh api graphql -f query='mutation { x }'", 'docker compose -f a.yml down --volumes', 'docker system prune -a --volumes',
+  ]) assert.match(asks(command) ?? '', /esplicito dell'utente/, command);
+  assert.ok(bash('git push --no-verify'));
+});
+
+test('the merge question names the command that gives the PASS', () => {
+  const reason = approvalReason({ tool_name: 'Bash', tool_input: { command: 'git merge x' } }, { root, mergeGap: () => ['s T2'] });
+  assert.match(reason, /harness\/run verify <slug> <Tn>/);
+  assert.doesNotMatch(reason, /subagent/);
+});
+
+test('the hook answers whatever arrives: null, a folder as target, a very long line', () => {
+  const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), 'guard-hook.mjs');
+  const project = mkdtempSync(path.join(os.tmpdir(), 'guard-odd-'));
+  mkdirSync(path.join(project, 'src'));
+  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 5000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+  try {
+    for (const input of ['null', '1', '[]', '{}', '']) {
+      const { status, stdout } = answer(input);
+      assert.deepEqual([status, stdout], [0, ''], input);
+    }
+    const ask = answer({ tool_name: 'Bash', tool_input: { command: 'echo hi > src; git push' } });
+    assert.match(ask.stdout, /"ask"/, ask.stderr);
+    for (const [file, content] of [
+      ['eslint.config.js', 'a'.repeat(300_000)], ['eslint.config.js', 'a/'.repeat(150_000)], ['src/a.ts', 'postgres://a:'.repeat(50_000)], ['test/a.test.ts', 'x ? describe : describe.skip;'.repeat(20_000)], ['test/a.test.ts', 'x ? describe : describe.skip;\n'.repeat(20_000)],
+      ['test/a.test.ts', 'it.skip('.repeat(50_000)], ['test/a.test.ts', "it('a', {".repeat(50_000)], ['test/a_test.go', '\tt.Skip("x")\n'.repeat(20_000)], ['tests/test_a.py', 'pytest.mark.skipif('.repeat(30_000)], ['package.json', 'npm test || true '.repeat(20_000)],
+    ]) assert.equal(answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } }).status, 0, `${file}: ${content.slice(0, 20)}`);
+    for (const command of ['docker run ' + 'down '.repeat(20_000), 'aws s3 ' + 'cp '.repeat(50_000), "sed -i '" + 's/a'.repeat(50_000) + "' f"]) assert.equal(answer({ tool_name: 'Bash', tool_input: { command } }).status, 0, command.slice(0, 20));
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('an option between the words of a command does not hide a publication', () => {
+  for (const command of [
+    'aws s3 --profile prod sync dist s3://b --delete', 'aws s3 --region us-east-1 cp a s3://b', 'aws s3 mv --validate-same-s3-paths s3://a/x s3://b/x', 'aws s3 cp --opzione-nuova a s3://b', 'aws s3 --profile prod rm s3://b/x',
+    'docker --context build compose down -v', 'cargo --config test publish', 'npm --tag test publish', 'nx --configuration test deploy web', 'rsync -avz -f -node dist/ host:/x', 'rsync -aen dist/ host:/x',
+  ]) assert.match(asks(command) ?? '', /esplicito dell'utente/, command);
+  for (const command of ['aws s3 --profile prod sync s3://b dist', 'aws s3 --region us-east-1 cp s3://b/a .', 'aws s3 cp s3://b/x . --storage-class STANDARD', 'aws s3 --profile prod ls s3://b', 'npm --tag next test publish', 'cargo +nightly test publish']) assert.equal(asks(command), null, command);
+});
+
+test('a check in any part of the swallowed list, group or loop counts', () => {
+  const script = (command) => write('package.json', `{"scripts":{"x":${JSON.stringify(command)}}}`);
+  for (const command of [
+    'jest --coverage; rm -rf coverage; true', 'jest; rm -rf coverage || true', 'sh -c "jest; echo x" || true', 'echo $(jest) || true', 'jest -- "a;b" || true', 'npm run test:e2e; docker compose down; true', '{ jest; } || true', '(jest; echo x) || true', 'for d in a b; do jest $d; done || true', 'while read f; do jest $f; done < list || true', 'if jest; then echo ok; fi || true', 'if jest; then echo ok; fi 2>/dev/null || true',
+  ]) for (const [file, text] of [['Makefile', `x:\n\t${command}\n`], ['.github/workflows/ci.yml', `      - run: ${command}\n`]]) {
+    assert.match(script(command) ?? '', /inghiottito/, command);
+    assert.match(write(file, text) ?? '', /inghiottito/, command);
+  }
+  for (const command of ['rm -rf coverage; rm -f test.db; true', 'for f in test/*.tmp; do rm $f; done || true', 'if [ -d test/tmp ]; then rm -rf test/tmp; fi || true', '(rm -rf coverage; mkdir -p coverage) || true', 'kill $(cat test.pid) || true', 'rm -rf coverage || true; jest']) assert.equal(script(command), null, command);
+  assert.equal(write('package.json', '{"scripts":{"test":"vitest run","clean":"rm -rf coverage; true"}}'), null, 'another script of the same line');
+});
+
+test('a runner is recognised in every script language and behind an object, not in data', () => {
+  for (const [file, text] of [['tests/a.html', "it.only('a')"], ['tests/a.civet', "it.only('a')"], ['tests/a.ls', "it.only 'a'"], ['test/a.test.ts', "lab.suite.only('a')"], ['test/a.test.ts', 'suite.todo(name)']]) assert.match(write(file, text) ?? '', /disattivato/, text);
+  for (const [file, text] of [['tests/fixtures/a.json', '{"a":"it.only(x)"}'], ['tests/lint.sh', "grep -rn 'it.only(' src"], ['test/a.test.ts', 'expect(req.context.skip).toBe(1)']]) assert.equal(write(file, text), null, text);
+});
+
+test('Pest chains and the other places where RSpec skips are seen', () => {
+  for (const line of ["})->with('emails')->skip('flaky');", "})->group('x')->todo();", '})->throws(X::class)->skip();', "])->skip();", "})->with(range(1, count($x)))->skip();", "    ->group('x')->skip();", "it('a')->expect(1)->toBe(1)->skip();", '})->skip(fn () => true);']) assert.match(write('tests/ATest.php', `it('a', function () {\n${line}\n`) ?? '', /disattivato/, line);
+  for (const line of ['$q->skip(10);', "$q->where('x', 1)->skip(10)->get();", "})->skip(fn () => PHP_OS === 'x');", '])->skip(10)->get();', '})->values()->skip($offset);']) assert.equal(write('tests/ATest.php', line), null, line);
+  for (const line of ["it 'a' do |x| skip 'y' end", "RSpec.skip('x')", "RSpec.pending 'x' do", "  return skip 'x'", "it('a') { |x| skip 'y' }", '  self.skip("x")', '  skip REASON', '  skip %q(x)', "def test_a = skip('x')"]) assert.match(write('spec/a_spec.rb', line) ?? '', /disattivato/, line);
+  for (const line of ["ENV['DB'] || skip('x')", 'orders.map { |o| o.skip(5) }', 'x = page.skip(3)', "return pending_orders"]) assert.equal(write('spec/a_spec.rb', line), null, line);
+});
+
+test('every find test that chooses files makes it a cleaning', () => {
+  for (const command of ['find . -xtype l -delete', 'find . -type f -executable -delete', 'find . -type f ! -readable -delete', 'find . -cnewer x -delete', 'find . -Bmin +5 -delete', 'find . -type f -exec grep -q TODO {} \\; -delete', 'find . ! -type f -delete']) {
+    assert.equal(bash(command), null, command);
+    assert.equal(asks(command), null, command);
+  }
+  for (const command of ['find . -type f -delete', 'find . -maxdepth 3 -type f -exec rm {} +', 'find . -print -delete', 'find . -not -type d -delete']) assert.ok(bash(command), command);
+});

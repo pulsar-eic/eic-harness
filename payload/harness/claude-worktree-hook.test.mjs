@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { addArgs, targetOf } from './claude-worktree-hook.mjs';
+import { addArgs, baseOf, targetOf } from './claude-worktree-hook.mjs';
 
 const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), 'claude-worktree-hook.mjs');
 
@@ -66,4 +66,20 @@ test('create prints only the worktree path after setup; remove keeps the branch'
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('without main the worktree starts from the default branch, or from the one checked out', (t) => {
+  const repo = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'claude-wt-base-')));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
+  git('init', '-q', '-b', 'trunk');
+  git('commit', '-q', '--allow-empty', '-m', 'i');
+  assert.equal(baseOf(repo), 'trunk');
+  git('update-ref', 'refs/remotes/origin/develop', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
+  assert.equal(baseOf(repo), 'origin/develop');
+  git('branch', 'develop');
+  assert.equal(baseOf(repo), 'develop');
+  git('branch', 'main');
+  assert.equal(baseOf(repo), 'main');
 });

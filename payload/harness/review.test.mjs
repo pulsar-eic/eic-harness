@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -102,4 +102,18 @@ test('an absent review covered by a recovered range no longer counts', () => {
   const absent = ['2026-10-03T22:00:00Z c1 review Codex ASSENTE: x', '2026-10-03T22:00:00Z c0 review Codex ASSENTE: x'].join('\n');
   assert.equal(absentReviews(absent, 0, covered), 1);
   assert.equal(absentReviews(absent, 0), 2);
+});
+
+test('a review killed by a signal fails and is logged with a number', (t) => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), 'review-kill-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo, encoding: 'utf8' });
+  git('init', '-q');
+  for (const name of ['one', 'two']) git('commit', '-q', '--allow-empty', '-m', name);
+  const fake = path.join(repo, 'fake.sh');
+  writeFileSync(fake, '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'review.mjs');
+  const run = spawnSync(process.execPath, [script, '--commit', 'HEAD'], { cwd: repo, encoding: 'utf8', env: { ...process.env, HARNESS_CODEX_BIN: fake } });
+  assert.equal(run.status, 128, run.stderr);
+  assert.match(readFileSync(path.join(repo, '.git/codex-review-recovered.log'), 'utf8'), / exit 128\n$/);
 });

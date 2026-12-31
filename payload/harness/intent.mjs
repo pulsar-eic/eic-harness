@@ -5,10 +5,12 @@
 // its answers. Receipts go to harness-intent.log in the common Git directory; work.mjs asks for one.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { appendRecord } from './errors.mjs';
+import { history, ticketCommits } from './next-ticket.mjs';
 import { models } from './models.mjs';
 import { verifierPermissions } from './test-evidence.mjs';
 
@@ -20,6 +22,8 @@ const WORDS = "## Parole dell'utente";
 const SECTIONS = [WORDS, '## Problema', '## Esito voluto', '## Vincoli', '## Domande aperte'];
 const TIMEOUT_MS = 30 * 60 * 1000;
 
+// Git on Windows may check the file out with its own line endings.
+const unix = (text) => text.replaceAll('\r\n', '\n');
 const section = (text, heading) => {
   const start = text.indexOf(`${heading}\n`);
   if (start < 0) return '';
@@ -33,14 +37,15 @@ export const intentState = (text) => /^.*\bStato:\s*(bozza|approvato)\b/im.exec(
 
 /** What must be true for the user when the work is done: the list under «Esito voluto». */
 export const outcomes = (text) =>
-  section(text, '## Esito voluto')
+  section(unix(text), '## Esito voluto')
     .split(/^\s{0,3}(?:[-*]|\d+[.)])\s+/m)
     .slice(1)
     .map((item) => item.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
 /** One screen, in the user's terms. The user's own words are quoted whole and never counted. */
-export function intentProblems(text) {
+export function intentProblems(raw) {
+  const text = unix(raw);
   const found = [];
   if (!intentState(text)) found.push('manca «Stato: bozza» o «Stato: approvato il gg/mm/aaaa» nell’intestazione');
   for (const heading of SECTIONS) if (!text.includes(`${heading}\n`)) found.push(`manca «${heading}»`);
@@ -125,23 +130,26 @@ export function check(cwd, slug, run) {
   const points = outcomes(intent);
   if (!points.length) throw new Error('«Esito voluto» senza elenco: niente da confrontare');
   const head = git('rev-parse', 'HEAD');
-  const shas = git('log', '--format=%h%x1f%s')
-    .split('\n')
-    .map((row) => row.split('\x1f'))
-    .filter(([, subject]) => new RegExp(`\\(${slug} T\\d+[a-z]?\\)\\s*$`).test(subject ?? ''))
-    .map(([sha]) => sha)
+  const shas = [...ticketCommits(history(git), slug).values()]
+    .flat()
+    .sort((a, b) => b.at - a.at)
+    .map(({ sha }) => sha.slice(0, 12))
     .slice(0, 200);
   if (!shas.length) throw new Error('Nessun commit di questa slice');
+  // The answer is about HEAD: a correction that is only on disk would be judged and then lost. The plan
+  // files are notes, and the intent has its own digest.
+  const own = new Set(git('show', '-m', '--no-renames', '--format=', '--name-only', '-z', ...shas).split(/[\0\n]/));
+  const dirty = () => git('diff', '--name-only', '--no-renames', '-z', 'HEAD').split('\0').filter((name) => own.has(name) && name && !name.startsWith('docs/slices/'));
+  if (dirty().length) throw new Error(`File della slice con modifiche non committate: ${dirty().slice(0, 5).join(', ')}`);
   const events = run('verifier', promptFor(slug, head, points, shas), root, TIMEOUT_MS);
   const report = reportOf(events, models.verifier);
-  if (git('rev-parse', 'HEAD') !== head || readFileSync(file, 'utf8') !== intent)
-    throw new Error('HEAD o intent cambiati durante il confronto. Nessun esito registrato.');
+  if (git('rev-parse', 'HEAD') !== head || readFileSync(file, 'utf8') !== intent || dirty().length)
+    throw new Error('HEAD, file della slice o intent cambiati durante il confronto. Nessun esito registrato.');
   const result = { ...judge(report, points), points: points.length };
   const dir = path.resolve(root, git('rev-parse', '--git-common-dir'));
-  appendFileSync(
+  appendRecord(
     path.join(dir, INTENT_LOG),
     `${JSON.stringify({ ts: new Date().toISOString(), slug, head, intent: digest(intent), ...result })}\n`,
-    { mode: 0o600 },
   );
   return { ...result, report };
 }

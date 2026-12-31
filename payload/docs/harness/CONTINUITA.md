@@ -4,7 +4,7 @@
 
 Per una richiesta nuova Codex o Claude raccolgono intent, censimento, tipo e
 decisioni nel piano Wayfinder. Per una ripresa usa lo stesso checkout wt/<slug>.
-Il coordinatore richiede una riga univoca pronta in INDEX.md, il piano completo
+Il coordinatore richiede una riga univoca in INDEX.md, `pronta` o `in corso`, il piano completo
 e nessuna decisione bloccante. Non crea rami e non pulisce il diff locale.
 
 - `harness/run status 4` oppure `harness/run start 4 --dry-run` leggono lo stato.
@@ -36,7 +36,8 @@ suggerimento anche dopo resume, clear e compact. Per controllarlo usa
 `harness/run resume`. Il comando legge il checkout corrente, senza switch.
 Su main, ramo personalizzato o worktree diverso verifica manualmente il legame
 con la slice. Se hai solo un piano, parti da intent, MAP e prima lacuna.
-Un commit con tag chiude il lavoro di codice per harness/run next. Il verifier
+Un commit con tag chiude il lavoro di codice per harness/run next, salvo un `git revert` o, per un
+ticket `difetto`, il solo test rosso. Il verifier
 deve coprire anche le modifiche successive dello stesso ticket. Il controllo
 usa l'ultimo verdetto e l'ascendenza Git. Un commit privo di tag, un revert,
 una review aperta o file non committati richiedono ispezione. Un candidato
@@ -86,7 +87,7 @@ Esempio per un errore in un endpoint
 Il primo elenco usa il registro Claude. I nomi delle sezioni sotto sono
 guide locali ispirate alle fonti collegate. Non installano flussi esterni,
 non lanciano script remoti e non autorizzano cambi di stack. Usa solo quelle
-pertinenti. Il conteggio locale in git-dir/harness-skills.jsonl registra
+pertinenti. Il conteggio locale in git-common-dir/harness-skills.jsonl registra
 giorno, hash breve della sessione e nome ammesso dopo PostToolUse Skill.
 Il registro riconosce anche le chiamate esplicite a Caveman, Ponytail e alle
 skill Superpowers previste dal router. Il conteggio non abilita plugin.
@@ -167,7 +168,8 @@ Su un ramo wt/<slug> usa `harness/run checkpoint TESTING T1` al passaggio
 ai test. Le fasi disponibili sono PLANNING, READY, IMPLEMENTING, TESTING,
 VERIFYING, REVIEWING e COMPLETED. Gli hook PreCompact e Stop salvano localmente
 ramo, HEAD e orario nel git-dir del worktree. Conservano fase e ticket indicati
-solo sullo stesso ramo e HEAD. Se il riferimento cambia riparti da Git.
+solo sullo stesso ramo e HEAD. VERIFYING e REVIEWING restano anche dopo un commit successivo, finché
+il registro non ha la review di quel ticket o di uno successivo. Negli altri casi, se il riferimento cambia riparti da Git.
 COMPLETED da solo non autorizza la chiusura. I dettagli restano in RESUME.md.
 
 Claude dirige con Fable. Per produzione usa Opus oppure Fable, per esplorare

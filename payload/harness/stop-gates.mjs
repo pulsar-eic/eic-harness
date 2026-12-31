@@ -401,7 +401,7 @@ export function resetCounter(gitDir, gate, sessionId) {
   rmSync(counterFile(gitDir, gate, sessionId), { force: true });
 }
 
-function appendLog(gitDir, gate, decision, reason, now) {
+export function appendLog(gitDir, gate, decision, reason, now) {
   const entry = { ts: new Date(now()).toISOString(), hook: gate, decision, reason: String(reason).slice(0, 200) };
   try {
     appendFileSync(path.join(gitDir, 'harness-blocks.log'), `${JSON.stringify(entry)}\n`);
@@ -415,7 +415,7 @@ function defaultGitDir(cwd) {
   return result.status === 0 ? path.resolve(cwd, result.stdout.trim()) : null;
 }
 
-function defaultRepoRoot(cwd) {
+export function defaultRepoRoot(cwd) {
   const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
   return result.status === 0 ? result.stdout.trim() : cwd;
 }

@@ -2,7 +2,7 @@
 // names a tenantColumn. Only migrations are judged. A table shared by every customer is exempted by a
 // `-- harness-allow-no-rls: <reason>` comment on the line above its CREATE TABLE.
 const CREATE_TABLE =
-  /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?public"?\.)?"?([a-z0-9_]+)"?\s*\(/gi;
+  /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?\s*\(/gi;
 const OVERRIDE = 'harness-allow-no-rls';
 
 function tableBody(text, start) {
@@ -18,25 +18,27 @@ export function rlsProblems(sql, column) {
   const TENANT_FIRST = String.raw`\(\s*"?${column}"?\s*,`;
   const problems = [];
   for (const match of sql.matchAll(CREATE_TABLE)) {
-    const table = match[1];
+    const [, schema = 'public', table] = match;
     // The line above CREATE TABLE; a table on the first line has none.
     const lineStart = sql.lastIndexOf('\n', match.index - 1);
     const previousLine =
       lineStart < 0 ? '' : sql.slice(sql.lastIndexOf('\n', lineStart - 1) + 1, lineStart);
     if (previousLine.includes(OVERRIDE)) continue;
 
-    const on = String.raw`(?:"?public"?\.)?"?${table}"?`;
+    const on = String.raw`(?:"?${schema}"?\.)?"?${table}"?`;
+    // One ALTER TABLE may carry both clauses.
+    const alter = String.raw`ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${on}\s[^;]*`;
     const body = tableBody(sql, match.index);
     const missing = [];
     if (!new RegExp(String.raw`\b${column}\b[^,\n]*\bNOT\s+NULL\b`, 'i').test(body)) missing.push(`${column} NOT NULL`);
     if (
-      !new RegExp(String.raw`ALTER\s+TABLE\s+${on}\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(
+      !new RegExp(String.raw`${alter}\bENABLE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(
         sql,
       )
     )
       missing.push('ENABLE ROW LEVEL SECURITY');
     if (
-      !new RegExp(String.raw`ALTER\s+TABLE\s+${on}\s+FORCE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(sql)
+      !new RegExp(String.raw`${alter}(?<!\bNO\s+)\bFORCE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(sql)
     )
       missing.push('FORCE ROW LEVEL SECURITY');
     if (

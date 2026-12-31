@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import {
@@ -12,6 +16,7 @@ import {
   typeLine,
   resolveEffort,
 } from './next-ticket.mjs';
+import { history, ticketCommits, ticketTypes } from './next-ticket.mjs';
 import { deniedCommands, permissionsFor } from './test-evidence.mjs';
 
 const INDEX = `| N | Slug | Titolo | Stato | Planner | Creata |
@@ -44,6 +49,7 @@ Domanda: ...
   assert.deepEqual(openDecisions(map), ['D2']);
   assert.deepEqual(openDecisions(map.replace(/### D2[^\n]*\n/, '')), []);
   assert.deepEqual(openDecisions('# MAP senza sezione'), []);
+  assert.deepEqual(openDecisions(map.replace('### D2', '### D-2')), ['D2']);
 });
 
 test('fog or a map still being charted blocks implementation, like an open decision', () => {
@@ -116,4 +122,73 @@ test('the type of a ticket names agent, skills and proof', () => {
   assert.equal(none.type, null);
   assert.match(typeLine(none.type), /Tipo assente/);
   assert.match(typeLine('constructor'), /Tipo sconosciuto/);
+});
+
+test('T-1 is T1 in headings, blockers and commits; a squash merge keeps the ticket', () => {
+  const tickets = parseTickets('## T-1 — Uno\n## T2 — Due\nBloccato da: T-1\n## T-10b — Tre\nBloccato da: T-1, T2\n');
+  assert.deepEqual(tickets.map((t) => [t.id, t.title, t.blockedBy]), [['T1', 'Uno', []], ['T2', 'Due', ['T1']], ['T10b', 'Tre', ['T1', 'T2']]]);
+  assert.deepEqual([...doneTickets(['feat: x (demo T-1)', 'feat: y (demo T2) (#12)', 'feat: z (altra T3) (#13)'], 'demo')], ['T1', 'T2']);
+});
+
+test('every type of a ticket is kept, so a second one can raise the level of control', () => {
+  const [both, note, one, none] = parseTickets('## T1 — A\nTipo: Web, dati\n## T2 — B\nTipo: dati (permessi, ruoli)\n## T3 — C\nTipo: web e api\n## T4 — D\n');
+  assert.deepEqual([both.type, both.types], ['web', ['web', 'dati']]);
+  assert.deepEqual(note.types, ['dati']);
+  assert.deepEqual(one.types, ['web', 'api']);
+  assert.deepEqual(ticketTypes('Web + dati/api | app. e documenti (solo schema)'), ['web', 'dati', 'api', 'app', 'documenti']);
+  assert.deepEqual([none.type, none.types], [null, []]);
+  assert.match(typeLine(both.types), /Tipo: web .*\nTipo: dati /);
+  assert.match(typeLine(none.types), /Tipo assente/);
+  assert.match(typeLine(['web', 'datti']), /Tipo sconosciuto «datti»/);
+});
+
+test('a regression with only its red test is not done; other types are', () => {
+  const tickets = parseTickets('## T1 — A\nTipo: difetto\n## T2 — B\nTipo: api\n');
+  const red = ['test(x): riproduce (demo T1)', 'test: copre (demo T2)'];
+  assert.deepEqual([...doneTickets(red, 'demo', tickets)], ['T2']);
+  assert.deepEqual([...doneTickets(['fix(x): corretto (demo T1)', ...red], 'demo', tickets)].sort(), ['T1', 'T2']);
+});
+
+function repo(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'next-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'inizio');
+  const commit = (id, file = id) => {
+    appendFileSync(path.join(cwd, file), 'x\n');
+    git('add', '-A');
+    git('commit', '-qm', `feat: x (demo ${id})`);
+    return git('rev-parse', 'HEAD');
+  };
+  return { git, commit, done: () => [...ticketCommits(history(git), 'demo').keys()].sort() };
+}
+
+test('a reverted ticket is open again; a revert of the revert closes it', (t) => {
+  const r = repo(t);
+  const first = r.commit('T1');
+  r.commit('T2');
+  r.git('revert', '--no-edit', first);
+  assert.deepEqual(r.done(), ['T2']);
+  r.git('revert', '--no-edit', 'HEAD');
+  assert.deepEqual(r.done(), ['T1', 'T2']);
+  r.git('revert', '--no-edit', 'HEAD');
+  assert.deepEqual(r.done(), ['T2']);
+  r.commit('T1', 'altro');
+  assert.deepEqual(r.done(), ['T1', 'T2']);
+});
+
+test('one reverted commit of two leaves the ticket done; a reverted merge reopens what it brought', (t) => {
+  const r = repo(t);
+  r.commit('T1');
+  r.git('revert', '--no-edit', r.commit('T1', 'secondo'));
+  assert.deepEqual(r.done(), ['T1']);
+  r.git('switch', '-qc', 'lato');
+  r.commit('T2');
+  r.commit('T3');
+  r.git('switch', '-q', 'main');
+  r.git('merge', '-q', '--no-ff', '--no-edit', 'lato');
+  assert.deepEqual(r.done(), ['T1', 'T2', 'T3']);
+  r.git('revert', '--no-edit', '-m', '1', 'HEAD');
+  assert.deepEqual(r.done(), ['T1']);
 });

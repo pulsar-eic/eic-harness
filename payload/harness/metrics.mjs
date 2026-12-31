@@ -11,15 +11,17 @@ import { pathToFileURL } from 'node:url';
 import { RECOVERED_LOG, parseRecovered } from './review.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// "... (login-form T1)" or "... (billing-v2 V2-14)" at the end of the subject.
-const TAGGED = /\(([a-z0-9][a-z0-9-]*) ([A-Z][A-Za-z0-9]*?-?\d+[a-z]?)\)\s*$/;
+// "... (login-form T1)" or "... (billing-v2 V2-14)" at the end of the subject, or before the
+// "(#12)" that a squash merge adds.
+const TAGGED = /\(([a-z0-9][a-z0-9-]*) ([A-Z][A-Za-z0-9]*?-?\d+[a-z]?)\)(?:\s*\(#\d+\))*\s*$/;
 // Program-wide ids are unique without a slug.
 const PROGRAM_ID = /\b((?:V2|BP|UI|DS)-\d+)\b/;
 const KIND = /^([a-z]+)(?:\([^)]*\))?!?:/;
 
 export function ticketOf(subject) {
   const tagged = TAGGED.exec(subject);
-  if (tagged) return { slug: tagged[1], key: `${tagged[1]} ${tagged[2]}` };
+  // `T-1` is another way to write T1.
+  if (tagged) return { slug: tagged[1], key: `${tagged[1]} ${tagged[2].replace(/^T-/, 'T')}` };
   const program = PROGRAM_ID.exec(subject);
   return program ? { slug: null, key: program[1] } : null;
 }
@@ -159,8 +161,11 @@ const days = (fromIso, toIso) => (Date.parse(toIso) - Date.parse(fromIso)) / DAY
 const pct = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : '-');
 
 // The numbers behind the report, for harness:watch and its bands.
-export function measure({ commits, absent, blocks, rules = [], nowMs = Date.now() }) {
-  const tickets = ticketStats(commits);
+// `history`: every commit. The first one of a ticket may be older than the window, and then what the
+// window holds is rework.
+export function measure({ commits, history = commits, absent, blocks, rules = [], nowMs = Date.now() }) {
+  const recent = new Set(ticketStats(commits).map((t) => t.key));
+  const tickets = ticketStats(history).filter((t) => recent.has(t.key));
   const onePass = tickets.filter((t) => t.commits === 1).length;
   const code = commits.filter((c) => ['feat', 'fix', 'refactor', 'perf', 'test'].includes(c.kind));
   const untagged = code.filter((c) => !ticketOf(c.subject)).length;
@@ -199,6 +204,7 @@ export function planHealth({ tickets, intents, mapCommits }) {
 
 export function report({
   commits,
+  history,
   sinceIso,
   mapAddedAt,
   absent,
@@ -209,7 +215,7 @@ export function report({
   firings = [],
   nowMs = Date.now(),
 }) {
-  const { tickets, onePass, code, untagged, values } = measure({ commits, absent, blocks, rules, nowMs });
+  const { tickets, onePass, code, untagged, values } = measure({ commits, history, absent, blocks, rules, nowMs });
   const plan = planHealth({ tickets, intents, mapCommits });
   const rework = tickets.reduce((sum, t) => sum + t.commits - 1, 0);
   const remediations = tickets.reduce((sum, t) => sum + t.remediations, 0);
@@ -264,29 +270,38 @@ export function collect(cwd, window) {
     const file = path.join(gitDir, name);
     return existsSync(file) ? readFileSync(file, 'utf8') : '';
   };
-  const commits = parseLog(git(root, ['log', `--since=${sinceIso}`, '--format=%H%x1f%aI%x1f%s']));
+  // Before the first commit `git log` fails.
+  const born = spawnSync('git', ['rev-parse', '-q', '--verify', 'HEAD'], { cwd: root }).status === 0;
+  const log = (...args) => (born ? git(root, ['log', ...args]) : '');
+  const commits = parseLog(log(`--since=${sinceIso}`, '--format=%H%x1f%aI%x1f%s'));
+  const history = parseLog(log('--format=%H%x1f%aI%x1f%s'));
+  // Where a shallow clone is cut, the oldest commit seems to add every file.
+  const shallow = path.join(gitDir, 'shallow');
+  const cut = existsSync(shallow) ? readFileSync(shallow, 'utf8').split('\n').filter(Boolean).map((sha) => `^${sha}`) : [];
   const rulesPath = path.join(root, RULES_FILE);
   const rules = existsSync(rulesPath) ? parseRules(readFileSync(rulesPath, 'utf8')) : [];
   const mapAddedAt = (slug) =>
-    git(root, ['log', '--diff-filter=A', '--format=%aI', '--', `docs/slices/${slug}/MAP.md`])
+    log('--diff-filter=A', '--format=%aI', 'HEAD', ...cut, '--', `docs/slices/${slug}/MAP.md`)
       .trim()
       .split('\n')
       .pop() || null;
-  const lines = (args) => git(root, args).split('\n').filter(Boolean);
-  const intents = lines([
-    'log',
+  const lines = (...args) => log(...args).split('\n').filter(Boolean);
+  const intents = lines(
     `--since=${sinceIso}`,
     '--diff-filter=A',
     '--name-only',
     '--format=',
+    'HEAD',
+    ...cut,
     '--',
     'docs/slices/*/intent.md',
-  ]).map((file) => ({ slug: file.split('/')[2] }));
+  ).map((file) => ({ slug: file.split('/')[2] }));
   const mapCommits = (slug) =>
-    lines(['log', '--format=%aI', '--', `docs/slices/${slug}/MAP.md`]);
+    lines('--format=%aI', 'HEAD', ...cut, '--', `docs/slices/${slug}/MAP.md`);
   return {
     root,
     commits,
+    history,
     sinceIso,
     mapAddedAt,
     intents,
@@ -307,8 +322,9 @@ export function collect(cwd, window) {
 async function main(argv) {
   const at = argv.indexOf('--days');
   const data = collect(process.cwd(), at >= 0 ? Number(argv[at + 1]) : 30);
-  console.log('Cronologia Git · ' + git(data.root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() +
-    ' @ ' + git(data.root, ['rev-parse', '--short', 'HEAD']).trim());
+  console.log(data.history.length
+    ? `Cronologia Git · ${git(data.root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()} @ ${git(data.root, ['rev-parse', '--short', 'HEAD']).trim()}`
+    : 'Cronologia Git · nessun commit');
   console.log(report(data));
 }
 

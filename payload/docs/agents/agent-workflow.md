@@ -63,23 +63,23 @@ Creare: ...
 Migration: si/no + tabella
 Test che deve passare: <comando reale>
 Fuori scope: ...
-Bloccato da: T-n | nessuno
+Bloccato da: T1, T2 | nessuno
 Tipo: dati | api | web | app | documenti | difetto
 ```
 
 ## Implementazione Claude
 
-Claude apre la sessione sul ticket T-n, non sulla feature intera:
+Claude apre la sessione su un ticket, per esempio T1, non sulla feature intera:
 
 1. esegue `mem_current_project`, `mem_context` e
-   `mem_search "<slug> T-n"`;
+   `mem_search "<slug> T1"`;
 2. legge `TICKETS.md`, `FILES.md` ed `EXIT.md`;
 3. interroga Graphify (`graphify explain`/`affected`) sui simboli del ticket
    prima di leggere il codice;
 4. implementa una slice verticale con TDD e senza allargare il diff;
 5. esegue il comando del ticket e registra l'esito reale;
 6. dopo il verde fa una sola passata di semplificazione;
-7. crea un commit convenzionale, uno per ticket, con `(<slug> T-n)` in fondo
+7. crea un commit convenzionale, uno per ticket, con `(<slug> T1)` in fondo
    al soggetto, e lancia `harness/run risk`: i file fuori da `FILES.md`
    entrano in `FILES.md` nello stesso commit o escono dal diff;
 8. avvia la review unica nella stessa sessione Claude, secondo `REVIEW.md`,
@@ -98,9 +98,8 @@ harness/run review --commit <sha>
 
 Si esegue una volta dopo il commit del ticket. Un finding si applica soltanto
 se indica `file:riga` ed evidenza presente nel diff. Claude applica al massimo
-una remediation, riesegue il test e amenda il commit — `git commit --amend
---no-edit` **solo se l'albero non e' condiviso**, altrimenti la remediation
-diventa un commit a se' (vedi sotto).
+una remediation, sempre in un commit nuovo `fix: … (<slug> T1)`, mai `--amend`:
+il commit rivisto deve restare nella storia. Poi riesegue test e verifier.
 Finding senza evidenza vengono scartati. Non si rilancia la review: il secondo
 giudizio sullo stesso commit appartiene a un umano.
 
@@ -120,6 +119,7 @@ dell'altra sessione.
 L'unica forma sicura:
 
 ```bash
+git add -- <file nuovi>            # solo se ce ne sono: Git non li conosce ancora
 git commit -F - -- <path> <path>   # solo questi percorsi, indice altrui intatto
 ```
 
@@ -172,8 +172,8 @@ graphify extract . --code-only
 
 Durante l'implementazione Claude non rilancia Wayfinder. Se un file assegnato
 non esiste o un invariante della mappa e' falso, sospende quel ticket, riapre una
-decisione `D-n` in `MAP.md` con dieci righe di fatti verificati, la registra con
-`harness/run work ask` e prosegue con i ticket che non ne dipendono. Una decisione di architettura, sicurezza, soldi, permessi o
+decisione `D1` in `MAP.md` con dieci righe di fatti verificati, la registra con
+`harness/run work ask` (il worker del coordinatore la riporta e si ferma) e prosegue con i ticket che non ne dipendono. Una decisione di architettura, sicurezza, soldi, permessi o
 distruzione dati torna all'utente.
 
 Un subagent senior e' ammesso soltanto se un ticket attraversa almeno due

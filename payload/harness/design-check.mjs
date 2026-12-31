@@ -38,7 +38,8 @@ export function designProblems(css) {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
   // Tokens of a media query (reduced motion) are overrides, not a theme.
   const top = text.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
-  const blocks = [...top.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), tokens: declarations(m[2]) }));
+  // `@import …;` before a block is not part of its selector.
+  const blocks = [...top.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].split(';').at(-1).trim(), tokens: declarations(m[2]) }));
   const light = blocks.filter(({ selector }) => /(^|,)\s*:root\s*(,|$)/.test(selector));
   const dark = blocks.filter(({ selector }) => /\[data-theme=["']?dark["']?\]/.test(selector));
   const merge = (list) => new Map(list.flatMap(({ tokens }) => [...tokens]));

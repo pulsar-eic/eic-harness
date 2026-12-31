@@ -56,7 +56,7 @@ Creare: `path`, … | nessuno
 Migration: sì, <tabella> | no
 Test che deve passare: `<comando>` → <riga decisiva attesa>
 Fuori scope: <la cosa vicina che verrebbe voglia di fare>
-Bloccato da: T-n | nessuno
+Bloccato da: T1, T2 | nessuno
 Tipo: dati | api | web | app | documenti | difetto
 ```
 
@@ -65,7 +65,7 @@ Tipo: dati | api | web | app | documenti | difetto
   even when the ticket also has a page. A ticket that is half `dati` and half `web` is usually two.
 - Paths are required, unlike in the original skill: they become `FILES.md` and spare the next
   session a search. Open each one before writing it; a path from memory is a guess.
-- `FILES.md`: the paths of each ticket, under its name.
+- `FILES.md`: the paths of each ticket, under its name, each in backticks: `risk` ignores the others.
 - `EXIT.md`: `Written against:`, «Cosa può cambiare», what a person sees when the work is done, one
   result per line with its ticket and a fixed id (`T1.1`; the verifier compares runs by it), the
   regressions of `MAP.md` with their commands, the commands the verifier will repeat.

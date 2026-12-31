@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -63,4 +64,42 @@ test('a slice opened under the short format needs a state and a list of outcomes
   assert.deepEqual(wrong(), []);
   row('31/12/2026');
   assert.match(wrong().join('\n'), /manca «Stato: bozza»[\s\S]*«Esito voluto» deve essere un elenco/);
+});
+
+test('an unknown ticket type is refused, several known ones are not', (t) => {
+  const dir = copy(t);
+  const slice = path.join(dir, 'docs/slices/demo');
+  mkdirSync(slice);
+  const wrong = (type, status = 'pronta') => {
+    writeFileSync(path.join(dir, 'docs/slices/INDEX.md'), `| 1 | demo | Demo | ${status} | Claude | 31/12/2026 |\n`);
+    writeFileSync(path.join(slice, 'TICKETS.md'), `## T1 — Uno\n\nBloccato da: nessuno\n${type}\n`);
+    return problems(dir).filter((line) => line.includes('demo/TICKETS.md'));
+  };
+  for (const type of ['Tipo: web', 'Tipo: web, dati', 'Tipo: Dati (solo schema)', 'Tipo: api e web', 'Tipo:', '']) assert.deepEqual(wrong(type), [], type);
+  assert.match(wrong('Tipo: pagina').join(), /tipo sconosciuto «pagina», usa dati, api, web/);
+  assert.match(wrong('Tipo: web, pagina').join(), /«pagina»/);
+  // Finished work stays as it was written.
+  assert.deepEqual(wrong('Tipo: pagina', 'chiusa'), []);
+});
+
+test('a server of the project counts, also remote or written another way', (t) => {
+  const dir = copy(t);
+  const servers = JSON.parse(readFileSync(path.join(dir, '.mcp.json'), 'utf8'));
+  servers.mcpServers.context7 = { type: 'http', url: 'https://example.invalid/mcp' };
+  writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify(servers));
+  const toml = readFileSync(path.join(dir, '.codex/config.toml'), 'utf8');
+  writeFileSync(path.join(dir, '.codex/config.toml'), toml.replace('[mcp_servers.context7]', '[mcp_servers."context7"]'));
+  assert.deepEqual(problems(dir), []);
+  writeFileSync(path.join(dir, '.codex/config.toml'), '# [mcp_servers.engram]\n# [mcp_servers.context7]\n');
+  assert.equal(problems(dir).filter((line) => line.startsWith('.codex/config.toml')).length, 2);
+});
+
+test('a command started through a link to the project still answers', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'harness-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(root, path.join(dir, 'link'));
+  for (const args of [['validate.mjs'], ['stack.mjs'], ['instructions.mjs', '--check'], ['review-findings.mjs']]) {
+    const result = spawnSync(process.execPath, [path.join(dir, 'link/harness', args[0]), ...args.slice(1)], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(`${result.stdout}${result.stderr}`, '', args[0]);
+  }
 });
