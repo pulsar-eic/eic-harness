@@ -1,6 +1,6 @@
 {
   "name": "eic-harness",
-  "version": "4.6.0",
+  "version": "4.6.1",
   "description": "Installs an empty, stack-neutral harness for Claude Code and Codex: hooks, agents, skills, MCP servers, code graphs and plugins at pinned versions. It asks for the choices of your project on first use.",
   "license": "Apache-2.0",
   "type": "module",

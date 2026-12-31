@@ -45,7 +45,7 @@ Ogni scelta si cambia dopo, su richiesta: «cambia il colore principale», «i t
 
 | Momento | Script in `harness/` | Effetto |
 |---|---|---|
-| Prima di Grep, Glob, Read, Bash | `graph-first-hook.mjs` | una query a Graphify, o `harness/run locate`, prima di leggere codice |
+| Prima di Grep, Glob, Read, Bash | `graph-first-hook.mjs` | una query a Graphify, o `harness/run locate`, prima di leggere codice. Documenti e configurazione sono liberi |
 | Prima di Bash, Edit, Write, Agent | `guard-hook.mjs` | nega `--no-verify`, test spenti, migration gia' committate, credenziali e, con `tenantColumn`, tabelle senza isolamento, `rm -r` del progetto o della cartella personale; chiede conferma, anche in bypass, per push, deploy, pubblicazioni, comandi che perdono lavoro o dati (`danger.mjs`) e modifiche ai controlli dell'harness |
 | Prima di ogni commit | `commit-gate.mjs` | le stesse regole sul diff in stage, chiunque l'abbia scritto: credenziali, `.env`, test spenti, lint indebolito, migration in `main` |
 | Dopo Bash, Edit e Write | `refresh-graphs.sh` | se il codice è cambiato aggiorna Graphify in sottofondo, anche prima del commit; dopo un commit aggiorna anche il grafo di rischio |

@@ -23,7 +23,7 @@ const bash = (command) => run({ tool_name: 'Bash', tool_input: { command } });
 const edit = (file_path, new_string) =>
   run({ tool_name: 'Edit', tool_input: { file_path, old_string: 'x', new_string } });
 
-// Golden cases, ported from vericoop tools/harness-test.py (ADR-0054).
+// Golden cases.
 test('git hook bypass is blocked only where git starts the command', () => {
   assert.ok(bash('git commit --no-verify -m "x"'));
   assert.ok(bash('pnpm lint && git push --no-verify'));
@@ -420,6 +420,53 @@ test('test integrity: runtime gating and overrides pass', () => {
     null,
   );
   assert.equal(edit('apps/web/src/x.ts', "it.only('not a test file', () => {});"), null);
+});
+
+test('test integrity: a real condition may skip, a constant one may not', () => {
+  const file = 'apps/api/src/mfa/a.integration.test.ts';
+  const pass = [
+    'const d = process.env.RUN_DB_TESTS === "true" ? describe : describe.skip;',
+    'const d = process.env.CI\n  ? describe\n  : describe.skip;',
+    'const d = !hasDb() ? describe.skip : describe;',
+    "(process.env.DB ? describe : describe.skip)('mfa', () => {});",
+    'const pick = (on: boolean) => (on ? describe : describe.skip);',
+  ];
+  const deny = [
+    'const d = false ? describe : describe.skip;',
+    'const d = "x" === "true" ? describe : describe.skip;',
+    'const d = !true ? describe : describe.skip;',
+    'const d = false && process.env.DB ? describe : describe.skip;',
+    'const d = process.env.DB && false ? describe : describe.skip;',
+    'const d = true\n  ? describe.skip\n  : describe;',
+    'const d = process.env.DB ? describe.skip : describe.skip;',
+    "const d = process.env.DB ? describe : describe.only;",
+    "const d = process.env.DB ? describe : describe.skip; describe.skip('x', f);",
+    'const d = describe.skip;',
+  ];
+  for (const line of pass) assert.equal(edit(file, line), null, line);
+  for (const line of deny) assert.ok(edit(file, line), line);
+  assert.equal(edit('tests/test_a.py', "@pytest.mark.skipif(not DB, reason='no db')"), null);
+  assert.equal(edit('tests/test_a.py', "@pytest.mark.skipif(\n    sys.platform == 'win32', reason='x')"), null);
+  for (const line of ['@pytest.mark.skipif(True, reason="x")', '@pytest.mark.skipif(1 == 1, reason="x")', '@pytest.mark.skip(reason="x")']) assert.ok(edit('tests/test_a.py', line), line);
+});
+
+test('test integrity: only what the change adds is judged', () => {
+  const file = 'apps/api/test/a.spec.ts';
+  const old = "describe.skip('old', () => {});\nconst d = process.env.DB\n  ? describe\n  : describe.skip;\nconst a = 1;\n";
+  const judge = (tool_name, tool_input) => evaluate({ tool_name, tool_input }, { root, isTracked: () => true, releasedMigration: () => null, readCurrent: () => old });
+  const at = { file_path: `${root}/${file}` };
+  const write = (content) => judge('Write', { ...at, content });
+  assert.equal(write(`${old}// more\n`), null);
+  assert.equal(judge('Bash', { command: `cat > ${file} <<'X'\n${old}X` }), null);
+  assert.equal(judge('Bash', { command: `cat >> ${file} <<'X'\nconst b = 2;\nX` }), null);
+  assert.equal(judge('Edit', { ...at, old_string: "describe.skip('old', () => {});\n", new_string: "describe.skip('old', () => {});\nconst c = 3;\n" }), null);
+  assert.ok(write(`${old}describe.skip('old', () => {});\n`), 'the same line once more is a new skip');
+  assert.ok(write(old.replace('process.env.DB', 'false')), 'the condition was taken away');
+  assert.ok(judge('Edit', { ...at, old_string: 'process.env.DB', new_string: 'false' }));
+  assert.ok(judge('Edit', { ...at, old_string: 'const a = 1;', new_string: "it.only('a', f);" }));
+  assert.ok(judge('Edit', { ...at, old_string: 'not there', new_string: "it.only('a', f);" }));
+  assert.ok(judge('Bash', { command: `cat >> ${file} <<'X'\nit.only('a', f);\nX` }));
+  assert.ok(judge('Bash', { command: `sed -i "s/const a = 1;/describe.skip('old', () => {});/" ${file}` }));
 });
 
 test('Bash: reads of a committed migration and writes to a new one pass, RLS still judged', () => {

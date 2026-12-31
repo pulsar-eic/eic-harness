@@ -135,6 +135,46 @@ test('does not gate grep used as a filter on command output', () => {
   });
 });
 
+test('documents and configuration are free, code in the same command is not', () => {
+  const free = [
+    "cd /home/u/x; ls; cat package.json | head -70; docker ps --format '{{.Names}}|{{.Status}}'; ss -ltn | head -20",
+    'grep -n "\\"test\\"\\|lint" package.json',
+    'grep -rn --include="*.md" deploy .',
+    'rg -n -g "*.yml" port .',
+    'grep -A 3 -e DATABASE .env.example docker-compose.yml',
+    'find docs -type f',
+    "find . -maxdepth 2 -name '*.json' -o -name '*.md'",
+    "find docs -name '*.md' | xargs grep -n find",
+    "cat > note.md <<'X'\nfind the owner\ngrep -rn foo src\nX",
+  ];
+  const gated = [
+    'grep -n x package.json src/a.ts',
+    'grep -n package.json src',
+    'grep -rn "a|b" src',
+    'grep -rn foo .',
+    "find . -name '*.md' -o -name '*.ts'",
+    "find . ! -name '*.md'",
+    "find . -name '*.md' -exec cat src/a.ts ;",
+    "rg -g '!*.md' foo",
+    'cat package.json; cat src/a.ts',
+    'cat < src/a.ts',
+    'grep x docs/a.md; grep -rn foo src',
+    "bash <<'X'\ngrep -rn foo src\nX",
+    'git grep foo',
+  ];
+  for (const [commands, expected] of [[free, 'allow'], [gated, 'deny']])
+    for (const command of commands) withStateDir((hook) => assert.equal(decision(hook({ tool_name: 'Bash', tool_input: { command } })), expected, command));
+  const tools = [
+    ['Grep', { pattern: 'x', path: '/repo/docs/harness' }, 'allow'],
+    ['Grep', { pattern: 'x', glob: '*.md' }, 'allow'],
+    ['Glob', { pattern: 'docs/**/*.md' }, 'allow'],
+    ['Grep', { pattern: 'package.json' }, 'deny'],
+    ['Grep', { pattern: 'x', path: '/repo/apps/web/src/docs' }, 'deny'],
+    ['Glob', { pattern: 'docs/**/*.ts' }, 'deny'],
+  ];
+  for (const [tool_name, tool_input, expected] of tools) withStateDir((hook) => assert.equal(decision(hook({ cwd: '/repo', tool_name, tool_input })), expected, JSON.stringify(tool_input)));
+});
+
 test('gates a search launched later in a pipeline', () => {
   for (const command of [
     "git ls-files '*.ts' | xargs rg tenant_id",

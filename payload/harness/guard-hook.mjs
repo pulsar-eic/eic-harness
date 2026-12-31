@@ -2,7 +2,7 @@
 // PreToolUse guard: blocks the three shortcuts that make a gate pass by weakening it.
 //
 // Adapted from affaan-m/ecc (MIT) `scripts/hooks/config-protection.js` and
-// `block-no-verify.js`, via vericoop ADR-0054. Diff-scoped: only ADDED text is judged,
+// `block-no-verify.js`. Diff-scoped: only ADDED text is judged,
 // so ordinary config and migration work passes.
 //   1. git --no-verify (also `commit -n`), core.hooksPath moved, HUSKY=0 (skips repository hooks)
 //   2. an eslint rule switched to off/warn, or a TypeScript strictness flag set to false
@@ -281,16 +281,25 @@ export function guardChange(target, { root, worktrees = [] }) {
   return null;
 }
 
-function checkChange(relativePath, hunks, { isTracked, text, tenantColumn }) {
+// `before`: the text of the file now, when `text` is all of it after the change.
+function checkChange(relativePath, hunks, { isTracked, text, before, tenantColumn }) {
   const migration = checkMigrationEdit(relativePath, isTracked);
   if (migration) return migration;
   for (const hunk of hunks) {
     const problem =
       secretProblem(relativePath, hunk) ??
       checkConfigEdit(relativePath, hunk) ??
-      checkGitConfigEdit(relativePath, hunk) ??
-      testIntegrityProblem(relativePath, hunk);
+      checkGitConfigEdit(relativePath, hunk);
     if (problem) return problem;
+  }
+  if (hunks.length) {
+    // The whole file shows what was there already; without it only the new pieces can be judged.
+    const whole = before ? text() : '';
+    const known = whole && hunks.every((hunk) => whole.includes(hunk));
+    for (const piece of known ? [whole] : hunks) {
+      const problem = testIntegrityProblem(relativePath, piece, known ? before() : '');
+      if (problem) return problem;
+    }
   }
   if (MIGRATION_FILE.test(relativePath) && hunks.length) {
     return checkRls(relativePath, hunks, text(), tenantColumn);
@@ -602,7 +611,7 @@ export function evaluate(
         const text = () => (write.append ? `${readCurrent(relativePath)}\n` : '') + write.added;
         const problem = write.rename
           ? checkMigrationRename(relativePath, releasedMigration)
-          : checkChange(relativePath, hunks, { isTracked, text, tenantColumn });
+          : checkChange(relativePath, hunks, { isTracked, text, before: write.partial ? null : () => readCurrent(relativePath), tenantColumn });
         if (problem) return `${problem} (scrittura via Bash)`;
       }
     }
@@ -619,6 +628,7 @@ export function evaluate(
   return checkChange(relativePath, addedHunks(toolName, toolInput), {
     isTracked,
     text: () => newText(toolName, toolInput, readCurrent(relativePath)),
+    before: () => readCurrent(relativePath),
     tenantColumn,
   });
 }

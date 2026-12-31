@@ -355,11 +355,12 @@ function emitted(name, args, command) {
  *   git: {config: string[], dirs: string[], workTrees: string[], gitDirs: string[], cwd: string[],
  *     sub: string, args: string[]}[],
  *   writes: {file: string, cwd: string[], added: string|null, append: boolean, rename?: boolean,
- *     sources?: string[]}[],
+ *     sources?: string[], partial?: boolean}[],
  *   runs: string[][], sql: {name: string, text: string}[] }}
  * `runs` is the argv of every simple command, wrappers stripped (`bash x.sh` keeps `bash`).
  * `cwd` is the chain of literal `cd` arguments before the write, to resolve against the tool cwd.
  * `rename` marks a move or removal (mv, rm, git mv, git rm) rather than new content; `recursive` an `rm -r`.
+ * `partial`: `added` is only the new piece of the file (sed, perl), not its whole text.
  * `sql` is what a database client is given, by argument or by standard input.
  */
 export function bashEffects(src, depth = 0, cds = []) {
@@ -396,7 +397,7 @@ export function bashEffects(src, depth = 0, cds = []) {
     if (name === 'cd' && args[0] && args[0] !== '-') cwd.push(args[0]);
     else if (name === 'sed' || name === 'perl') {
       const edit = editScripts(name, args);
-      if (edit.inPlace) for (const file of edit.files) write(file, edit.added);
+      if (edit.inPlace) for (const file of edit.files) write(file, edit.added, false, { partial: true });
     } else if (name === 'tee') {
       const added = command.input ?? command.upstream?.emitted ?? null;
       const append = args.includes('-a') || args.includes('--append');
