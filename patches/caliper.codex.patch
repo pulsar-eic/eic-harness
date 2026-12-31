@@ -1,0 +1,15 @@
+diff --git a/a/SKILL.md b/b/SKILL.md
+index 0244e7a..0a5d538 100644
+--- a/a/SKILL.md
++++ b/b/SKILL.md
+@@ -43,8 +43,8 @@ Perform these checks to ensure Caliper is active before start auditing:
+          - `yarn.lock` -> Use `yarn add -D @oyerinde/caliper`
+          - `bun.lockb` or `bun.lock` -> Use `bun add -d @oyerinde/caliper`
+          - `package-lock.json` or none -> Use `npm install -D @oyerinde/caliper`
+-   - **Step C (Autonomous MCP Configuration)**:
+-     - If the `caliper` MCP server is not available in your tool list or appears disconnected, you can configure it by editing the harness configuration file.
++   - **Step C (MCP Availability)**:
++     - In this project, report an unavailable Caliper server or Agent Bridge. Treat the configuration examples below as reference. Any server or bridge setup belongs to a separately authorized task.
+      - **Self-Identify Harness**: Before editing, determine your hosting environment. Check environment variables (e.g., `CORTEX_ID` for Antigravity, `CURS` for Cursor) and system context to correctly identify the target configuration path.
+      - **Common Locations**:
+        - **Antigravity**: `.gemini/antigravity/mcp_config.json`

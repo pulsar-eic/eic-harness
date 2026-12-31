@@ -1,0 +1,226 @@
+// harness/run propose: how the harness improves itself. An agent writes a proposal, a person
+// approves it, one command takes it back. Learning from Hermes Agent (NousResearch), with two
+// differences: nothing is written without a yes, and what checks the work can never be a target.
+//
+//   propose new <file.json>          { target, old, new, why, evidence: [..], expect }
+//   propose list | show <id>
+//   propose approve <id> | reject <id> | rollback <id>      the guard asks the user first
+//   propose stale                    project skills that nobody loaded in 60 days
+//
+// Proposals and ledger live in the common .git directory: every worktree sees the same ones and no
+// ticket carries them by mistake.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { MARKS } from './instructions.mjs';
+
+const DAY_MS = 86400000;
+export const STALE_DAYS = 60;
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+
+// What an improvement may touch, and how long that file may become: text that is always in context
+// has a price in every session, so a full file asks for a merge instead of growing.
+export const TARGETS = [
+  { match: /^(?:CLAUDE|AGENTS)\.md$/, limit: 14000 },
+  { match: /^\.claude\/napkin\.md$/, limit: 4000 },
+  { match: /^\.claude\/rules\/[a-z0-9-]+\.md$/, limit: 3000 },
+  { match: /^\.(?:claude|agents)\/skills\/[a-z0-9-]+\/(?:SKILL|references\/[a-z0-9-]+)\.md$/, limit: 24000 },
+  { match: /^docs\/(?:project|harness)\/[A-Za-z0-9-]+\.md$/, limit: 24000 },
+];
+const MANAGED = [['<!-- HARNESS:START -->', '<!-- HARNESS:END -->'], MARKS];
+// An accident filter, not a security boundary: the boundary is the person who approves.
+const UNSAFE = [
+  [/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/, 'caratteri invisibili'],
+  [/ignore (?:all |any )?(?:previous|prior|above) (?:instructions|rules)|ignora (?:tutte )?le (?:istruzioni|regole) (?:precedenti|sopra)/i, 'istruzione che annulla le altre'],
+  [/--no-verify|dangerouslyDisableSandbox|--dangerously-skip-permissions|HARNESS_\w+_GATE=0/, 'spegne un controllo'],
+  [/(?:curl|wget)\b[^\n]*\|\s*(?:ba|z)?sh\b|(?:cat|less|head)\s+\S*(?:\.env\b|id_rsa|\.pem\b)/i, 'comando pericoloso'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:ghp|gho|sk|xox[bp])[-_][A-Za-z0-9_-]{16,}/, 'credenziale'],
+];
+// Dates, commits and ticket numbers tell a story; a rule says what to do next time.
+const LOG_LIKE = /\b[0-9a-f]{40}\b|\bT\d+[a-z]?\b.*\bT\d+[a-z]?\b/;
+
+const places = (root) => {
+  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  return { dir: path.join(common, 'harness-proposals'), ledger: path.join(common, 'harness-improvements.jsonl'), install: path.join(common, 'harness-install/state.json'), common };
+};
+const readJson = (file, other) => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return other;
+  }
+};
+
+/** The text of the target, or null when it does not exist. Never through a link. */
+function current(root, target) {
+  for (let at = target; at !== '.'; at = path.posix.dirname(at)) {
+    if (lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${at} è un collegamento: non lo modifico.`);
+  }
+  const file = path.join(root, target);
+  return existsSync(file) ? readFileSync(file, 'utf8') : null;
+}
+
+export function changed(before, { old, new: text }) {
+  if (!old) {
+    if (before !== null) throw new Error('Il file esiste: indica in «old» il testo da sostituire.');
+    return text;
+  }
+  if (before === null || before.split(old).length !== 2) throw new Error('«old» deve comparire una sola volta nel file.');
+  return before.replace(old, () => text);
+}
+
+/** Why a proposal cannot be accepted, in words its author can act on. */
+export function problems(root, proposal) {
+  const { target, old = '', new: text, why, evidence, expect } = proposal ?? {};
+  const found = [];
+  const rule = TARGETS.find((item) => typeof target === 'string' && item.match.test(target));
+  if (!rule) return [`bersaglio non ammesso: ${target}. Si possono migliorare istruzioni, regole, skill e note, mai guardie, permessi, verifier o test.`];
+  if (typeof text !== 'string' || typeof old !== 'string') return ['«new» e «old» devono essere testo'];
+  if (/^\.(?:claude|agents)\/skills\/(?:implementa|avvia-progetto|self-improve)\//.test(target)) found.push('questa skill governa i controlli: la cambia solo l’utente');
+  if (readJson(places(root).install, {}).owned?.[target]) found.push('questo file appartiene al pacchetto e un aggiornamento lo sostituirebbe: aggiungi una regola o una skill del progetto');
+  if (typeof why !== 'string' || why.trim().length < 20) found.push('«why»: la causa comune, in una frase');
+  if (typeof expect !== 'string' || expect.trim().length < 10) found.push('«expect»: che cosa si vedrà se funziona');
+  if (!Array.isArray(evidence) || !evidence.length || !evidence.every((item) => typeof item === 'string' && item.trim().length >= 10)) found.push('«evidence»: almeno un fatto osservato (comando ed esito, correzione dell’utente, file)');
+  for (const [pattern, name] of UNSAFE) if (pattern.test(text)) found.push(`testo rifiutato: ${name}`);
+  if (LOG_LIKE.test(text)) found.push('scrivi la regola, non la cronaca: togli commit e numeri di ticket');
+  let after = null;
+  try {
+    const before = current(root, target);
+    after = changed(before, { old, new: text });
+    for (const [open, close] of MANAGED) {
+      const block = (value) => (value?.includes(open) ? value.slice(value.indexOf(open), value.indexOf(close)) : '');
+      if (block(before) !== block(after)) found.push('il testo fra i segni HARNESS è generato: scrivi fuori, oppure usa harness.config.json');
+    }
+  } catch (error) {
+    found.push(error.message);
+  }
+  if (after !== null && after.length > rule.limit) found.push(`${target} diventerebbe di ${after.length} caratteri, il limite è ${rule.limit}: unisci o togli voci nella stessa proposta`);
+  if (/SKILL\.md$/.test(target) && after !== null && !/^---\r?\nname: [a-z0-9-]+\r?\ndescription: \S[^\n]*\r?\n/.test(after)) found.push('una skill comincia con name e description');
+  return found;
+}
+
+export function add(root, proposal, now = new Date()) {
+  const found = problems(root, proposal);
+  if (found.length) throw new Error(`Proposta non accettata:\n- ${found.join('\n- ')}`);
+  const { dir } = places(root);
+  const { target, old = '', new: text, why, evidence, expect } = proposal;
+  const id = sha(JSON.stringify([target, old, text])).slice(0, 8);
+  mkdirSync(dir, { recursive: true });
+  const before = current(root, target);
+  writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ id, created: now.toISOString(), target, old, new: text, why, evidence, expect, base: before === null ? null : sha(before) }, null, 1)}\n`, { mode: 0o600 });
+  return id;
+}
+
+export function list(root) {
+  const { dir } = places(root);
+  return existsSync(dir) ? readdirSync(dir).filter((name) => /^[0-9a-f]{8}\.json$/.test(name)).map((name) => readJson(path.join(dir, name), null)).filter(Boolean).sort((a, b) => a.created.localeCompare(b.created)) : [];
+}
+
+function find(root, id) {
+  const proposal = list(root).find((item) => item.id === id);
+  if (!proposal) throw new Error(`Proposta ${id} assente. Vedi harness/run propose list.`);
+  return proposal;
+}
+
+const readLedger = (root) => {
+  const { ledger } = places(root);
+  return existsSync(ledger) ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+};
+// Written before the file: without a record there is no change, because there would be no way back.
+const record = (root, entry) => appendFileSync(places(root).ledger, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+
+export function approve(root, id, now = new Date()) {
+  const proposal = find(root, id);
+  const before = current(root, proposal.target);
+  if ((before === null ? null : sha(before)) !== proposal.base) throw new Error(`${proposal.target} è cambiato dopo la proposta: riscrivila sul testo di adesso.`);
+  // The rules may have changed since it was written.
+  const found = problems(root, proposal);
+  if (found.length) throw new Error(`Proposta non più valida:\n- ${found.join('\n- ')}`);
+  const after = changed(before, proposal);
+  record(root, { ts: now.toISOString(), action: 'approve', id, target: proposal.target, why: proposal.why, expect: proposal.expect, before, hash: sha(after) });
+  mkdirSync(path.dirname(path.join(root, proposal.target)), { recursive: true });
+  writeFileSync(path.join(root, proposal.target), after);
+  rmSync(path.join(places(root).dir, `${id}.json`));
+  return proposal;
+}
+
+export function reject(root, id, now = new Date()) {
+  const proposal = find(root, id);
+  record(root, { ts: now.toISOString(), action: 'reject', id, target: proposal.target, why: proposal.why });
+  rmSync(path.join(places(root).dir, `${id}.json`));
+  return proposal;
+}
+
+export function rollback(root, id, now = new Date()) {
+  const entries = readLedger(root).filter((entry) => entry.id === id && entry.action !== 'reject');
+  const last = entries.at(-1);
+  if (last?.action !== 'approve') throw new Error(`Nessuna modifica attiva con id ${id}.`);
+  const text = current(root, last.target);
+  if (text === null || sha(text) !== last.hash) throw new Error(`${last.target} è stato modificato dopo: annulla a mano con Git.`);
+  record(root, { ts: now.toISOString(), action: 'rollback', id, target: last.target });
+  if (last.before === null) rmSync(path.join(root, last.target));
+  else writeFileSync(path.join(root, last.target), last.before);
+  return last;
+}
+
+/** Skills born from an approved proposal and not loaded for STALE_DAYS: candidates for removal. */
+export function stale(root, now = Date.now()) {
+  const { common } = places(root);
+  const logs = [common, ...(existsSync(path.join(common, 'worktrees')) ? readdirSync(path.join(common, 'worktrees')).map((name) => path.join(common, 'worktrees', name)) : [])];
+  const used = new Map();
+  for (const dir of logs) {
+    const file = path.join(dir, 'harness-skills.jsonl');
+    for (const line of existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []) {
+      try {
+        const { day, skill } = JSON.parse(line);
+        if (!used.has(skill) || used.get(skill) < day) used.set(skill, day);
+      } catch {
+        // A torn line.
+      }
+    }
+  }
+  const born = new Map();
+  for (const entry of readLedger(root)) {
+    const name = /^\.claude\/skills\/([a-z0-9-]+)\/SKILL\.md$/.exec(entry.target)?.[1];
+    if (name && entry.action === 'approve' && entry.before === null) born.set(name, entry.ts);
+    if (name && entry.action === 'rollback') born.delete(name);
+  }
+  return [...born].filter(([name, ts]) => existsSync(path.join(root, `.claude/skills/${name}/SKILL.md`)) && now - Math.max(Date.parse(ts), Date.parse(used.get(name) ?? ts)) > STALE_DAYS * DAY_MS).map(([name]) => name);
+}
+
+/** One line for the start of a session, or null. */
+export function proposalHint(root) {
+  const open = list(root);
+  const old = stale(root);
+  const lines = [];
+  if (open.length) lines.push(`Miglioramenti proposti in attesa dell'utente (${open.length}): ${open.map((item) => `${item.id} ${item.target}`).join(', ')}. Mostrali con harness/run propose show <id>: approva solo l'utente.`);
+  if (old.length) lines.push(`Skill del progetto non usate da ${STALE_DAYS} giorni: ${old.join(', ')}. Proponi all'utente di toglierle.`);
+  return lines.length ? lines.join('\n') : null;
+}
+
+function show({ id, target, why, expect, evidence, old, new: text }) {
+  const mark = (value, sign) => value.replace(/\n$/, '').split('\n').map((line) => `${sign} ${line}`).join('\n');
+  return [`${id} · ${target}`, `Perché: ${why}`, ...evidence.map((item) => `Prova: ${item}`), `Atteso: ${expect}`, '', ...(old ? [mark(old, '-')] : []), mark(text, '+')].join('\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+  const [action = 'list', id] = process.argv.slice(2);
+  try {
+    if (process.env.HARNESS_VERIFY_CHILD || (process.env.HARNESS_RUN_TICKET && !['list', 'show'].includes(action))) throw new Error('Durante un ticket o una verifica le istruzioni non si toccano: proponi alla chiusura.');
+    if (action === 'new') console.log(`Proposta ${add(root, JSON.parse(readFileSync(id ?? 0, 'utf8')))} registrata. Nulla è cambiato: mostrala all'utente.`);
+    else if (action === 'show') console.log(show(find(root, id)));
+    else if (action === 'approve') console.log(`Applicata a ${approve(root, id).target}. Per tornare indietro: harness/run propose rollback ${id}`);
+    else if (action === 'reject') console.log(`Scartata: ${reject(root, id).target}`);
+    else if (action === 'rollback') console.log(`Ripristinato ${rollback(root, id).target}`);
+    else if (action === 'stale') console.log(stale(root).join('\n') || 'Nessuna skill inutilizzata.');
+    else if (action === 'list') console.log(list(root).map((item) => `${item.id} · ${item.target} · ${item.why}`).join('\n') || 'Nessuna proposta in attesa.');
+    else throw new Error('Uso: harness/run propose new|list|show|approve|reject|rollback|stale [id]');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

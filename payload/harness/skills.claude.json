@@ -1,0 +1,74 @@
+{
+  "schema": "harness/skills-allowlist/v1",
+  "runtime": "claude-code",
+  "root": ".claude/skills",
+  "projectSkills": [
+    "avvia-progetto",
+    "project-design-system",
+    "implementa",
+    "inquadra",
+    "napkin",
+    "self-improve",
+    "to-tickets",
+    "ponytail",
+    "motion-craft",
+    "ricognizione",
+    "ui-audit"
+  ],
+  "groups": {
+    "alwaysOn": [
+      "karpathy-guidelines",
+      "caveman",
+      "napkin"
+    ],
+    "retrospective": [
+      "self-improve"
+    ],
+    "wayfinder": [
+      "inquadra",
+      "ricognizione",
+      "wayfinder",
+      "research",
+      "to-tickets",
+      "grilling",
+      "domain-modeling",
+      "prototype"
+    ],
+    "ticketTriggered": [
+      "avvia-progetto",
+      "implementa",
+      "test-driven-development",
+      "frontend-ui-engineering",
+      "security-and-hardening",
+      "project-design-system",
+      "ponytail",
+      "motion-craft",
+      "ui-audit"
+    ],
+    "stackTriggered": [
+      "playwright",
+      "pytest"
+    ]
+  },
+  "conditions": {
+    "frontend-ui-engineering": "Only for frontend tickets",
+    "security-and-hardening": "Only for security tickets",
+    "stackTriggered": "Only when the touched package proves the matching stack",
+    "to-tickets": "When the map has no open decision: tickets, one approval, then implementa",
+    "ui-audit": "Only to review an existing surface; read-only on product source",
+    "inquadra": "First on a loose change request: triage, then a short intent.md the user approves; skipped for small precise changes",
+    "ricognizione": "Before /wayfinder and before any docs/slices artifact: map what exists",
+    "avvia-progetto": "First session of an unconfigured project, or to change one of its choices"
+  },
+  "off": [
+    "sdd-*",
+    "judgment-day",
+    "rdd",
+    "gentleman-persona",
+    "gga",
+    "minimalism-ladder",
+    "grok",
+    "code-review",
+    "zod-4"
+  ]
+}

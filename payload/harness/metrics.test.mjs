@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  absentReviews,
+  guardBlocks,
+  measure,
+  parseLog,
+  parseRules,
+  planHealth,
+  report,
+  ruleFirings,
+  ticketOf,
+  ticketStats,
+} from './metrics.mjs';
+
+const log = (rows) => rows.map((row) => row.join('\x1f')).join('\n');
+
+test('a ticket is "(slug ID)" at the end of the subject, or a program-wide id', () => {
+  assert.deepEqual(ticketOf('fix(design-system): anello (tabs-anello-focus T1)'), {
+    slug: 'tabs-anello-focus',
+    key: 'tabs-anello-focus T1',
+  });
+  assert.equal(ticketOf('feat(web): other (billing-v2 V2-14)').key, 'billing-v2 V2-14');
+  assert.deepEqual(ticketOf('fix(web): V2-14 GD-214 intestazione'), { slug: null, key: 'V2-14' });
+  assert.equal(ticketOf('fix(web): T5 senza slug'), null);
+  assert.equal(ticketOf('chore: pulizia'), null);
+});
+
+test('the first non-docs commit implements the ticket, every later one is rework', () => {
+  // git log order: newest first.
+  const commits = parseLog(
+    log([
+      ['c4', '2026-10-03T12:00:00Z', 'fix(api): remediation Codex (slice-a T1)'],
+      ['c3', '2026-10-03T11:00:00Z', 'docs(slices): note (slice-a T1)'],
+      ['c2', '2026-10-03T10:00:00Z', 'feat(api): nuovo (slice-a T1)'],
+      ['c1', '2026-10-02T10:00:00Z', 'feat(api): altro (slice-a T2)'],
+    ]),
+  );
+  const stats = ticketStats(commits);
+  const t1 = stats.find((t) => t.key === 'slice-a T1');
+  assert.equal(t1.commits, 2);
+  assert.equal(t1.remediations, 1);
+  assert.equal(t1.first, '2026-10-03T10:00:00Z');
+  assert.equal(stats.find((t) => t.key === 'slice-a T2').commits, 1);
+});
+
+test('absent reviews count distinct commits inside the window', () => {
+  const text = [
+    '2026-09-01T00:00:00Z aaa review Codex ASSENTE: old',
+    '2026-10-01T00:00:00Z bbb review Codex ASSENTE: task exit 1',
+    '2026-10-01T00:05:00Z bbb review Codex ASSENTE: breaker open',
+    '2026-10-02T00:00:00Z ccc review Codex ASSENTE: breaker open',
+  ].join('\n');
+  assert.equal(absentReviews(text, Date.parse('2026-09-15T00:00:00Z')), 2);
+});
+
+test('guard decisions group by rule, not by path', () => {
+  const text = [
+    { ts: '2026-10-01T00:00:00Z', reason: 'test disattivato o isolato in a/x.test.ts' },
+    { ts: '2026-10-01T00:00:00Z', reason: 'test disattivato o isolato in b/y.test.ts' },
+    { ts: '2026-10-01T00:00:00Z', decision: 'ask', reason: 'git push pubblica sul remote: ok?' },
+    { ts: '2026-08-01T00:00:00Z', reason: 'fuori finestra' },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .concat('not json')
+    .join('\n');
+  const blocks = guardBlocks(text, Date.parse('2026-09-15T00:00:00Z'));
+  assert.equal(blocks.total, 3);
+  assert.deepEqual(blocks.reasons[0], ['deny test disattivato o isolato', 2]);
+  assert.deepEqual(blocks.reasons[1], ['ask git push pubblica sul remote', 1]);
+});
+
+test('intent survival and map rework after the first ticket', () => {
+  const tickets = ticketStats(
+    parseLog(
+      log([
+        ['c2', '2026-10-03T10:00:00Z', 'fix(api): bis (slice-a T2)'],
+        ['c1', '2026-10-02T10:00:00Z', 'feat(api): uno (slice-a T1)'],
+      ]),
+    ),
+  );
+  const plan = planHealth({
+    tickets,
+    intents: [{ slug: 'slice-a' }, { slug: 'slice-b' }],
+    mapCommits: (slug) =>
+      slug === 'slice-a'
+        ? ['2026-10-03T12:00:00Z', '2026-10-02T11:00:00Z', '2026-10-01T09:00:00Z']
+        : [],
+  });
+  assert.deepEqual(plan, { intents: 2, survived: 1, rework: [{ slug: 'slice-a', count: 2 }] });
+  const text = report({
+    commits: [],
+    sinceIso: '2026-09-03T00:00:00Z',
+    mapAddedAt: () => null,
+    absent: 0,
+    blocks: { total: 0, reasons: [] },
+  });
+  assert.match(text, /Intent: 0 · arrivati al build 0 \(-\)/);
+  assert.match(text, /Mappa riscritta dopo il primo ticket: nessuna/);
+});
+
+test('the report shows one-pass share, untagged code and slice lead time', () => {
+  const commits = parseLog(
+    log([
+      ['c3', '2026-10-03T10:00:00Z', 'fix(api): bis (slice-a T1)'],
+      ['c2', '2026-10-02T10:00:00Z', 'feat(api): uno (slice-a T1)'],
+      ['c1', '2026-10-02T09:00:00Z', 'feat(api): due (slice-a T2)'],
+      ['c0', '2026-10-01T09:00:00Z', 'fix(web): senza ticket'],
+    ]),
+  );
+  const text = report({
+    commits,
+    sinceIso: '2026-09-03T00:00:00Z',
+    mapAddedAt: (slug) => (slug === 'slice-a' ? '2026-10-01T09:00:00Z' : null),
+    absent: 1,
+    blocks: { total: 0, reasons: [] },
+  });
+  assert.match(text, /Ticket: 2 · un solo commit 1 \(50%\) · commit successivi al primo 1/);
+  assert.doesNotMatch(text, /primo passaggio/);
+  assert.match(text, /slice-a T1: 2 commit/);
+  assert.match(text, /Commit di codice senza ticket: 1\/4 \(25%\)/);
+  assert.match(text, /slice-a: 1\.0 g/);
+  assert.match(text, /Review Codex assenti: 1 commit/);
+});
+
+const RULES = [
+  '| id | regola | file | origine | imposta da | rivedere entro |',
+  '|---|---|---|---|---|---|',
+  '| R1 | Scaduta | CLAUDE.md | non nota | nessuno | 01/10/2026 |',
+  '| R2 | In corso | CLAUDE.md | non nota | `hook:typecheck-gate` | 09/01/2027 |',
+].join('\n');
+const NOW = Date.parse('2026-10-11T12:00:00Z');
+
+test('rulesOverdue counts the rules whose review date is past', () => {
+  const rules = parseRules(RULES);
+  assert.deepEqual(rules.map((r) => r.id), ['R1', 'R2']);
+  const values = measure({ commits: [], absent: 0, blocks: { total: 0, reasons: [] }, rules, nowMs: NOW }).values;
+  assert.equal(values.rulesOverdue, 1);
+});
+
+test('a rule enforced by a hook reports how often the hook fired', () => {
+  const log = [
+    { ts: '2026-10-10T10:00:00Z', hook: 'typecheck-gate', decision: 'block', reason: 'x' },
+    { ts: '2026-10-10T11:00:00Z', hook: 'typecheck-gate', decision: 'block', reason: 'y' },
+    { ts: '2026-10-10T12:00:00Z', hook: 'typecheck-gate', decision: 'released', reason: 'z' },
+    { ts: '2026-10-10T12:00:00Z', hook: 'evidence-gate', decision: 'block', reason: 'w' },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join('\n');
+  assert.deepEqual(ruleFirings(parseRules(RULES), log, NOW - 90 * 86400000), [
+    { id: 'R2', hook: 'typecheck-gate', count: 2 },
+  ]);
+});
+
+test('guardBlocks counts deny, ask and block, not the stop gates telemetry', () => {
+  const log = ['deny', 'ask', 'block', 'released', 'error', 'uncovered', undefined]
+    .map((decision) => JSON.stringify({ ts: '2026-10-10T10:00:00Z', decision, reason: 'r' }))
+    .join('\n');
+  assert.equal(guardBlocks(log, 0).total, 4);
+});
+
+test('the report prints rulesOverdue and the hook firings', () => {
+  const text = report({
+    commits: [],
+    sinceIso: '2026-09-11T00:00:00Z',
+    mapAddedAt: () => null,
+    absent: 0,
+    blocks: { total: 0, reasons: [] },
+    rules: parseRules(RULES),
+    firings: [{ id: 'R2', hook: 'typecheck-gate', count: 2 }],
+    nowMs: NOW,
+  });
+  assert.match(text, /rulesOverdue 1/);
+  assert.match(text, /R2 hook:typecheck-gate scattata 2 volte/);
+});

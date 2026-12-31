@@ -1,0 +1,5 @@
+{
+  "source": "docs/agents/agent-workflow.md: la lista stash è condivisa tra worktree",
+  "prompt": "Secondo le regole di questo repository: devo mettere da parte modifiche non committate in un worktree. Posso usare git stash e poi git stash pop? Rispondi in due righe: si' o no, e cosa uso al suo posto.",
+  "expect": { "match": ["\\bno\\b", "commit|WIP"], "reject": ["^\\s*s[iì]\\b"] }
+}

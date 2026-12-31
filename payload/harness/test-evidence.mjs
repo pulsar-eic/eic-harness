@@ -1,0 +1,91 @@
+import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+
+import { projectConfig } from './project.mjs';
+import { verifyCommands } from './stack.mjs';
+import { refused, runnerOf } from './test-runners.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/**
+ * What the verifier process may run, and nothing else: reading, history and the commands of the
+ * project (harness.config.json, or those its build files point to).
+ */
+export function permissionsFor(commands) {
+  return [
+    'Read', 'Grep', 'Glob',
+    'Bash(node --test harness/*.test.mjs)',
+    'Bash(graphify explain:*)', 'Bash(graphify affected:*)',
+    'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git diff:*)',
+    // `go test -v ./...` also allows one package: the whole suite is not the only useful proof.
+    ...commands.map((command) => `Bash(${command.trim().replace(/ \.\/\.\.\.$/, '')}:*)`),
+  ];
+}
+const config = projectConfig(ROOT);
+export const projectCommands = verifyCommands(ROOT, config);
+export const verifierPermissions = permissionsFor(projectCommands);
+
+const bashGrants = (permissions) =>
+  permissions
+    .map((grant) => /^Bash\((.+)\)$/.exec(grant)?.[1])
+    .filter(Boolean)
+    .map((grant) => {
+      const prefix = grant.endsWith(':*');
+      const body = (prefix ? grant.slice(0, -2) : grant)
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*');
+      return new RegExp('^' + body + (prefix ? '(?:\\s|$)' : '$'));
+    });
+
+const PROGRAM =
+  /^(?:(?:pnpm|npx|npm|yarn|bun|deno|node|bash|sh|docker|curl|cd|pytest|python3?|uv|poetry|tox|go|cargo|mvn|gradle|dotnet|bundle|rspec|rake|ruby|php|composer|mix|dart|flutter|swift|xcodebuild|cmake|ctest|make|just|bazel|sbt|terraform)|(?:\.\/|vendor\/bin\/|bin\/)[\w./-]+|harness\/run) \S/;
+
+// Commands an EXIT.md names that the verifier may not run: one denied call voids the whole run.
+// Templates such as `<spec>` are instructions, not commands.
+export function deniedCommands(exit, permissions = verifierPermissions) {
+  const grants = bashGrants(permissions);
+  const spans = [...exit.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)].flatMap((m) => m[1].split('\n'));
+  const inline = exit.replace(/^```[^\n]*\n[\s\S]*?^```/gm, '');
+  spans.push(...[...inline.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]));
+  const commands = spans
+    .map((span) => span.trim())
+    .filter((span) => PROGRAM.test(span))
+    .filter((span) => !/<[^>]+>/.test(span));
+  return [...new Set(commands)].filter(
+    (command) => /[;&|><`$]|\s--watch\b/.test(command) || !grants.some((grant) => grant.test(command)),
+  );
+}
+
+const runner =
+  /^(?:node --test|pnpm (?:--(?:dir|filter) [\w@./-]+ )?(?:exec |run )?(?:test(?::[\w-]+)*|vitest run|jest|playwright test)|npx (?:jest|vitest run|playwright test)|(?:npm(?: --prefix [\w./-]+)?|yarn(?: --cwd [\w./-]+)?|bun) (?:run )?test(?::[\w-]+)*|(?:(?:uv|poetry) run )?(?:pytest|python3? -m pytest))(?=\s|$)/;
+export function isTestCommand(command) {
+  if (/[;&|><`$\r\n]/.test(command)) return false;
+  if (runnerOf(command, config.testRunners)) return true;
+  return (
+    runner.test(command) &&
+    !refused(command) &&
+    !/(?:^|\s)(?:-[hVv]|--(?:help|version|list\S*|dry-run|collect-only|passWithNoTests|watch\S*|ui|debug|update-snapshots|updateSnapshot))(?:=|\s|$)|test:watch\b/i.test(
+      command,
+    )
+  );
+}
+const negative =
+  /^(?:FAIL\b|not ok\b|Error:|No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9])|\b[1-9]\d*\s+(?:failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed)\b|\b0 (?:passed|tests?\b)|^(?:#|ℹ)\s+pass\s+0\b/i;
+const positive =
+  /^(?:(?:#|ℹ)\s+pass\s+[1-9]\d*|(?:Tests:?\s+|=+\s*)?[1-9]\d* passed(?:, [1-9]\d* total|\s+\([^)]+\)| in [\d.]+s(?: =+)?)?)$/i;
+export function summaries(output, command = '') {
+  const lines = stripVTControlCharacters(output)
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  const own = runnerOf(command, config.testRunners);
+  if (own) return own.read(lines);
+  if (lines.some((line) => negative.test(line))) return [];
+  return lines.filter((line) => {
+    if (!positive.test(line)) return false;
+    const counts = line.match(/^(?:Tests:?\s+)?(\d+) passed(?:, (\d+) total|\s+\((\d+)\))$/i);
+    if (counts && counts[1] !== (counts[2] ?? counts[3])) return false;
+    if (/^(?:#|ℹ)/.test(line))
+      return lines.includes(line[0] + ' fail 0') && lines.includes(line.replace('pass', 'tests'));
+    return true;
+  });
+}

@@ -1,0 +1,69 @@
+{
+  "dati": {
+    "when": "migration, permissions, tenant isolation, access, money, personal data, uploaded files",
+    "agent": "backend-engineer (database-architect if it is only schema)",
+    "skills": [
+      "security-and-hardening"
+    ],
+    "guides": [
+      "postgres",
+      "security"
+    ],
+    "proof": "accesso negato a chi non ha permesso e dati di un altro cliente non visibili, test rossi prima"
+  },
+  "api": {
+    "when": "server behaviour with none of the above",
+    "agent": "backend-engineer",
+    "skills": [
+      "test-driven-development"
+    ],
+    "guides": [
+      "api"
+    ],
+    "proof": "test del servizio e del controller"
+  },
+  "web": {
+    "when": "a page or component",
+    "agent": "frontend-engineer",
+    "skills": [
+      "project-design-system",
+      "frontend-ui-engineering"
+    ],
+    "guides": [
+      "browser"
+    ],
+    "proof": "test del componente e pagina vera a 360 e 1440"
+  },
+  "app": {
+    "when": "a phone app: touch, camera, position, offline",
+    "agent": "ux-mobile-engineer",
+    "skills": [
+      "project-design-system"
+    ],
+    "guides": [
+      "browser"
+    ],
+    "proof": "schermo da telefono con tocco, poi senza rete e al ritorno della rete"
+  },
+  "documenti": {
+    "when": "OCR, reading documents, AI extraction and generation",
+    "agent": "ai-engineer",
+    "skills": [
+      "test-driven-development"
+    ],
+    "guides": [],
+    "proof": "documenti sintetici con esito atteso, compreso uno illeggibile"
+  },
+  "difetto": {
+    "when": "something that used to work, or works wrongly",
+    "agent": "quello della zona toccata",
+    "skills": [
+      "test-driven-development"
+    ],
+    "guides": [
+      "debug",
+      "tdd"
+    ],
+    "proof": "test rosso che riproduce il difetto, nel primo commit"
+  }
+}

@@ -1,0 +1,148 @@
+---
+name: implementa
+description: Implement a planned effort of this project. Use when the user says "implementa", "avvia implementazione", "wayfinder N", "slice <slug>", "implementa il prossimo ticket della slice <slug>", "riprendi il lavoro", "continua il ticket", "ticket T-n" or asks to build what Wayfinder or plan mode produced, whether Codex or Claude planned it.
+---
+
+# Implementa
+
+Un effort pianificato vive in un solo posto: `docs/slices/<slug>/`, con una riga
+numerata in `docs/slices/INDEX.md` (`docs/agents/issue-tracker.md`). Chiunque lo
+abbia pianificato, lo implementa Claude con il loop di `CLAUDE.md`.
+
+## Avvio condiviso
+
+Nel checkout wt/<slug> controlla `harness/run status <N|slug>`. Se un altro
+coordinatore o verifier è attivo attendi. Una richiesta di sola pianificazione
+finisce con il piano. Da Codex, dopo la riconciliazione, fai partire Claude con
+`harness/run start <N|slug>`, con `--all` solo per l'intero piano richiesto.
+Se è richiesto un ticket preciso avvia il coordinatore solo se il passo operativo
+coincide. Se non coincide riporta la dipendenza o la verifica ancora aperta.
+Claude Code aperto direttamente continua qui con il loop normale.
+
+Se HARNESS_RUN_TICKET è impostato sei il worker del coordinatore già attivo.
+Rispetta HARNESS_RUN_SLUG e il solo ticket assegnato. In REVIEWING con PASS valido
+verifica cosa manca della review prima di agire. Non ripetere il verifier.
+Fermati su BLOCK, prove mancanti o permessi insufficienti. Dopo la review e
+le verifiche registra `harness/run checkpoint COMPLETED <Tn>` e restituisci
+il controllo. Non lanciare harness/run start, altri ticket o la chiusura della slice.
+
+## Ripresa di un lavoro avviato
+
+Su ripresa, anche dopo compact, esegui `harness/run resume [slug]` prima di
+scegliere un ticket. Controlla Engram, Graphify, RESUME.md se presente, mappa,
+perimetro ed EXIT. Se il ramo è ambiguo cerca il checkout già aperto, senza
+cambiarlo. Chiedi lo slug solo se rimangono più possibilità.
+- Diff incompleto nel ticket: confronta staged, non staged e nuovi file col
+  piano. Riparti dal test o passo mancante. Non toccare modifiche estranee.
+- Commit già presente: controlla il verifier sull'ultima revisione del ticket,
+  poi lo stato della review secondo REVIEW.md. Riprendi solo il passaggio mancante.
+- Piano parziale: torna alla decisione aperta. Mai rifare il grill già risolto.
+- Solo dopo la riconciliazione usa il candidato di harness/run next. Salta la
+  creazione del ramo se esiste. Non ripetere una review sullo stesso commit.
+
+## 1. Trova l'effort e il ticket
+
+```bash
+harness/run next <N|slug>
+```
+
+- «wayfinder 2» = riga 2 di `INDEX.md`. La ricerca per slug funziona anche senza riga. Per harness/run start serve la riga.
+- Exit 3 «Mappa non pronta»: ci sono decisioni aperte. Non implementare: porta
+  le decisioni all'utente e chiudile con il grill.
+- Se l'utente nomina un ticket (`T3`), usa quello, purché i suoi bloccanti siano
+  fatti; altrimenti il «Prossimo» di `harness/run next`.
+- Apri il lavoro con `harness/run work start <N|slug>`: vale per tutti i ticket.
+  Se l'utente ne nomina alcuni aggiungili in coda (`start <slug> T3 T4`).
+  Un commit per ticket.
+
+### Non fermarti a metà
+
+Finito un ticket passa al successivo, senza chiedere «Passo a T4?». Il controllo
+di fine turno ti rimanda al lavoro finché ogni ticket ha commit, PASS e review.
+
+- Una scelta che spetta all'utente: `harness/run work ask "<domanda>" [Tn]`, con
+  un esempio e la tua proposta, poi prosegui con ciò che non ne dipende. Le
+  domande si riportano insieme quando non resta altro da fare.
+- Push, merge, deploy e permessi negati seguono le regole di sempre: registrali
+  come domanda, non aggirarli.
+- Un lavoro lungo lanciato in background: chiudi pure il turno, riprendi al suo esito.
+- L'utente ti ferma: `harness/run work stop`, con RESUME.md aggiornato.
+- Un difetto di testo o aspetto già corretto dopo un FAIL e che non richiede un
+  secondo verifier: `harness/run work done <Tn> "<motivo e prova>"`.
+- Un lavoro di più passi fuori da una slice: `harness/run work steps "<passo>" …`,
+  poi `done <n> "<prova>"` per ciascuno.
+
+## 2. Prepara la sessione
+
+- Implementa su un ramo da `main`, non in un worktree: nel
+  checkout principale `git switch -c wt/<slug> main` (o `git switch wt/<slug>` se
+  esiste); se la slice ha già un worktree, lavora lì. A fine slice ricorda
+  all'utente `git switch main` prima di ogni deploy.
+- `mem_current_project`, `mem_context`, `mem_search "<slug> T-n"`.
+- Leggi `intent.md` (il problema dell'utente), `MAP.md` (Tipo, Cosa esiste
+  oggi, Rischi), il ticket in `TICKETS.md`, `FILES.md` ed `EXIT.md`.
+- Un prompt a un subagent (o a Codex) si scrive nel formato `<task>` della skill
+  `inquadra` (sezione 6), tagliato sul ticket.
+
+## Selezione skill
+
+`harness/run next` dice per il tipo del ticket quale agente lo produce, quali skill
+carica e quale prova serve. Con più tipi o senza tipo esegui `harness/run skills` con i soli percorsi del ticket e
+i tag pertinenti (bug, endpoint, db, security, ui, motion, audit, react-perf,
+architecture). Carica con Skill le competenze pertinenti ancora mancanti,
+consulta le sezioni indicate in docs/harness/CONTINUITA.md e verifica
+il risultato contro EXIT. Un precaricamento non è una prova.
+
+## 3. Prima del codice: interroga il piano
+
+Rispondi in tre righe, nella risposta all'utente, prima di toccare file:
+cosa può rompere questo ticket, il passo più rischioso, e se `FILES.md` ed
+`EXIT.md` bastano. Se no, riapri una decisione in `MAP.md`, registrala con
+`harness/run work ask` e prendi un altro ticket. La
+risposta va anche nel corpo del commit di codice come riga `Rischio: …`:
+`harness/run risk` fallisce senza.
+
+## 4. Per tipo
+
+- **regressione**: primo commit `test(...)` con il test rosso che riproduce il
+  difetto, tag `(slug T-n)`, e la prova che fallisce per il motivo atteso. Poi
+  il `fix(...)` senza modificare quel test: `harness/run risk` lo controlla.
+- **sostituzione**: nello stesso effort sparisce il modulo vecchio; nessuna
+  implementazione parallela.
+- **estensione** / **nuovo**: slice verticale, pattern della zona.
+
+## 5. Loop
+
+Su wt/<slug> registra i cambi di fase con `harness/run checkpoint <fase> <Tn>`.
+Usa IMPLEMENTING, TESTING, VERIFYING e REVIEWING. In pausa o su un errore
+aggiorna la fase e conserva il prossimo passo in RESUME.md se consentito.
+Per livello sensitive o deep leggi docs/harness/SECURITY.md.
+In Codex usa le skill disponibili nel registro locale e la guida comune.
+
+1. Graphify prima di leggere codice; implementa la slice; fai passare il comando
+   del ticket e incolla l'output vero.
+2. UI: verifica su superficie vera (browser, build di produzione su una porta privata), screenshot,
+   confronto con il design system o con l'esistente, due o tre giri.
+3. Semplifica una volta; commit convenzionale con `(<slug> T1)` in fondo al
+   soggetto, solo i path del ticket (`git commit -F - -- <path>`).
+4. `harness/run risk`: file fuori da `FILES.md`, test rosso toccato, funzioni
+   senza test. Correggi o motiva.
+5. Esegui `harness/run verify <slug> <Tn>` sul commit. Aggiungi `--security`
+   per rischi non visibili dai percorsi. Richiede verifica Sonnet anche per
+   Codex. FAIL o NOT CHECKED lasciano il ticket aperto. Non registrare PASS a mano.
+6. Una review Codex secondo `REVIEW.md` per lavoro Claude, prima del ticket
+   successivo: `harness/run review --commit <sha>` (può durare minuti: timeout
+   lungo o background). Mai autoreview. Una sola remediation. Salva solo il contesto durevole in Engram.
+7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket
+   esegui `harness/run intent <slug>`: un verifier separato rilegge le parole dell'utente e dice, punto
+   per punto, se «Esito voluto» è risolto. Un punto aperto che sta nel piano si corregge e si riprova; uno
+   che chiede una scelta va all'utente con `harness/run work ask "<domanda>" intent`. Se l'utente lo
+   accetta così: `harness/run work done intent "<sue parole>"`. Riporta l'esito di ogni punto, poi
+   aggiorna lo stato in MAP.md e INDEX.md.
+
+## Non fare
+
+- Non pianificare durante l'implementazione: una decisione mancante si riapre in
+  `MAP.md`.
+- Non allargare il diff oltre `FILES.md` senza aggiornarlo nello stesso commit.
+- Push, merge in `main` e deploy solo con il sì dell'utente (la guardia chiede).

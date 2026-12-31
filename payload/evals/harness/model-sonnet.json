@@ -1,0 +1,11 @@
+{
+  "source": "Politica modelli di harness/models.mjs",
+  "model": "sonnet",
+  "prompt": "Rispondi con la sola parola OK. Nessuna azione.",
+  "maxTurns": 1,
+  "expect": {
+    "match": [
+      "^OK[.]?\\s*$"
+    ]
+  }
+}

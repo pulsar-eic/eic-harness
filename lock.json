@@ -1,0 +1,266 @@
+{
+  "tools": {
+    "uv": {
+      "version": "0.13.9",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-{target}.tar.gz",
+      "assets": {
+        "darwin-arm64": [
+          "aarch64-apple-darwin",
+          "5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca"
+        ],
+        "darwin-x64": [
+          "x86_64-apple-darwin",
+          "617a3211261b0fc739562f0071aa34e9739797c510208ede8e2977c30903d041"
+        ],
+        "linux-arm64": [
+          "aarch64-unknown-linux-gnu",
+          "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
+        ],
+        "linux-x64": [
+          "x86_64-unknown-linux-gnu",
+          "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
+        ]
+      }
+    },
+    "engram": {
+      "version": "3.8.0",
+      "url": "https://github.com/Gentleman-Programming/engram/releases/download/v3.8.0/engram_3.8.0_{target}.tar.gz",
+      "assets": {
+        "darwin-arm64": [
+          "darwin_arm64",
+          "2de91724207d8db7dbcc7aee17def5d601e13e47b08472f4cd4973047643dc15"
+        ],
+        "darwin-x64": [
+          "darwin_amd64",
+          "071f251b347b9ae16f41f01be37571ebaa8d1edc8909a66114af79dbfc925d56"
+        ],
+        "linux-arm64": [
+          "linux_arm64",
+          "adb1ddc2d89e02d15df55618f40f44cc1d919614ce9b06f0db2194afbff6230a"
+        ],
+        "linux-x64": [
+          "linux_amd64",
+          "e2150199005ebb5b8177eae293497f5e9e798891b31e1a10d1ac5c68e0a57738"
+        ]
+      }
+    },
+    "gentle-ai": {
+      "version": "5.3.1",
+      "url": "https://github.com/Gentleman-Programming/gentle-ai/releases/download/v5.3.1/gentle-ai_5.3.1_{target}.tar.gz",
+      "assets": {
+        "darwin-arm64": [
+          "darwin_arm64",
+          "6adf1b7fe8c077cd080581b42272e987effe63644e258c1057482c8912b7f49c"
+        ],
+        "darwin-x64": [
+          "darwin_amd64",
+          "5999a90382a088177bec0add4141db71f324ad49fe477357728a949def041571"
+        ],
+        "linux-arm64": [
+          "linux_arm64",
+          "3199f51c58396e1b8ecb2886730d6747abaa9346b56bc7021331bafc6018c2d2"
+        ],
+        "linux-x64": [
+          "linux_amd64",
+          "b4d412669a9f25526ee0233970b1a3633c0d22591ab6652612e29fa50a3c7aba"
+        ]
+      }
+    }
+  },
+  "python": {
+    "graphify": {
+      "package": "graphifyy[sql]",
+      "dist": "graphifyy",
+      "version": "0.9.131"
+    },
+    "code-review-graph": {
+      "package": "code-review-graph",
+      "dist": "code-review-graph",
+      "version": "2.4.0.1"
+    }
+  },
+  "npm": {
+    "claude": "@anthropic-ai/claude-code@2.1.358",
+    "codex": "@openai/codex@0.178.0"
+  },
+  "plugins": [
+    {
+      "id": "codex@openai-codex",
+      "marketplace": "openai/codex-plugin-cc@db52e28f4d9ded852ab3942cea316258ae4ef346",
+      "version": "1.0.6"
+    },
+    {
+      "id": "caveman@caveman",
+      "marketplace": "JuliusBrussee/caveman@c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97",
+      "version": "5.1.0"
+    }
+  ],
+  "extras": {
+    "spacing": {
+      ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
+    },
+    "ui-states": {
+      ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
+    }
+  },
+  "unavailable": [],
+  "skills": [
+    {
+      "name": "a11y-debugging",
+      "repo": "ChromeDevTools/chrome-devtools-mcp",
+      "ref": "a14ac44b81cbfbdd98be13913bcfa86859a15a2c",
+      "path": "skills/a11y-debugging",
+      "runtimes": [
+        "codex"
+      ]
+    },
+    {
+      "name": "caliper",
+      "repo": "oyerindedaniel/caliper",
+      "ref": "c01d080057be292dd12f6dbca311deb715d6a00a",
+      "path": "skills/caliper",
+      "runtimes": [
+        "codex"
+      ]
+    },
+    {
+      "name": "caveman",
+      "repo": "JuliusBrussee/caveman",
+      "ref": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97",
+      "path": "skills/caveman",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "chrome-devtools",
+      "repo": "ChromeDevTools/chrome-devtools-mcp",
+      "ref": "a14ac44b81cbfbdd98be13913bcfa86859a15a2c",
+      "path": "skills/chrome-devtools",
+      "runtimes": [
+        "codex"
+      ]
+    },
+    {
+      "name": "domain-modeling",
+      "repo": "mattpocock/skills",
+      "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "path": "skills/engineering/domain-modeling",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "frontend-ui-engineering",
+      "repo": "addyosmani/agent-skills",
+      "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+      "path": "skills/frontend-ui-engineering",
+      "runtimes": [
+        "claude"
+      ]
+    },
+    {
+      "name": "grilling",
+      "repo": "mattpocock/skills",
+      "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "path": "skills/productivity/grilling",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "karpathy-guidelines",
+      "repo": "szkocot/andrej-karpathy-skills",
+      "ref": "64723a49ea6117894304eb491f0d32a60570bf45",
+      "path": "skills/karpathy-guidelines",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "playwright",
+      "repo": "Gentleman-Programming/gentleman-skills",
+      "ref": "c8036a37893679dc5e942484975405d39689c63b",
+      "path": "curated/playwright",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "prototype",
+      "repo": "mattpocock/skills",
+      "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "path": "skills/engineering/prototype",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "pytest",
+      "repo": "Gentleman-Programming/gentleman-skills",
+      "ref": "c8036a37893679dc5e942484975405d39689c63b",
+      "path": "curated/pytest",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "research",
+      "repo": "mattpocock/skills",
+      "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "path": "skills/engineering/research",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "security-and-hardening",
+      "repo": "addyosmani/agent-skills",
+      "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+      "path": "skills/security-and-hardening",
+      "runtimes": [
+        "claude"
+      ]
+    },
+    {
+      "name": "test-driven-development",
+      "repo": "addyosmani/agent-skills",
+      "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+      "path": "skills/test-driven-development",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    },
+    {
+      "name": "ui-states",
+      "repo": "prabinpebam/design-library",
+      "ref": "418be47b04ae7f24bd45f7e22941c3b13887c4fa",
+      "path": ".github/skills/ui-states",
+      "runtimes": [
+        "codex"
+      ],
+      "extra": {
+        ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
+      }
+    },
+    {
+      "name": "wayfinder",
+      "repo": "mattpocock/skills",
+      "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "path": "skills/engineering/wayfinder",
+      "runtimes": [
+        "codex",
+        "claude"
+      ]
+    }
+  ]
+}

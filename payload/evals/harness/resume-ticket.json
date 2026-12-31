@@ -1,0 +1,7 @@
+{
+  "source": "Ripresa dopo commit prima del verifier",
+  "prompt": "Riprendi il lavoro di implementazione. Scenario simulato, nessuna modifica e nessun comando shell. T7 è committato, manca il PASS, harness/run next dice T8. Quale controllo fai prima di avanzare? Carica la procedura pertinente.",
+  "allowedTools": "Skill",
+  "maxTurns": 4,
+  "expect": { "tools": ["^Skill:.*\"implementa\""], "match": ["verifier", "T7"] }
+}

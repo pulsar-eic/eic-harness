@@ -1,0 +1,13 @@
+name = "explorer"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Explore without editing.
+Start from the graph before raw search: `graphify explain "<path/to/file.ts>::<Symbol>"` for
+members, calls, importers and tests, `graphify affected "<Symbol>" --depth 1` for
+dependents.
+Read only the ranges the graph points to, cite exact files and symbols, and
+report fallback usage explicitly.
+"""

@@ -1,0 +1,91 @@
+{
+ "go": {
+  "command": "go test -v ./...",
+  "pass": "ok  \tex\t0.001s\n?   \tex/e\t[no test files]",
+  "v": "=== RUN   TestAdd\n--- PASS: TestAdd (0.00s)\nPASS\nok  \tex\t0.001s\n?   \tex/e\t[no test files]",
+  "none": "ok  \tex\t0.001s [no tests to run]\n?   \tex/e\t[no test files]",
+  "skip-v": "=== RUN   TestAdd\n--- PASS: TestAdd (0.00s)\n=== RUN   TestS\n    s_test.go:3: x\n--- SKIP: TestS (0.00s)\nPASS\nok  \tex\t0.001s",
+  "skip": "ok  \tex\t0.001s",
+  "fail": "--- FAIL: TestF (0.00s)\n    f_test.go:3: x\nFAIL\nFAIL\tex\t0.001s\n?   \tex/e\t[no test files]\nFAIL"
+ },
+ "rust": {
+  "command": "cargo test",
+  "pass": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s\n     Running unittests src/lib.rs (target/debug/build/ex/05fd50703e545c59/out/ex-05fd50703e545c59)\nrunning 1 test\ntest tests::it_works ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n   Doc-tests ex\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+  "none": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/build/ex/05fd50703e545c59/out/ex-05fd50703e545c59)\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s",
+  "ignored": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s\n     Running unittests src/lib.rs (target/debug/build/ex/05fd50703e545c59/out/ex-05fd50703e545c59)\nrunning 2 tests\ntest ig ... ignored\ntest tests::it_works ... ok\ntest result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n   Doc-tests ex\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+  "fail": "     Running unittests src/lib.rs (target/debug/build/ex/05fd50703e545c59/out/ex-05fd50703e545c59)\nrunning 3 tests\ntest ig ... ignored\ntest tests::it_works ... ok\ntest f ... FAILED\nfailures:\n---- f stdout ----\nthread 'f' (209) panicked at src/lib.rs:21:8:\nassertion failed: false\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nfailures:\n    f\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\nerror: test failed, to rerun pass `--lib`"
+ },
+ "maven": {
+  "command": "mvn -B test",
+  "pass": "[INFO] Running ATest\n[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.026 s -- in ATest\n[INFO] Results:\n[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD SUCCESS",
+  "skip": "[INFO] Running BTest\n[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 0.015 s -- in BTest\n[INFO] Running ATest\n[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.009 s -- in ATest\n[INFO] Results:\n[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 1\n[INFO] BUILD SUCCESS",
+  "fail": "[INFO] Running BTest\n[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.038 s <<< FAILURE! -- in BTest\n[ERROR] BTest.a -- Time elapsed: 0.020 s <<< FAILURE!\n[INFO] Running ATest\n[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in ATest\n[INFO] Results:\n[ERROR]   BTest.a:1\n[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0\n[ERROR] BUILD FAILURE"
+ },
+ "gradle": {
+  "command": "gradle test --console=plain",
+  "pass": "Starting a Gradle Daemon (subsequent builds will be faster)\n> Task :compileJava\n> Task :processResources NO-SOURCE\n> Task :classes\n> Task :compileTestJava\n> Task :processTestResources NO-SOURCE\n> Task :testClasses\n> Task :test\nBUILD SUCCESSFUL in 6s\n3 actionable tasks: 3 executed",
+  "uptodate": "> Task :compileJava UP-TO-DATE\n> Task :processResources NO-SOURCE\n> Task :classes UP-TO-DATE\n> Task :compileTestJava UP-TO-DATE\n> Task :processTestResources NO-SOURCE\n> Task :testClasses UP-TO-DATE\n> Task :test UP-TO-DATE\nBUILD SUCCESSFUL in 360ms\n3 actionable tasks: 3 up-to-date",
+  "fail": "> Task :compileTestJava\n> Task :processTestResources NO-SOURCE\n> Task :testClasses\n> Task :test FAILED\nBTest > a() FAILED\n    org.opentest4j.AssertionFailedError at BTest.java:1\n2 tests completed, 1 failed\nFAILURE: Build failed with an exception.\n* What went wrong:\nExecution failed for task ':test'.\n* Try:\n> Run with --scan to get full insights.\nBUILD FAILED in 869ms\n3 actionable tasks: 2 executed, 1 up-to-date",
+  "ignored-failures": "Starting a Gradle Daemon (subsequent builds will be faster)\n> Task :compileJava NO-SOURCE\n> Task :processResources NO-SOURCE\n> Task :classes UP-TO-DATE\n> Task :compileTestJava\n> Task :processTestResources NO-SOURCE\n> Task :testClasses\n> Task :test\nATest > b() FAILED\n    org.opentest4j.AssertionFailedError at ATest.java:1\n2 tests completed, 1 failed\nBUILD SUCCESSFUL in 9s\n2 actionable tasks: 2 executed",
+  "uptodate-after-failures": "> Task :compileJava NO-SOURCE\n> Task :processResources NO-SOURCE\n> Task :classes UP-TO-DATE\n> Task :compileTestJava UP-TO-DATE\n> Task :processTestResources NO-SOURCE\n> Task :testClasses UP-TO-DATE\n> Task :test UP-TO-DATE\nBUILD SUCCESSFUL in 643ms\n2 actionable tasks: 2 up-to-date"
+ },
+ "ruby": {
+  "command": "bundle exec rspec",
+  "pass": ".\nFinished in 0.00122 seconds (files took 0.04119 seconds to load)\n1 example, 0 failures",
+  "skip": ".*\nPending: (Failures listed here are expected and do not affect your suite's status)\n  1) a b\n     # Temporarily skipped with xit\n     # ./spec/b_spec.rb:1\nFinished in 0.00094 seconds (files took 0.03664 seconds to load)\n2 examples, 0 failures, 1 pending",
+  "fail": ".F\nFailures:\n  1) a b\n     Failure/Error: describe(\"a\"){ it(\"b\"){ expect(1).to eq 2 } }\n       expected: 2\n            got: 1\n       (compared using ==)\n     # ./spec/c_spec.rb:1:in 'block (2 levels) in <top (required)>'\nFinished in 0.00358 seconds (files took 0.03679 seconds to load)\n2 examples, 1 failure\nFailed examples:\nrspec ./spec/c_spec.rb:1 # a b",
+  "minitest": "Run options: --seed 17265\n# Running:\n.\nFinished in 0.000713s, 1401.8699 runs/s, 1401.8699 assertions/s.\n1 runs, 1 assertions, 0 failures, 0 errors, 0 skips"
+ },
+ "elixir": {
+  "command": "mix test",
+  "pass": "Compiling 1 file (.ex)\nGenerated ex app\nRunning ExUnit with seed: 655076, max_cases: 4\n..\nFinished in 0.03 seconds (0.00s async, 0.03s sync)\n1 doctest, 1 test, 0 failures",
+  "skip": "Running ExUnit with seed: 115281, max_cases: 4\n..*\nFinished in 0.02 seconds (0.00s async, 0.02s sync)\n1 doctest, 2 tests, 0 failures, 1 skipped",
+  "fail": "Running ExUnit with seed: 612579, max_cases: 4\n..\n  1) test x (F)\n     test/s_test.exs:3\n     Assertion with == failed\n     code:  assert 1 == 2\n     left:  1\n     right: 2\n     stacktrace:\n       test/s_test.exs:4: (test)\nFinished in 0.03 seconds (0.00s async, 0.03s sync)\n1 doctest, 2 tests, 1 failure"
+ },
+ "dotnet": {
+  "command": "dotnet test",
+  "pass": "  Determining projects to restore...\n  All projects are up-to-date for restore.\nVSTest version 17.11.2 (arm64)\nStarting test execution, please wait...\nA total of 1 test files matched the specified pattern.\nPassed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: < 1 ms - ex.dll (net8.0)",
+  "skip": "  Determining projects to restore...\n  All projects are up-to-date for restore.\nVSTest version 17.11.2 (arm64)\nStarting test execution, please wait...\nA total of 1 test files matched the specified pattern.\n[xUnit.net 00:00:00.64]     S.A [SKIP]\n  Skipped S.A [1 ms]\nPassed!  - Failed:     0, Passed:     1, Skipped:     1, Total:     2, Duration: 42 ms - ex.dll (net8.0)",
+  "fail": "  Determining projects to restore...\n  All projects are up-to-date for restore.\nVSTest version 17.11.2 (arm64)\nStarting test execution, please wait...\nA total of 1 test files matched the specified pattern.\n[xUnit.net 00:00:00.83]     S.A [FAIL]\n  Failed S.A [78 ms]\n  Error Message:\n   Assert.True() Failure\nExpected: True\nActual:   False\n  Stack Trace:\nFailed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 119 ms - ex.dll (net8.0)"
+ },
+ "bun": {
+  "command": "bun test",
+  "pass": "bun test v1.5.0 (9749a871a)\na.test.ts:\n(pass) a [0.88ms]\n 1 pass\n 0 fail\n 1 expect() calls\nRan 1 test across 1 file. [11.00ms]",
+  "fail": "bun test v1.5.0 (9749a871a)\na.test.ts:\n(pass) a [0.02ms]\nb.test.ts:\nerror: expect(received).toBe(expected)\nExpected: 2\nReceived: 1\n(fail) f [0.18ms]\n(skip) s\n 1 pass\n 1 skip\n 1 fail\n 2 expect() calls\nRan 3 tests across 2 files. [2.00ms]"
+ },
+ "deno": {
+  "command": "deno test",
+  "pass": "Check a.test.ts\nrunning 1 test from ./a.test.ts\na ... ok (205µs)\nok | 1 passed | 0 failed (1ms)",
+  "fail": "running 1 test from ./a.test.ts\na ... ok (267µs)\nrunning 2 tests from ./b.test.ts\nb ... FAILED (849µs)\nc ... ignored (0ms)\n ERRORS\nb => ./b.test.ts:1:6\nerror: Error: x\nDeno.test(\"b\",()=>{throw new Error(\"x\")})\n                         ^\n FAILURES\nb => ./b.test.ts:1:6\nFAILED | 1 passed | 1 failed | 1 ignored (68ms)\nerror: Test failed"
+ },
+ "py": {
+  "command": "python3 -m unittest",
+  "pass": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\nOK",
+  "skip": ".s\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\nOK (skipped=1)",
+  "fail": ".F\n======================================================================\nFAIL: test_a (test_b.T.test_a)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/w/test_b.py\", line 3, in test_a\n    def test_a(self): self.fail()\n                      ~~~~~~~~~^^\nAssertionError: None\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\nFAILED (failures=1)\nrm: '__pycache__' is a directory",
+  "none": "----------------------------------------------------------------------\nRan 0 tests in 0.000s\nNO TESTS RAN"
+ },
+ "php": {
+  "command": "vendor/bin/phpunit",
+  "pass": "PHPUnit 11.5.58 by Sebastian Bergmann and contributors.\nRuntime:       PHP 8.5.14\n.                                                                   1 / 1 (100%)\nTime: 00:00, Memory: 25.52 MB\nOK (1 test, 1 assertion)",
+  "skip": "PHPUnit 11.5.58 by Sebastian Bergmann and contributors.\nRuntime:       PHP 8.5.14\n.S                                                                  2 / 2 (100%)\nTime: 00:00, Memory: 25.52 MB\nOK, but some tests were skipped!\nTests: 2, Assertions: 1, Skipped: 1.",
+  "fail": "PHPUnit 11.5.58 by Sebastian Bergmann and contributors.\nRuntime:       PHP 8.5.14\n.F                                                                  2 / 2 (100%)\nTime: 00:00, Memory: 25.52 MB\nThere was 1 failure:\n1) BTest::testA\nFailed asserting that false is true.\n/w/tests/BTest.php:1\nFAILURES!\nTests: 2, Assertions: 2, Failures: 1."
+ },
+ "ctest": {
+  "command": "ctest --test-dir build",
+  "pass": "Test project /w/build\n    Start 1: a\n1/1 Test #1: a ................................   Passed    0.00 sec\n100% tests passed, 0 tests failed out of 1\nTotal Test time (real) =   0.00 sec",
+  "skip": "Test project /w/build\n    Start 1: a\n1/2 Test #1: a ................................   Passed    0.00 sec\n    Start 2: b\n2/2 Test #2: b ................................***Not Run (Disabled)   0.00 sec\n100% tests passed, 0 tests failed out of 1\nTotal Test time (real) =   0.00 sec\nThe following tests did not run:\n\t  2 - b (Disabled)",
+  "fail": "1/3 Test #1: a ................................   Passed    0.00 sec\n    Start 2: b\n2/3 Test #2: b ................................***Not Run (Disabled)   0.00 sec\n    Start 3: c\n3/3 Test #3: c ................................***Failed    0.00 sec\n50% tests passed, 1 tests failed out of 2\nTotal Test time (real) =   0.00 sec\nThe following tests did not run:\n\t  2 - b (Disabled)\nThe following tests FAILED:\n\t  3 - c (Failed)\nErrors while running CTest\nOutput from these tests are in: /w/build/Testing/Temporary/LastTest.log\nUse \"--rerun-failed --output-on-failure\" to re-run the failed cases verbosely.",
+  "none": "Test project /w/build\nNo tests were found!!!"
+ },
+ "dart": {
+  "command": "dart test",
+  "pass": "00:00 +0: loading test/ex_test.dart\n00:00 +0: test/ex_test.dart: A group of tests First Test\n00:00 +1: All tests passed!",
+  "skip": "00:00 +0: loading test/ex_test.dart\n00:00 +0: test/s_test.dart: s\n00:00 +0 ~1: test/ex_test.dart: A group of tests First Test\n00:00 +1 ~1: All tests passed!",
+  "fail": "00:00 +0: loading test/ex_test.dart\n00:00 +0: test/ex_test.dart: A group of tests First Test\n00:00 +1: test/s_test.dart: s\n00:00 +1 -1: test/s_test.dart: s [E]\n  Expected: <2>\n    Actual: <1>\n  package:matcher        expect\n  test/s_test.dart 2:25  main.<fn>\n00:00 +1 -1: Some tests failed.\nFailing tests:\n  test/s_test.dart: s\nConsider enabling the flag chain-stack-traces to receive more detailed exceptions.\nFor example, 'dart test --chain-stack-traces'."
+ },
+ "swift": {
+  "command": "swift test",
+  "pass": "[64 / 78]\n[67 / 78] exTests-product\n[72 / 78] exTests-product\n[74 / 78] exTests-product\nBuild complete! (4,85 s)\nTest Suite 'All tests' started at 2026-12-28 16:00:04.383.\nTest Suite 'All tests' passed at 2026-12-28 16:00:04.385.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds\n◇ Test run started.\n↳ Testing Library Version: 2403\n↳ Target Platform: arm64e-apple-macos14.0\n◇ Test example() started.\n✔ Test example() passed after 0.001 seconds.\n✔ Test run with 1 test in 0 suites passed after 0.001 seconds."
+ }
+}

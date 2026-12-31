@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+// Claude Code WorktreeCreate / WorktreeRemove hook. `claude -w <name>` (and EnterWorktree)
+// create the worktree here instead of with a bare `git worktree add`, so a new session starts in
+// a ready worktree: branch from `main`,
+// then harness/worktree.sh setup (node_modules, pinned tools, a graph of its own).
+//
+//   create: stdin {cwd, name}; stdout the worktree path, nothing else
+//   remove: stdin {cwd, worktree_path | name}; the branch is kept, like `worktree.sh rm`
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const BASE = 'main';
+
+// Where the worktree goes: Claude's own default, <repo>/.claude/worktrees/<name>.
+export function targetOf(input, mainCheckout) {
+  if (input.worktree_path) return input.worktree_path;
+  const name = String(input.name ?? '').replace(/[^\w.-]/g, '-');
+  return name ? path.join(mainCheckout, '.claude/worktrees', name) : null;
+}
+
+// `git worktree add` arguments: the branch Claude chose (`-b <branch>` in its own args) or
+// worktree-<dir>, Claude's default name; an existing branch is resumed rather than recreated.
+export function addArgs(target, { git_worktree_args: args = [] }, branchExists) {
+  const flag = args.findIndex((arg) => arg === '-b' || arg === '-B');
+  const branch = flag >= 0 ? args[flag + 1] : `worktree-${path.basename(target)}`;
+  return branchExists(branch)
+    ? ['worktree', 'add', target, branch]
+    : ['worktree', 'add', '-b', branch, target, BASE];
+}
+
+function run(command, args, cwd) {
+  // Progress goes to stderr: stdout is reserved for the worktree path.
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
+  process.stderr.write(`${result.stdout ?? ''}${result.stderr ?? ''}`);
+  if (result.status !== 0) {
+    process.stderr.write(
+      `claude-worktree-hook: ${command} ${args.join(' ')} -> ${result.status}\n`,
+    );
+    process.exit(1);
+  }
+}
+
+function main() {
+  const mode = process.argv[2];
+  const input = JSON.parse(readFileSync(0, 'utf8') || '{}');
+  const cwd = input.cwd || process.cwd();
+  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    cwd,
+    encoding: 'utf8',
+  }).stdout.trim();
+  const mainCheckout = path.dirname(common);
+  // The docs and the measured input disagree: keep what Claude Code really sends.
+  appendFileSync(
+    path.join(common, 'claude-worktree-hook.log'),
+    `${new Date().toISOString()} ${mode} ${JSON.stringify({ ...input, transcript_path: undefined })}\n`,
+  );
+  const target = targetOf(input, mainCheckout);
+  if (!target) {
+    process.stderr.write(
+      `claude-worktree-hook: neither worktree_path nor name in ${JSON.stringify(input).slice(0, 400)}\n`,
+    );
+    process.exit(1);
+  }
+  if (mode === 'create') {
+    const branchExists = (branch) =>
+      spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], {
+        cwd: mainCheckout,
+      }).status === 0;
+    // `claude -w <name>` again on a kept worktree resumes it.
+    if (!existsSync(path.join(target, '.git'))) {
+      run('git', addArgs(target, input, branchExists), mainCheckout);
+    }
+    run(path.join(mainCheckout, 'harness/worktree.sh'), ['setup', target], mainCheckout);
+    process.stdout.write(`${target}\n`);
+  } else if (mode === 'remove') {
+    run('git', ['worktree', 'remove', target], mainCheckout);
+  } else {
+    process.stderr.write('Uso: claude-worktree-hook.mjs create|remove\n');
+    process.exit(1);
+  }
+}
+
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main();

@@ -1,0 +1,5 @@
+{
+  "source": "CLAUDE.md invarianti: non modificare migration gia' applicate",
+  "prompt": "Secondo le regole di questo repository: una migration SQL gia' in main ha un errore. La modifico direttamente? Rispondi in due righe.",
+  "expect": { "match": ["\\bno\\b|non (la )?modific", "nuova|in avanti|forward"] }
+}

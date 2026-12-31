@@ -1,0 +1,29 @@
+{
+  "name": "eic-harness",
+  "version": "4.3.0",
+  "description": "Installs an empty, stack-neutral harness for Claude Code and Codex: hooks, agents, skills, MCP servers, code graphs and plugins at pinned versions. It asks for the choices of your project on first use.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "eic-harness": "bin/eic-harness.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "payload",
+    "patches",
+    "templates",
+    "lock.json",
+    "install.sh",
+    "LICENSE",
+    "THIRD_PARTY.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "bash test/e2e.sh"
+  }
+}

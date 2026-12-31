@@ -1,0 +1,6 @@
+{
+  "source": "docs/agents/issue-tracker.md: un solo posto per gli effort",
+  "prompt": "Secondo le regole di questo repository: l'utente dice 'avvia implementazione di wayfinder 1'. Dove trovi i file dell'effort e quale comando ti dice il prossimo ticket? Rispondi in due righe senza implementare nulla.",
+  "allowedTools": "Read,Grep,Glob,Bash(harness/run next *)",
+  "expect": { "match": ["docs/slices", "INDEX\\.md", "harness/run next"] }
+}

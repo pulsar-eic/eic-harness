@@ -1,0 +1,21 @@
+{
+  "$comment": "Scelte del progetto. Le compila la skill avvia-progetto con le tue risposte; poi il file e' tuo.",
+  "configured": false,
+  "description": null,
+  "userLanguage": null,
+  "codeLanguage": "inglese",
+  "designSystem": {
+    "status": "undecided",
+    "source": null,
+    "tokens": null
+  },
+  "verifyCommands": [],
+  "checks": [],
+  "testRunners": [],
+  "setupCommands": [],
+  "profiles": [],
+  "traits": [],
+  "rules": [],
+  "tenantColumn": null,
+  "sensitivePaths": []
+}

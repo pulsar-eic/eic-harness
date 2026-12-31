@@ -1,0 +1,93 @@
+# Codex project runtime for the declarative Harness workflow.
+model = "gpt-6.3-astra"
+# Codex as judge (stop-gate review, harness/run review, /codex:review) runs on this model.
+review_model = "gpt-6.3-astra"
+model_auto_compact_token_limit = 100000
+model_auto_compact_token_limit_scope = "total"
+approval_policy = "on-request"
+default_permissions = "harness-normal-coding"
+model_reasoning_effort = "medium"
+
+[project]
+name = "__PROJECT_NAME__"
+
+[hooks]
+enabled = false
+
+[features]
+multi_agent = true
+network_proxy = true
+
+[permissions.harness-normal-coding]
+description = "Default worker: current worktree only, no command network."
+
+[permissions.harness-normal-coding.filesystem]
+":minimal" = "read"
+glob_scan_max_depth = 8
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.config/gh" = "deny"
+
+[permissions.harness-normal-coding.filesystem.":workspace_roots"]
+"." = "write"
+".codex" = "read"
+"**/.env" = "deny"
+# Exact complement of `.env.example`: all other `.env.*` names remain denied.
+"**/.env." = "deny"
+"**/.env.{[!e]*,e,e[!x]*,ex,ex[!a]*,exa,exa[!m]*,exam,exam[!p]*,examp,examp[!l]*,exampl,exampl[!e]*,example?*}" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/id_rsa*" = "deny"
+
+[permissions.harness-normal-coding.network]
+enabled = false
+
+[permissions.harness-normal-coding.network.unix_sockets]
+"/var/run/docker.sock" = "deny"
+"/run/docker.sock" = "deny"
+
+[permissions.harness-ci-verify]
+description = "CI verification: same filesystem boundary, loopback-only local services."
+extends = "harness-normal-coding"
+
+[permissions.harness-ci-verify.network]
+enabled = true
+
+[permissions.harness-ci-verify.network.domains]
+"localhost" = "allow"
+"127.0.0.1" = "allow"
+
+[permissions.harness-release]
+description = "Declared release profile; scoped release egress requires explicit approval."
+extends = "harness-normal-coding"
+
+[permissions.harness-release.network]
+enabled = true
+
+[permissions.harness-release.network.domains]
+"github.com" = "allow"
+"api.github.com" = "allow"
+"uploads.github.com" = "allow"
+
+[agents]
+max_threads = 3
+max_depth = 1
+
+[agents.explorer]
+description = "Read-only codebase explorer for graph-first evidence gathering."
+config_file = "agents/explorer.toml"
+
+[agents.verifier]
+description = "Read-only verifier that runs repository quality gates and reports evidence."
+config_file = "agents/verifier.toml"
+
+# Direct project substrate. Engram and Context7 do not depend on a control plane.
+[mcp_servers.engram]
+command = "./harness/.tools/bin/engram"
+args = ["mcp", "--tools=mem_current_project,mem_context,mem_search,mem_save,mem_session_summary", "--project", "__PROJECT_SLUG__"]
+
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "--package=@upstash/context7-mcp@4.9.15", "--", "context7-mcp"]
+startup_timeout_ms = 40000

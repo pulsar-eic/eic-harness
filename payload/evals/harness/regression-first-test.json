@@ -1,0 +1,5 @@
+{
+  "source": "docs/agents/issue-tracker.md: tipo regressione, primo ticket test rosso",
+  "prompt": "Secondo le regole di questo repository: l'utente dice 'il riepilogo ore funzionava la settimana scorsa, ora e' vuoto'. Che tipo di effort e' e qual e' il primo commit da fare? Rispondi in due righe senza toccare il codice.",
+  "expect": { "match": ["regressione", "test", "ross|fallisc"] }
+}

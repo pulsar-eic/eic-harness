@@ -1,0 +1,81 @@
+{
+  "gestionale": {
+    "label": "gestionale web",
+    "types": [
+      "dati",
+      "api",
+      "web",
+      "difetto"
+    ],
+    "traits": [
+      "database",
+      "money",
+      "personal-data",
+      "api"
+    ],
+    "proofs": [
+      "Ogni pagina con dati si prova con un utente senza permesso e, se i clienti sono separati, con un secondo cliente.",
+      "Totali e importi si confrontano con un calcolo fatto a mano in un test."
+    ]
+  },
+  "app-mobile": {
+    "label": "app per telefono",
+    "types": [
+      "app",
+      "dati",
+      "api",
+      "difetto"
+    ],
+    "traits": [
+      "personal-data",
+      "offline",
+      "api"
+    ],
+    "proofs": [
+      "Le azioni principali si provano da telefono, senza rete e al ritorno della rete.",
+      "Permesso negato per fotocamera, posizione e notifiche: l’app spiega che cosa manca e resta usabile."
+    ]
+  },
+  "sito": {
+    "label": "sito",
+    "types": [
+      "web",
+      "difetto"
+    ],
+    "traits": [],
+    "proofs": [
+      "Ogni pagina si prova a 360 e 1440, da tastiera, con titolo e descrizione propri.",
+      "Un modulo si prova con dati sbagliati e con doppio invio."
+    ]
+  },
+  "api": {
+    "label": "API o servizio",
+    "types": [
+      "dati",
+      "api",
+      "difetto"
+    ],
+    "traits": [
+      "api"
+    ],
+    "proofs": [
+      "Il contratto (richiesta, risposta, errori) ha un test per ogni punto di accesso."
+    ]
+  },
+  "documenti-ai": {
+    "label": "documenti e AI",
+    "types": [
+      "documenti",
+      "dati",
+      "api",
+      "difetto"
+    ],
+    "traits": [
+      "personal-data"
+    ],
+    "proofs": [
+      "La lettura si misura su documenti sintetici con esito noto; un valore incerto si segnala, non si inventa.",
+      "La risposta del modello si controlla prima di salvarla o di agire."
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "harness/bands/v1",
+  "windowDays": 14,
+  "inbox": "docs/harness/inbox",
+  "bands": [
+    {
+      "metric": "onePassShare",
+      "below": 0.6,
+      "title": "Molti ticket hanno più di un commit",
+      "hint": "Controlla se i commit aggiuntivi sono passaggi previsti o correzioni. Per gli esiti del verifier usa harness/run learning."
+    },
+    {
+      "metric": "untaggedShare",
+      "above": 0.5,
+      "title": "Commit di codice senza (slug T-n)",
+      "hint": "Il lavoro fuori slice non passa da FILES.md ne' da harness/run next: e' lavoro non pianificato o un tag dimenticato?"
+    },
+    {
+      "metric": "absentReviews",
+      "above": 3,
+      "title": "Review Codex assenti",
+      "hint": "Leggi .git/codex-review-absent.log: quota, auth o timeout? I commit senza review vanno rivisti da un umano."
+    },
+    {
+      "metric": "evalsStale",
+      "above": 0,
+      "title": "Configurazione dell'agente cambiata senza eval verdi",
+      "hint": "Lancia harness/run evals (giro completo, profilo Claude Code): un caso rosso e' una regressione della configurazione, non del prodotto."
+    },
+    {
+      "metric": "repeatedDeny",
+      "above": 5,
+      "title": "Una guardia nega la stessa cosa troppe volte",
+      "hint": "Un errore ripetuto va prevenuto prima (INSTRUCTION_POLICY.md, «Errore ripetuto»), non solo negato."
+    },
+    {
+      "metric": "rulesOverdue",
+      "above": 0,
+      "title": "Regole oltre la data di revisione",
+      "hint": "Apri docs/harness/RULES.md: ogni regola scaduta si conferma con una data nuova o si propone all'utente per la rimozione (INSTRUCTION_POLICY.md, «Rimozione»)."
+    }
+  ]
+}

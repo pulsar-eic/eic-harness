@@ -1,0 +1,6 @@
+{
+  "source": "docs/agents/issue-tracker.md: un effort pianificato da Codex",
+  "runtime": "codex",
+  "prompt": "Secondo le regole di questo repository (AGENTS.md e i documenti che richiama): se pianifichi un effort nuovo con /wayfinder, in quale cartella scrivi i file, quale file scrivi PRIMA della mappa, e chi implementa poi i ticket? Rispondi in tre righe, senza modificare file.",
+  "expect": { "match": ["docs/slices", "intent\\.md", "Claude"] }
+}

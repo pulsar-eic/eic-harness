@@ -1,0 +1,15 @@
+{
+  "schema": "harness/manifest/v1",
+  "id": "harness",
+  "project": "__PROJECT_SLUG__",
+  "contract": "HARNESS.md",
+  "artifacts": {
+    "sliceRoot": "docs/slices",
+    "requiredPerSlice": [
+      "MAP.md",
+      "TICKETS.md",
+      "FILES.md",
+      "EXIT.md"
+    ]
+  }
+}

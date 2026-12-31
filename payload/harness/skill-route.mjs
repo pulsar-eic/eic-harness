@@ -1,0 +1,155 @@
+// Explicit scope only. Never infer a ticket from unrelated local edits.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+
+import { projectConfig } from './project.mjs';
+
+const { sensitivePaths } = projectConfig(fileURLToPath(new URL('..', import.meta.url)));
+const registry = JSON.parse(readFileSync(new URL('./skills.claude.json', import.meta.url)));
+const allowed = new Set(Object.values(registry.groups).flat());
+export const TYPES = JSON.parse(readFileSync(new URL('./ticket-types.json', import.meta.url)));
+
+// The second, security verification is for what cannot be undone cheaply: personal data,
+// permissions, isolation, access, money, uploaded files and migrations. An API path alone is not one.
+const SENSITIVE_NAME =
+  /^(db|security|dati)$|\.sql$|(?:^|\/)(?:db|database|migrations|schema|prisma)\/|auth|permission|guard|\brls|secur|tenant|rbac|abac|role[s.]|gdpr|invoice|payment|payroll|fattur|finanz|financ|billing|banking|cashflow|pric(?:e|ing)|reconciliation|employee|patient|customer|\busers?\b|document|upload|storage|signature|\bocr\b|session|token(?!s?\.(?:css|scss)$)|secret|credential|webhook|password|external-access/i;
+// What a neutral file name does not reveal: who may call, and raw SQL.
+const SENSITIVE_CHANGE =
+  /^[+-].*(?:@(?:Roles|Public|UseGuards|PreAuthorize|Secured|RolesAllowed|AllowAnonymous|Authorize)\b|\b(?:login_required|permission_classes|permission_required|before_action|authorize!?|csrf_exempt|set_config|bypassrls)\b|\bsql\.raw\b|\$queryRawUnsafe\b)/im;
+
+export const isTest = (file) =>
+  /\.(?:spec|test)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|e2e|tests?|spec)\/|(?:^|\/)test_[^/]*\.py$|_test\.(?:go|py|exs|dart|rb)$|_spec\.rb$|Tests?\.(?:java|kt|cs|swift|php)$/.test(file);
+/**
+ * Files that decide the level. A test that names RLS or invoices is the proof, not the risk: it
+ * counts when it is deleted, or when the ticket holds nothing else.
+ */
+export function riskFiles(files, exists) {
+  const kept = files.filter((file) => !isTest(file) || !exists(file));
+  return kept.length ? kept : files;
+}
+
+/** `diff`: the patch of the product code, tests left out. */
+export function riskLevel(scope, diff = '', extra = sensitivePaths) {
+  if (scope.includes('deep-audit')) return 'deep';
+  if (scope.some((item) => extra.some((prefix) => item.replace(/^\.\//, '').startsWith(prefix)))) return 'sensitive';
+  return scope.some((item) => SENSITIVE_NAME.test(item.replace(/^\.\//, ''))) || SENSITIVE_CHANGE.test(diff)
+    ? 'sensitive'
+    : 'ordinary';
+}
+export function route(scope) {
+  if (scope.length === 1 && ['napkin', 'self-improve'].includes(scope[0])) {
+    return { skills: [...scope], guides: [] };
+  }
+  const skills = new Set();
+  const guides = new Set();
+  const add = (...names) => names.forEach((name) => skills.add(name));
+  const as = (type) => {
+    add(...TYPES[type].skills);
+    TYPES[type].guides.forEach((guide) => guides.add(guide));
+  };
+  if (riskLevel(scope) !== 'ordinary') {
+    add('security-and-hardening');
+    guides.add('security');
+  }
+  for (const item of scope) {
+    const file = item.replace(/^\.\//, '');
+    if (Object.hasOwn(TYPES, item)) as(item);
+    if (/\.(?:tsx|jsx|vue|svelte|css|scss|html)$|^ui$/.test(file)) {
+      as('web');
+      add('playwright');
+    }
+    if (/(?:^|\/)(?:api|server|backend)\/|^api$/.test(file)) guides.add('api');
+    if (/\.py$/.test(file)) add('pytest');
+    if (/\.sql$|(?:^|\/)(?:db|database|migrations|schema|prisma)\/|^db$/.test(file)) guides.add('postgres');
+    if (item === 'endpoint') {
+      as('dati');
+      guides.add('api');
+    }
+    if (item === 'motion') add('motion-craft');
+    if (item === 'audit') add('ui-audit');
+    if (item === 'bug') as('difetto');
+    if (item === 'architecture') guides.add('architecture');
+    if (item === 'react-perf') guides.add('react');
+  }
+  if (
+    scope.length &&
+    !scope.includes('deep-audit') &&
+    !scope.includes('audit') &&
+    !scope.includes('architecture')
+  ) {
+    add('test-driven-development');
+    if (!scope.some((tag) => ['review', 'verify', 'plan'].includes(tag))) add('ponytail');
+    guides.add('tdd');
+  }
+  return { skills: [...skills], guides: [...guides] };
+}
+
+// Observe even unexpected calls to disabled plugins, without activating them.
+const observedNames = new Set([
+  ...allowed,
+  'caveman:caveman',
+  'ponytail:ponytail',
+  ...[
+    'systematic-debugging',
+    'test-driven-development',
+    'verification-before-completion',
+    'brainstorming',
+    'writing-plans',
+    'executing-plans',
+    'using-superpowers',
+    'writing-skills',
+    'using-git-worktrees',
+    'finishing-a-development-branch',
+    'dispatching-parallel-agents',
+    'requesting-code-review',
+    'receiving-code-review',
+    'subagent-driven-development',
+  ].map((name) => 'superpowers:' + name),
+]);
+// Skills added by the project count too: `propose stale` reads this log.
+const ownSkill = (name) => /^[a-z0-9][a-z0-9-]*$/.test(name ?? '') && existsSync(new URL(`../.claude/skills/${name}/SKILL.md`, import.meta.url));
+export function record(input) {
+  const skill = input.tool_input?.skill;
+  if (
+    input.hook_event_name !== 'PostToolUse' ||
+    input.tool_name !== 'Skill' ||
+    !(observedNames.has(skill) || ownSkill(skill)) ||
+    !input.session_id
+  )
+    return null;
+  const session = createHash('sha256').update(input.session_id).digest('hex').slice(0, 12);
+  return { day: new Date().toISOString().slice(0, 10), session, skill };
+}
+
+function main(args) {
+  const git = (...argv) => execFileSync('git', argv, { encoding: 'utf8' }).trim();
+  const log = path.resolve(git('rev-parse', '--git-dir'), 'harness-skills.jsonl');
+  if (args[0] === '--hook') {
+    const entry = record(JSON.parse(readFileSync(0, 'utf8')));
+    if (entry) appendFileSync(log, JSON.stringify(entry) + '\n', { mode: 0o600 });
+  } else if (args[0] === '--usage') {
+    const totals = new Map();
+    for (const line of (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n')) {
+      try {
+        const { skill } = JSON.parse(line);
+        if (observedNames.has(skill) || ownSkill(skill)) totals.set(skill, (totals.get(skill) ?? 0) + 1);
+      } catch {
+        /* Partial record. */
+      }
+    }
+    console.log('Chiamate Skill osservate in questo worktree, esclusi i precaricamenti');
+    console.table(Object.fromEntries(totals));
+  } else {
+    const { skills, guides } = route(args);
+    console.log('Livello di controllo', riskLevel(args));
+    console.log(
+      'Skill Claude pertinenti da confermare sul ticket:',
+      skills.join(', ') || 'nessuna',
+    );
+    console.log('Sezioni di docs/harness/CONTINUITA.md:', guides.join(', ') || 'nessuna');
+  }
+}
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
