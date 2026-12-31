@@ -7,9 +7,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { isCorrection } from './correction-hook.mjs';
-import { add, approve, list, problems, proposalHint, reject, rollback, stale } from './propose.mjs';
+import { add, approve as decide, list, problems, proposalHint, reject, rollback, stale } from './propose.mjs';
 
 const DAY = 86400000;
+// Whether a change must be proved first is the subject of trial.test.mjs.
+const approve = (dir, id, now = new Date()) => decide(dir, id, now, 'lo ha chiesto l’utente');
 function repo(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'harness-propose-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

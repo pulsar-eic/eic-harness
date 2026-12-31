@@ -86,9 +86,17 @@ id="$(harness/run propose new <<<"$proposal" | grep -oE '[0-9a-f]{8}')"
 [[ ! -e .claude/rules/somme.md ]]
 approve='{"tool_name":"Bash","tool_input":{"command":"harness/run propose approve '"$id"'"},"cwd":"'"$project"'"}'
 CLAUDE_PROJECT_DIR="$project" node harness/guard-hook.mjs <<<"$approve" | grep -q '"permissionDecision":"ask"'
-harness/run propose approve "$id" && [[ -e .claude/rules/somme.md ]]
+if harness/run propose approve "$id" 2>/dev/null; then exit 1; fi
+harness/run propose approve "$id" --untested "richiesta dell utente" && [[ -e .claude/rules/somme.md ]]
 harness/run propose rollback "$id" && [[ ! -e .claude/rules/somme.md ]]
 echo "miglioramento proposto, approvato e annullato"
+head="$(git rev-parse HEAD)"
+printf '{"kind":"found","id":"00000000000000aa","source":"codex","head":"%s","text":"src/somma.py:2 lista vuota"}\n{"kind":"fixed","id":"00000000000000aa","fix":"%s"}\n' "$head" "$head" >.git/harness-errors.jsonl
+harness/run errors | grep -q 'senza lezione'
+harness/run errors lesson 00000000000000aa --cue 'quando si somma una lista che può essere vuota' --do 'parti da zero e prova la lista vuota' --proof 'python3 -m unittest discover' --scope generale
+harness/run errors lessons generale | grep -q 'parti da zero'
+rm .git/harness-errors.jsonl
+echo "lezione scritta e ritrovata"
 if start | grep -q 'avvia-progetto'; then exit 1; fi
 # The registered Stop hook keeps the session at work until every step has a proof.
 echo '{"type":"user","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:00Z","message":{"content":"vai"}}' >"$work/prova.jsonl"

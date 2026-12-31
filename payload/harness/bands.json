@@ -7,7 +7,7 @@
       "metric": "onePassShare",
       "below": 0.6,
       "title": "Molti ticket hanno più di un commit",
-      "hint": "Controlla se i commit aggiuntivi sono passaggi previsti o correzioni. Per gli esiti del verifier usa harness/run learning."
+      "hint": "Controlla se i commit aggiuntivi sono passaggi previsti o correzioni. Gli errori trovati e le lezioni: harness/run errors."
     },
     {
       "metric": "untaggedShare",

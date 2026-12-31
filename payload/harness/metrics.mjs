@@ -305,14 +305,11 @@ export function collect(cwd, window) {
 }
 
 async function main(argv) {
-  const { compare, shared } = await import('./learning.mjs');
   const at = argv.indexOf('--days');
   const data = collect(process.cwd(), at >= 0 ? Number(argv[at + 1]) : 30);
   console.log('Cronologia Git · ' + git(data.root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() +
     ' @ ' + git(data.root, ['rev-parse', '--short', 'HEAD']).trim());
   console.log(report(data));
-  console.log('Self-Improve · ricevute dettagliate di tutti i worktree · storico completo');
-  console.log(compare(shared(process.cwd())));
 }
 
 if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main(process.argv.slice(2));

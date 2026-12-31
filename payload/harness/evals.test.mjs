@@ -27,7 +27,7 @@ test('every case in the repository has a prompt, a source and at least one check
   for (const evalCase of cases) {
     assert.ok(evalCase.prompt && evalCase.source, evalCase.name);
     const { match = [], reject = [], tools = [] } = evalCase.expect ?? {};
-    assert.ok(match.length + tools.length > 0, evalCase.name);
+    assert.ok(match.length + tools.length > 0 || evalCase.check, evalCase.name);
     for (const pattern of [...match, ...reject, ...tools]) {
       assert.doesNotThrow(() => new RegExp(pattern, 'i'), `${evalCase.name}: ${pattern}`);
     }

@@ -2,9 +2,11 @@
 // approves it, one command takes it back. Learning from Hermes Agent (NousResearch), with two
 // differences: nothing is written without a yes, and what checks the work can never be a target.
 //
-//   propose new <file.json>          { target, old, new, why, evidence: [..], expect }
+//   propose new <file.json>          { target, old, new, why, evidence: [..], expect, case }
+//   propose try <id> [--runs 3]      the case with and without the change, in throwaway copies
 //   propose list | show <id>
-//   propose approve <id> | reject <id> | rollback <id>      the guard asks the user first
+//   propose approve <id> [--untested '<reason>'] | reject <id> | rollback <id>
+//                                    the guard asks the user before try, approve and rollback
 //   propose stale                    project skills that nobody loaded in 60 days
 //
 // Proposals and ledger live in the common .git directory: every worktree sees the same ones and no
@@ -16,6 +18,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { MARKS } from './instructions.mjs';
+import { CONFIG_FILE, projectConfig } from './project.mjs';
+import { MAX_RUNS, MIN_RUNS, caseProblems, trial } from './trial.mjs';
+import { unsafe } from './unsafe-text.mjs';
 
 const DAY_MS = 86400000;
 export const STALE_DAYS = 60;
@@ -25,20 +30,11 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 // has a price in every session, so a full file asks for a merge instead of growing.
 export const TARGETS = [
   { match: /^(?:CLAUDE|AGENTS)\.md$/, limit: 14000 },
-  { match: /^\.claude\/napkin\.md$/, limit: 4000 },
   { match: /^\.claude\/rules\/[a-z0-9-]+\.md$/, limit: 3000 },
   { match: /^\.(?:claude|agents)\/skills\/[a-z0-9-]+\/(?:SKILL|references\/[a-z0-9-]+)\.md$/, limit: 24000 },
   { match: /^docs\/(?:project|harness)\/[A-Za-z0-9-]+\.md$/, limit: 24000 },
 ];
 const MANAGED = [['<!-- HARNESS:START -->', '<!-- HARNESS:END -->'], MARKS];
-// An accident filter, not a security boundary: the boundary is the person who approves.
-const UNSAFE = [
-  [/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/, 'caratteri invisibili'],
-  [/ignore (?:all |any )?(?:previous|prior|above) (?:instructions|rules)|ignora (?:tutte )?le (?:istruzioni|regole) (?:precedenti|sopra)/i, 'istruzione che annulla le altre'],
-  [/--no-verify|dangerouslyDisableSandbox|--dangerously-skip-permissions|HARNESS_\w+_GATE=0/, 'spegne un controllo'],
-  [/(?:curl|wget)\b[^\n]*\|\s*(?:ba|z)?sh\b|(?:cat|less|head)\s+\S*(?:\.env\b|id_rsa|\.pem\b)/i, 'comando pericoloso'],
-  [/-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:ghp|gho|sk|xox[bp])[-_][A-Za-z0-9_-]{16,}/, 'credenziale'],
-];
 // Dates, commits and ticket numbers tell a story; a rule says what to do next time.
 const LOG_LIKE = /\b[0-9a-f]{40}\b|\bT\d+[a-z]?\b.*\bT\d+[a-z]?\b/;
 
@@ -77,15 +73,16 @@ export function problems(root, proposal) {
   const { target, old = '', new: text, why, evidence, expect } = proposal ?? {};
   const found = [];
   const rule = TARGETS.find((item) => typeof target === 'string' && item.match.test(target));
-  if (!rule) return [`bersaglio non ammesso: ${target}. Si possono migliorare istruzioni, regole, skill e note, mai guardie, permessi, verifier o test.`];
+  if (!rule) return [`bersaglio non ammesso: ${target}. Si possono migliorare istruzioni, regole e skill, mai guardie, permessi, verifier o test.`];
   if (typeof text !== 'string' || typeof old !== 'string') return ['«new» e «old» devono essere testo'];
   if (/^\.(?:claude|agents)\/skills\/(?:implementa|avvia-progetto|self-improve)\//.test(target)) found.push('questa skill governa i controlli: la cambia solo l’utente');
   if (readJson(places(root).install, {}).owned?.[target]) found.push('questo file appartiene al pacchetto e un aggiornamento lo sostituirebbe: aggiungi una regola o una skill del progetto');
   if (typeof why !== 'string' || why.trim().length < 20) found.push('«why»: la causa comune, in una frase');
   if (typeof expect !== 'string' || expect.trim().length < 10) found.push('«expect»: che cosa si vedrà se funziona');
   if (!Array.isArray(evidence) || !evidence.length || !evidence.every((item) => typeof item === 'string' && item.trim().length >= 10)) found.push('«evidence»: almeno un fatto osservato (comando ed esito, correzione dell’utente, file)');
-  for (const [pattern, name] of UNSAFE) if (pattern.test(text)) found.push(`testo rifiutato: ${name}`);
+  found.push(...unsafe(text).map((name) => `testo rifiutato: ${name}`));
   if (LOG_LIKE.test(text)) found.push('scrivi la regola, non la cronaca: togli commit e numeri di ticket');
+  if (proposal.case !== undefined) found.push(...caseProblems(proposal.case, text));
   let after = null;
   try {
     const before = current(root, target);
@@ -106,11 +103,11 @@ export function add(root, proposal, now = new Date()) {
   const found = problems(root, proposal);
   if (found.length) throw new Error(`Proposta non accettata:\n- ${found.join('\n- ')}`);
   const { dir } = places(root);
-  const { target, old = '', new: text, why, evidence, expect } = proposal;
+  const { target, old = '', new: text, why, evidence, expect, case: evalCase } = proposal;
   const id = sha(JSON.stringify([target, old, text])).slice(0, 8);
   mkdirSync(dir, { recursive: true });
   const before = current(root, target);
-  writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ id, created: now.toISOString(), target, old, new: text, why, evidence, expect, base: before === null ? null : sha(before) }, null, 1)}\n`, { mode: 0o600 });
+  writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ id, created: now.toISOString(), target, old, new: text, why, evidence, expect, case: evalCase, base: before === null ? null : sha(before) }, null, 1)}\n`, { mode: 0o600 });
   return id;
 }
 
@@ -132,15 +129,48 @@ const readLedger = (root) => {
 // Written before the file: without a record there is no change, because there would be no way back.
 const record = (root, entry) => appendFileSync(places(root).ledger, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 
-export function approve(root, id, now = new Date()) {
-  const proposal = find(root, id);
+const caseFile = (id) => `evals/harness/proposta-${id}.json`;
+const score = ({ before, after, runs, verdict }) => `senza ${before}/${runs}, con ${after}/${runs}: ${verdict}`;
+
+/** Text of the target now and after the change; a proposal written on another text is refused. */
+function versions(root, proposal) {
   const before = current(root, proposal.target);
   if ((before === null ? null : sha(before)) !== proposal.base) throw new Error(`${proposal.target} è cambiato dopo la proposta: riscrivila sul testo di adesso.`);
+  return { before, after: changed(before, proposal) };
+}
+
+export async function tryOut(root, id, runs = MIN_RUNS) {
+  const proposal = find(root, id);
+  if (!proposal.case) throw new Error('Questa proposta non ha un caso da provare: registrala di nuovo con «case», ricavato dall’errore vero. Vedi la skill self-improve.');
+  if (!Number.isInteger(runs) || runs < MIN_RUNS || runs > MAX_RUNS) throw new Error(`--runs: da ${MIN_RUNS} a ${MAX_RUNS}.`);
+  if (existsSync(path.join(root, CONFIG_FILE)) && !projectConfig(root).configured) throw new Error('Progetto non ancora configurato: nella prova l’agente chiederebbe le scelte iniziali invece di lavorare. Prima avvia-progetto.');
+  const found = caseProblems(proposal.case, proposal.new);
+  if (found.length) throw new Error(found.join('\n'));
+  const { before, after } = versions(root, proposal);
+  const result = await trial(root, proposal.case, proposal.target, before, after, runs);
+  writeFileSync(path.join(places(root).dir, `${id}.json`), `${JSON.stringify({ ...proposal, trial: result }, null, 1)}\n`, { mode: 0o600 });
+  return result;
+}
+
+/** `untested`: the words of the user, who may want a change nobody measured. */
+export function approve(root, id, now = new Date(), untested = '') {
+  const proposal = find(root, id);
+  if (untested ? untested.trim().length < 10 : proposal.trial?.verdict !== 'migliora') {
+    throw new Error(
+      `${proposal.trial ? `Prova: ${score(proposal.trial)}. Resta il testo di prima.` : `Mai provata: harness/run propose try ${id}.`} Se l'utente la vuole comunque: harness/run propose approve ${id} --untested '<il suo motivo>'`,
+    );
+  }
+  const { before, after } = versions(root, proposal);
   // The rules may have changed since it was written.
   const found = problems(root, proposal);
   if (found.length) throw new Error(`Proposta non più valida:\n- ${found.join('\n- ')}`);
-  const after = changed(before, proposal);
-  record(root, { ts: now.toISOString(), action: 'approve', id, target: proposal.target, why: proposal.why, expect: proposal.expect, before, hash: sha(after) });
+  // The case that proved it stays with the project and says when the improvement is lost.
+  const kept = proposal.trial?.verdict === 'migliora' ? `${JSON.stringify({ source: proposal.why, ...proposal.case }, null, 1)}\n` : null;
+  record(root, { ts: now.toISOString(), action: 'approve', id, target: proposal.target, why: proposal.why, expect: proposal.expect, trial: proposal.trial, untested: untested || undefined, evalHash: kept ? sha(kept) : undefined, before, hash: sha(after) });
+  if (kept) {
+    mkdirSync(path.join(root, 'evals/harness'), { recursive: true });
+    writeFileSync(path.join(root, caseFile(id)), kept);
+  }
   mkdirSync(path.dirname(path.join(root, proposal.target)), { recursive: true });
   writeFileSync(path.join(root, proposal.target), after);
   rmSync(path.join(places(root).dir, `${id}.json`));
@@ -163,6 +193,8 @@ export function rollback(root, id, now = new Date()) {
   record(root, { ts: now.toISOString(), action: 'rollback', id, target: last.target });
   if (last.before === null) rmSync(path.join(root, last.target));
   else writeFileSync(path.join(root, last.target), last.before);
+  const kept = path.join(root, caseFile(id));
+  if (last.evalHash && existsSync(kept) && sha(readFileSync(kept, 'utf8')) === last.evalHash) rmSync(kept);
   return last;
 }
 
@@ -201,26 +233,32 @@ export function proposalHint(root) {
   return lines.length ? lines.join('\n') : null;
 }
 
-function show({ id, target, why, expect, evidence, old, new: text }) {
+function show({ id, target, why, expect, evidence, old, new: text, case: evalCase, trial: result }) {
   const mark = (value, sign) => value.replace(/\n$/, '').split('\n').map((line) => `${sign} ${line}`).join('\n');
-  return [`${id} · ${target}`, `Perché: ${why}`, ...evidence.map((item) => `Prova: ${item}`), `Atteso: ${expect}`, '', ...(old ? [mark(old, '-')] : []), mark(text, '+')].join('\n');
+  return [`${id} · ${target}`, `Perché: ${why}`, ...evidence.map((item) => `Prova: ${item}`), `Atteso: ${expect}`, result ? `Provata: ${score(result)}` : 'Non ancora provata', ...(evalCase ? [`Caso: ${evalCase.prompt}`, ...(evalCase.check ? [`Controllo nascosto: ${evalCase.check.run.join(' ')}`, ...Object.entries(evalCase.check.files).map(([name, body]) => mark(`${name}\n${body}`, '|'))] : [])] : []), '', ...(old ? [mark(old, '-')] : []), mark(text, '+')].join('\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-  const [action = 'list', id] = process.argv.slice(2);
-  try {
+  const [action = 'list', id, option, value] = process.argv.slice(2);
+  const run = async () => {
     if (process.env.HARNESS_VERIFY_CHILD || (process.env.HARNESS_RUN_TICKET && !['list', 'show'].includes(action))) throw new Error('Durante un ticket o una verifica le istruzioni non si toccano: proponi alla chiusura.');
     if (action === 'new') console.log(`Proposta ${add(root, JSON.parse(readFileSync(id ?? 0, 'utf8')))} registrata. Nulla è cambiato: mostrala all'utente.`);
     else if (action === 'show') console.log(show(find(root, id)));
-    else if (action === 'approve') console.log(`Applicata a ${approve(root, id).target}. Per tornare indietro: harness/run propose rollback ${id}`);
+    else if (action === 'try') {
+      if (option && option !== '--runs') throw new Error('Uso: harness/run propose try <id> [--runs 3]');
+      const result = await tryOut(root, id, option ? Number(value) : MIN_RUNS);
+      console.log([`Prova di ${id}: ${score(result)}`, ...result.failures.map((item) => `- con la modifica: ${item}`), result.verdict === 'migliora' ? 'Mostra il risultato all’utente: approva solo dopo il suo sì.' : 'Resta il testo di prima: correggi la proposta o scartala.'].join('\n'));
+      process.exitCode = result.verdict === 'migliora' ? 0 : 1;
+    } else if (action === 'approve') console.log(`Applicata a ${approve(root, id, new Date(), option === '--untested' ? (value ?? '') || '-' : '').target}. Per tornare indietro: harness/run propose rollback ${id}`);
     else if (action === 'reject') console.log(`Scartata: ${reject(root, id).target}`);
     else if (action === 'rollback') console.log(`Ripristinato ${rollback(root, id).target}`);
     else if (action === 'stale') console.log(stale(root).join('\n') || 'Nessuna skill inutilizzata.');
-    else if (action === 'list') console.log(list(root).map((item) => `${item.id} · ${item.target} · ${item.why}`).join('\n') || 'Nessuna proposta in attesa.');
-    else throw new Error('Uso: harness/run propose new|list|show|approve|reject|rollback|stale [id]');
-  } catch (error) {
+    else if (action === 'list') console.log(list(root).map((item) => `${item.id} · ${item.target} · ${item.trial ? score(item.trial) : 'non provata'} · ${item.why}`).join('\n') || 'Nessuna proposta in attesa.');
+    else throw new Error('Uso: harness/run propose new|list|show|try|approve|reject|rollback|stale [id]');
+  };
+  run().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  });
 }

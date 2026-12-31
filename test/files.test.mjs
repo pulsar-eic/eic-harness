@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { uninstall } from '../lib/commands.mjs';
+import { dropNotebook, uninstall } from '../lib/commands.mjs';
 import { conflicts, dropBlock, installState, mergeJson, mergedFiles, ownedFiles, projectOf, putBlock, readState, seedFiles, slugOf, trackedText, walk, write, writeState } from '../lib/files.mjs';
 import { download, pluginHere, prerequisites } from '../lib/tools.mjs';
 import { PACKAGE_ROOT, sha256 } from '../lib/util.mjs';
@@ -136,6 +136,18 @@ test('seeds are written once and then belong to the project', (t) => {
   assert.match(seeds.get('docs/harness/RULES.md'), /\| R1 \| .* \| 28\/03\/2027 \|/);
   for (const [rel, text] of seeds) write(dir, rel, text);
   assert.equal(seedFiles(dir).size, 0);
+});
+
+test('the old notebook goes away only when nobody wrote in it', (t) => {
+  const dir = repo(t);
+  const file = path.join(dir, '.claude/napkin.md');
+  dropNotebook(dir);
+  write(dir, '.claude/napkin.md', '# Napkin Runbook\n');
+  dropNotebook(dir);
+  assert.equal(existsSync(file), false);
+  write(dir, '.claude/napkin.md', '# Napkin Runbook\nmy note\n');
+  dropNotebook(dir);
+  assert.equal(existsSync(file), true);
 });
 
 test('a download whose checksum differs is refused', async () => {

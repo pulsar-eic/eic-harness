@@ -40,7 +40,7 @@ export function riskLevel(scope, diff = '', extra = sensitivePaths) {
     : 'ordinary';
 }
 export function route(scope) {
-  if (scope.length === 1 && ['napkin', 'self-improve'].includes(scope[0])) {
+  if (scope.length === 1 && scope[0] === 'self-improve') {
     return { skills: [...scope], guides: [] };
   }
   const skills = new Set();

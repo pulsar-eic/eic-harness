@@ -5,17 +5,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 name="${1:-help}"
 [ $# -eq 0 ] || shift
 case "$name" in
-  commit-gate | doctor | errors | evals | instructions | intent | learning | locate | metrics | propose | review | stack | start | validate | verify | watch | work | checkpoint)
+  commit-gate | doctor | errors | evals | instructions | intent | locate | metrics | propose | retry | review | stack | start | validate | verify | watch | work | checkpoint)
     exec node "$here/$name.mjs" "$@" ;;
   status) exec node "$here/start.mjs" --status "$@" ;;
   resume) exec node "$here/continuity.mjs" "$@" ;;
   next) exec node "$here/next-ticket.mjs" "$@" ;;
   skills) exec node "$here/skill-route.mjs" "$@" ;;
   risk) exec "$here/diff-risk.sh" "$@" ;;
-  improve) exec python3 -IB "$here/improve.py" "$@" ;;
   mcp:check) exec node --test "$here/runtime.test.mjs" ;;
   *)
     echo "Uso: harness/run <comando>" >&2
-    echo "Comandi: checkpoint commit-gate doctor errors evals improve instructions intent learning locate mcp:check metrics next propose resume review risk skills stack start status validate verify watch work" >&2
+    echo "Comandi: checkpoint commit-gate doctor errors evals instructions intent locate mcp:check metrics next propose resume retry review risk skills stack start status validate verify watch work" >&2
     [ "$name" = help ] || exit 2 ;;
 esac

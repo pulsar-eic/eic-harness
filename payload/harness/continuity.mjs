@@ -9,28 +9,12 @@ import { currentCheckpoint, readCheckpoint } from './checkpoint.mjs';
 import { coveredBy, ticketOf } from './metrics.mjs';
 import { indexRows, mapNotReady, nextTicket, parseTickets, resolveEffort } from './next-ticket.mjs';
 import { VERIFIER_LOG, passedTickets } from './verified.mjs';
-import { analyze, hints, retrospective } from './learning.mjs';
+import { lessonsDue } from './errors.mjs';
 
 export function continuity(cwd, arg) {
   const state = snapshot(cwd, arg);
   if (!state.ready || process.env.HARNESS_VERIFY_CHILD) return state.text;
-  const last = currentCheckpoint(cwd);
-  const ticket =
-    (process.env.HARNESS_RUN_SLUG === state.slug && process.env.HARNESS_RUN_TICKET) ||
-    (last?.phase !== 'COMPLETED' && last?.ticket) ||
-    state.pending[0] ||
-    nextTicket(state.tickets, new Set(state.passed))?.id;
-  return [state.text, advice(state, ticket)].filter(Boolean).join('\n');
-}
-
-export function advice(state, ticket) {
-  if (!state.learning) return '';
-  if (!ticket)
-    return state.passed.length === state.tickets.length
-      ? retrospective(state.learning, state.slug)
-      : '';
-  if (!state.tickets.some((t) => t.id === ticket)) return '';
-  return hints(state.learning, ticket);
+  return [state.text, lessonsDue(cwd)].filter(Boolean).join('\n');
 }
 
 export function snapshot(cwd, arg) {
@@ -187,7 +171,6 @@ export function snapshot(cwd, arg) {
     git('branch', '--show-current') === branch;
   return {
     text: lines.join('\n'),
-    learning: analyze(receipts),
     root,
     slug,
     head,

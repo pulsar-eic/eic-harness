@@ -20,7 +20,8 @@ Destinazione corretta:
 - `.claude/rules/`: vincoli automatici limitati a path reali;
 - skill di repo: procedura ripetibile con trigger e criterio di uscita;
 - ADR o contratto: decisione architetturale o di dominio;
-- Engram: decisione, causa radice, bug, convenzione e path durevoli;
+- lezione di un errore corretto: `harness/run errors lesson`, non Engram;
+- Engram: decisione, convenzione e path durevoli;
 - ticket: richiesta una tantum o stato di avanzamento.
 
 ## Metodo
@@ -31,7 +32,7 @@ isolamento dei dati ed evidenze hanno sempre priorità.
 
 ## Errore ripetuto
 
-Lo stesso errore dell'agente visto per la seconda volta (in `.git/harness-blocks.log`,
+Lo stesso errore dell'agente visto per la seconda volta (in `harness/run errors lessons`, in `.git/harness-blocks.log`,
 in `harness/run metrics`, in un rilievo Important di review o corretto
 dall'utente) non resta una memoria. Nell'ordine:
 
@@ -40,7 +41,7 @@ dall'utente) non resta una memoria. Nell'ordine:
 3. una skill, se e' una procedura con trigger;
 4. una riga in `AGENTS.md`/`CLAUDE.md`, solo se passa il test di promozione sopra.
 
-La memoria conserva la storia dell'errore e il link alla regola che lo impedisce.
+La lezione (`harness/run errors lesson`) conserva la storia dell'errore. Una lezione vista più volte è la prova che la nota non basta.
 I file di istruzioni non diventano un elenco di errori.
 
 ## Automiglioramento
@@ -49,9 +50,12 @@ Un agente propone, l'utente decide, un comando torna indietro.
 
 1. Una correzione dell'utente o un errore ripetuto porta a `self-improve`, che registra una proposta con
    `harness/run propose new`: causa, prova, testo esatto, risultato atteso. Nulla cambia.
-2. `harness/run propose approve <id>` la applica soltanto dopo il sì dell'utente (la guardia chiede) e
+2. `harness/run propose try <id>` esegue un caso ricavato dall'errore vero, con e senza la modifica. Se non
+   migliora in modo netto resta il testo di prima, salvo la parola dell'utente (`--untested '<motivo>'`).
+   Con tre esecuzioni per parte serve una differenza di almeno due: il caso la darebbe al massimo 11 volte su 100.
+3. `harness/run propose approve <id>` la applica soltanto dopo il sì dell'utente (la guardia chiede) e
    soltanto se il file non è cambiato nel frattempo.
-3. Ogni decisione resta in `.git/harness-improvements.jsonl`; `harness/run propose rollback <id>` ripristina
+4. Ogni decisione resta in `.git/harness-improvements.jsonl`; `harness/run propose rollback <id>` ripristina
    il testo precedente.
 
 Una scelta del progetto (lingua dei nomi, una regola dell'utente, un comando) sta invece in

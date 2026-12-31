@@ -22,10 +22,12 @@ nel checkout corrente ogni path, simbolo, comando e decisione citati.
 Salvare soltanto:
 
 - decisioni approvate con la ragione;
-- cause radice non ovvie e correzioni verificate;
 - convenzioni e caveat durevoli del repository;
 - esito e path utili al passaggio di ticket;
 - debito tecnico riconosciuto e vincoli posti dall'utente.
+
+La lezione di un errore trovato da Codex o dal verifier sta in un posto solo,
+`harness/run errors lesson`: non copiarla in Engram.
 
 Usare una forma breve `What / Why / Where / Learned`. Una sessione top-level
 chiude con `mem_session_summary` solo quando esiste un handoff durevole.

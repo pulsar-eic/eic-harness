@@ -7,7 +7,8 @@ import { TICKET_PATTERN, VERIFIER_LOG, requiredChecks, verifierEntry } from './v
 import { parseTickets } from './next-ticket.mjs';
 import { isTest, riskFiles, riskLevel } from './skill-route.mjs';
 import { checkpoint } from './checkpoint.mjs';
-import { closeTicket, recordFound } from './errors.mjs';
+import { closeTicket, lessonsDue, recordFound } from './errors.mjs';
+import { retryHint } from './retry.mjs';
 import { busy, lock } from './run-lock.mjs';
 import { models } from './models.mjs';
 
@@ -314,6 +315,14 @@ if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     // recorded and stands whatever happens to the graph.
     if (receipt.verdict === 'PASS')
       spawnSync('harness/refresh-graphs.sh', ['--wait'], { cwd: execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim(), stdio: ['ignore', 2, 2] });
+    if (receipt.verdict === 'PASS') {
+      const due = lessonsDue(process.cwd());
+      if (due) console.error(due);
+    }
+    if (receipt.verdict === 'FAIL' && !process.env.HARNESS_RUN_TICKET) {
+      const hint = retryHint(process.cwd(), ...process.argv.slice(2, 4));
+      if (hint) console.error(hint);
+    }
     console.log(JSON.stringify(receipt));
     process.exitCode = receipt.verdict === 'PASS' ? 0 : 1;
   } catch (error) {

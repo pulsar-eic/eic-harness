@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { advice, snapshot } from './continuity.mjs';
-import { retrospective, shared } from './learning.mjs';
+import { snapshot } from './continuity.mjs';
+import { lessonsDue } from './errors.mjs';
+import { retryHint } from './retry.mjs';
 import { exitWarning, nextTicket } from './next-ticket.mjs';
 import { currentCheckpoint, checkpoint } from './checkpoint.mjs';
 import { busy, lock } from './run-lock.mjs';
@@ -29,7 +30,7 @@ function inspect(cwd, arg) {
   if (!state.ready) text.push('Avvio sospeso. Controlla piano, stato, ramo e review.');
   else if (ticket) text.push('Passo operativo ' + phase + ' ' + ticket + '.');
   else text.push('Nessun ticket avviabile. Controlla dipendenze, review e chiusura.');
-  const note = state.ready && advice(state, ticket);
+  const note = state.ready && lessonsDue(cwd);
   if (note) text.push(note);
   if (state.ready && phase === 'IMPLEMENTING' && ticket) {
     const exit = path.join(state.root, 'docs/slices', state.slug, 'EXIT.md');
@@ -45,7 +46,7 @@ function launch(state, interactive) {
 Esegui harness/run resume ${slug} e riconcilia Git, RESUME.md, test e review. Nessun nuovo Wayfinder.
 Rispetta FILES.md, EXIT.md e le regole del progetto. Non ripetere commit, prove valide o review già svolte.
 Solo se devi scrivere codice, carica la skill ponytail e implementa con TDD. Usa Caveman per la sintesi, conserva prove ed errori integrali. Escludi Ponytail da verifica e review.
-Consulta napkin dopo Engram e Graphify in sola lettura. Per errori ricorrenti o correzioni esplicite usa self-improve in chiusura solo per proposte, senza leggere transcript o modificare file. Rispetta sempre gli stop.
+Per ogni errore corretto scrivi la lezione con harness/run errors lesson, o che non insegna nulla. Per errori ricorrenti o correzioni esplicite usa self-improve in chiusura solo per proposte, senza leggere transcript o modificare file. Rispetta sempre gli stop.
 Esegui i test del ticket e la verifica UI reale quando pertinente.
 Dopo il commit del ticket controlla harness/run risk e harness/run verify ${slug} ${ticket} con il livello richiesto.
 Serve il PASS indipendente. Completa la review Codex secondo REVIEW.md una sola volta.
@@ -108,8 +109,10 @@ function main(args) {
       try {
         launch(state, interactive);
       } finally {
-        const review = retrospective(shared(cwd), slug, ticket);
-        if (review) console.log(review);
+        const due = lessonsDue(cwd);
+        if (due) console.log(due);
+        const again = retryHint(cwd, slug, ticket);
+        if (again) console.log(again);
       }
       const after = inspect(cwd, slug);
       console.log(after.text);

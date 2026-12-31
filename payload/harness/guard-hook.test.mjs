@@ -687,7 +687,7 @@ test('an Agent call must carry the model of its type: sonnet to explore and veri
 
 test('an improvement of the instructions is approved by the user, not by the agent', () => {
   const asks = (command) => approvalReason({ tool_name: 'Bash', tool_input: { command }, cwd: '/r' }, { root: '/r', resolveAlias: () => null, mergeGap: () => [], unreviewed: () => [] });
-  for (const command of ['harness/run propose approve 0a1b2c3d', './harness/run propose rollback 0a1b2c3d', 'node harness/propose.mjs approve 0a1b2c3d', 'cd x && harness/run propose approve 0a1b2c3d']) assert.match(asks(command) ?? '', /si' dell'utente/, command);
+  for (const command of ['harness/run propose try 0a1b2c3d', "harness/run propose approve 0a1b2c3d --untested 'lo voglio'", 'harness/run propose approve 0a1b2c3d', './harness/run propose rollback 0a1b2c3d', 'node harness/propose.mjs approve 0a1b2c3d', 'cd x && harness/run propose approve 0a1b2c3d']) assert.match(asks(command) ?? '', /si' dell'utente/, command);
   for (const command of ['harness/run propose list', 'harness/run propose show 0a1b2c3d', 'grep propose approve x']) assert.equal(asks(command), null, command);
 });
 

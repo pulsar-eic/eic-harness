@@ -534,7 +534,9 @@ export function approvalReason(
   for (const argv of effects.runs) {
     // An improvement of the instructions is written by an agent and decided by a person.
     const at = argv.findIndex((word) => /(?:^|\/)propose(?:\.mjs)?$/.test(word));
-    if (at >= 0 && (/harness\/run$/.test(argv[at - 1] ?? '') || argv[at].endsWith('.mjs')) && ['approve', 'rollback'].includes(argv[at + 1])) {
+    if (at >= 0 && (/harness\/run$/.test(argv[at - 1] ?? '') || argv[at].endsWith('.mjs')) && ['try', 'approve', 'rollback'].includes(argv[at + 1])) {
+      if (argv[at + 1] === 'try') return `propose try ${argv[at + 2] ?? ''} lancia almeno sei sessioni di Claude, consuma quota ed esegue il controllo della proposta in una copia: serve il si' dell'utente`;
+      if (argv.includes('--untested')) return `propose approve ${argv[at + 2] ?? ''} --untested applica una modifica non dimostrata: serve il si' dell'utente`;
       return `propose ${argv[at + 1]} ${argv[at + 2] ?? ''} cambia le istruzioni degli agenti: serve il si\' dell'utente dopo aver visto la proposta`;
     }
     const script = productionScript(argv);

@@ -7,7 +7,6 @@
     "project-design-system",
     "implementa",
     "inquadra",
-    "napkin",
     "self-improve",
     "to-tickets",
     "ponytail",
@@ -18,8 +17,7 @@
   "groups": {
     "alwaysOn": [
       "karpathy-guidelines",
-      "caveman",
-      "napkin"
+      "caveman"
     ],
     "retrospective": [
       "self-improve"

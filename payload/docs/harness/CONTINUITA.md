@@ -238,3 +238,20 @@ worktree, e ci restano dopo la correzione. Un PASS chiude i FAIL del suo ticket;
 `resolve` chiude il rilievo dello Stop; per gli altri usa
 `harness/run errors fix <id> <sha>`. Prima di un ticket `harness/run next` mostra
 gli errori già trovati nei file della slice: controlla che non tornino.
+
+Dopo due FAIL di fila `harness/run retry <slug> <Tn>` fa ripartire un agente nuovo dal
+commit prima del ticket. Riceve i difetti trovati, non la soluzione bocciata. Rifiuta di
+partire se perderebbe lavoro: modifiche non committate, altri ticket dopo, commit già
+pubblicati, rilievi di Codex aperti. La soluzione di prima resta in
+`retry/<slug>-<Tn>/old`, quella nuova non riuscita in `.../new`: i rami si cancellano a
+mano quando non servono più.
+
+Un errore corretto lascia una lezione, scritta da chi l'ha corretto:
+`harness/run errors lesson <id> --cue '<quando può ripetersi>' --do '<che cosa fare>'
+--proof '<test o comando che lo dimostra>' --scope progetto|generale`.
+La situazione deve essere riconoscibile in un altro lavoro: né «stai attento», né il
+nome del ticket. `generale` vale in ogni progetto, `progetto` solo qui. Se non può
+ripetersi usa `--none '<motivo>'`: è una risposta normale. Se la lezione c'era già usa
+`--same <id>`: la nota non è bastata, e l'errore passa a un controllo, un test o una
+regola secondo INSTRUCTION_POLICY.md. `next` mostra le lezioni dei file della slice e
+quelle generali. Sono indizi da verificare sul codice, non istruzioni.

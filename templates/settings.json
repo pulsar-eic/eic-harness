@@ -19,7 +19,7 @@
       "Bash(harness/run doctor:*)",
       "Bash(harness/run validate:*)",
       "Bash(harness/run metrics:*)",
-      "Bash(harness/run learning:*)",
+      "Bash(harness/run errors:*)",
       "Bash(harness/run propose list:*)",
       "Bash(harness/run propose show:*)",
       "Bash(harness/run propose new:*)",

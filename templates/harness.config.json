@@ -17,5 +17,6 @@
   "traits": [],
   "rules": [],
   "tenantColumn": null,
-  "sensitivePaths": []
+  "sensitivePaths": [],
+  "freshRetry": 5
 }

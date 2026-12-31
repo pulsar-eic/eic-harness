@@ -130,10 +130,14 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 5. Esegui `harness/run verify <slug> <Tn>` sul commit. Aggiungi `--security`
    per rischi non visibili dai percorsi. Richiede verifica Sonnet anche per
    Codex. FAIL o NOT CHECKED lasciano il ticket aperto. Non registrare PASS a mano.
+   Al secondo FAIL di fila non insistere: `harness/run retry <slug> <Tn>` in background, senza toccare
+   file finché non finisce. Se rifiuta di partire, dice perché: segui quella riga. Senza PASS torna la
+   soluzione di prima e gli errori rimasti vanno all'utente.
 6. Una review Codex secondo `REVIEW.md` per lavoro Claude, prima del ticket
    successivo: `harness/run review --commit <sha>` (può durare minuti: timeout
    lungo o background). Mai autoreview. Una sola remediation; poi
-   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto. Salva solo il contesto durevole in Engram.
+   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto e
+   `harness/run errors lesson <id>` per ogni errore corretto, anche del verifier. Salva solo il contesto durevole in Engram.
 7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket
    esegui `harness/run intent <slug>`: un verifier separato rilegge le parole dell'utente e dice, punto
    per punto, se «Esito voluto» è risolto. Un punto aperto che sta nel piano si corregge e si riprova; uno

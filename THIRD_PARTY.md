@@ -50,7 +50,7 @@ all'autore prima di ridistribuire la skill con il tuo progetto.
 ## Inclusi nel pacchetto
 
 - `payload/.claude/agents/`: due agenti adattati da affaan-m/ECC (MIT), avvisi in `THIRD_PARTY_NOTICES.md`.
-- `payload/*/skills/ponytail`, `napkin` e `payload/harness/vendor/self-improve`: con il loro file LICENSE.
+- `payload/*/skills/ponytail`: con il suo file LICENSE.
 
 ## Avvisi MIT
 

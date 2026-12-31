@@ -133,7 +133,8 @@ function runCodexCase(evalCase, { codex, cwd }) {
   }
 }
 
-export function runCase(evalCase, { claude, cwd, codex = process.env.HARNESS_CODEX_BIN || 'codex' }) {
+// `broken`: the model never did the work (network, quota, no answer), so nothing was measured.
+export function runCase(evalCase, { claude, cwd, env, args = [], codex = process.env.HARNESS_CODEX_BIN || 'codex' }) {
   if (evalCase.runtime === 'codex') return runCodexCase(evalCase, { codex, cwd });
   const result = spawnSync(
     claude,
@@ -158,12 +159,15 @@ export function runCase(evalCase, { claude, cwd, codex = process.env.HARNESS_COD
       String(evalCase.maxTurns ?? 8),
       '--allowedTools',
       evalCase.allowedTools ?? 'Read,Grep,Glob',
+      ...args,
     ],
-    { cwd, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 16 << 20 },
+    { cwd, env, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 16 << 20 },
   );
-  if (result.error) return { ok: false, failures: [`${claude}: ${result.error.message}`] };
+  if (result.error) return { ok: false, broken: true, failures: [`${claude}: ${result.error.message}`] };
   // A run stopped by --max-turns still ends with a result event: judge what it did.
   const { answer, calls } = parseStream(result.stdout ?? '');
+  const refused = refusal(result.stdout ?? '');
+  if (refused) return { ok: false, broken: true, failures: [refused] };
   if (evalCase.model) {
     const events = (result.stdout ?? '')
       .trim()
@@ -197,6 +201,7 @@ export function runCase(evalCase, { claude, cwd, codex = process.env.HARNESS_COD
     const why = result.status !== 0 ? `exit ${result.status}` : 'nessuna riga result nello stream';
     return {
       ok: false,
+      broken: true,
       failures: [`${why}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`],
     };
   }
@@ -216,6 +221,19 @@ export function runRepeated(evalCase, options) {
     runs: outcomes.length,
     failures: failed?.failures ?? [],
   };
+}
+
+// A usage limit or an API error ends with a well-formed result that only says so in `is_error`.
+function refusal(stdout) {
+  for (const line of stdout.split('\n')) {
+    try {
+      const event = JSON.parse(line);
+      if (event.type === 'result' && event.is_error && event.subtype !== 'error_max_turns') return `claude: ${String(event.result ?? event.subtype).slice(0, 200)}`;
+    } catch {
+      // Not an event.
+    }
+  }
+  return null;
 }
 
 // `claude -p --output-format stream-json --verbose`: one JSON event per line; tool calls are the
@@ -242,7 +260,7 @@ export function parseStream(stdout) {
   return { answer, calls };
 }
 
-function main(argv) {
+async function main(argv) {
   const root = spawnSync('git', ['rev-parse', '--show-toplevel'], {
     encoding: 'utf8',
   }).stdout.trim();
@@ -251,8 +269,19 @@ function main(argv) {
   const cases = loadCases(path.join(root, 'evals/harness')).filter((c) => !only || c.name === only);
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
   let passed = 0;
+  // A case that gives work to do writes files: never in the project itself.
+  const { copyProject, runInCopy } = await import('./trial.mjs');
+  const alone = (evalCase) => {
+    const copy = copyProject(root);
+    try {
+      const outcome = runInCopy(evalCase, copy, { claude });
+      return { ...outcome, runs: 1, passed: Number(outcome.ok) };
+    } finally {
+      copy.drop();
+    }
+  };
   for (const evalCase of cases) {
-    const outcome = runRepeated(evalCase, { claude, cwd: root });
+    const outcome = evalCase.check || evalCase.files ? alone(evalCase) : runRepeated(evalCase, { claude, cwd: root });
     if (outcome.ok) passed += 1;
     const runs = outcome.runs > 1 ? ` (${outcome.passed}/${outcome.runs})` : '';
     console.log(
@@ -276,5 +305,11 @@ function main(argv) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  process.exitCode = main(process.argv.slice(2));
+  // Not a top-level await: trial.mjs imports this module and would wait for it for ever.
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  }, (error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

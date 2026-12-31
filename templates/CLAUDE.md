@@ -41,9 +41,9 @@ Contratto: `HARNESS.md`. Durante i task di prodotto modifica l'harness solo su r
 - Caveman: path, comandi ed errori byte-esatti.
 <!-- HARNESS:RULES:END -->
 
-Dopo Engram e Graphify consulta la skill napkin una volta per sessione.
+Ogni errore corretto lascia una lezione, o la nota che non insegna nulla: `harness/run errors lesson <id>`.
 Per errori ricorrenti o correzioni esplicite usa self-improve in chiusura: registra una proposta con
-`harness/run propose new` e mostrala. Le istruzioni cambiano solo dopo il sì dell'utente. Nei ticket il taccuino resta in sola lettura.
+`harness/run propose new` e mostrala. Le istruzioni cambiano solo dopo il sì dell'utente.
 
 ## Avvio, ripresa e consegna
 

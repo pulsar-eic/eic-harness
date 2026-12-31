@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -128,8 +128,10 @@ for(const e of [
   assert.match(defect.text, /perde una scrittura/);
   assert.equal(readFileSync(path.join(cwd, '.git/refresh-calls'), 'utf8'), calls);
   assert.match(cli('next-ticket', ['demo']), /Errori già trovati in questi file \(1\)[\s\S]*perde una scrittura/);
-  cli('verify', args);
+  const green = spawnSync(process.execPath, [fileURLToPath(new URL('./verify.mjs', import.meta.url)), ...args], { cwd, env, encoding: 'utf8' });
+  assert.equal(JSON.parse(green.stdout.trim().split('\n').at(-1)).verdict, 'PASS');
   assert.equal(readErrors(cwd).at(-1).fix, fix, 'the next PASS closes it');
+  assert.match(green.stderr, new RegExp('senza lezione: .*' + defect.id), 'and asks what it taught');
   const provider = (agent) => {
     if (agent === 'security-verifier') throw new Error('Claude sonnet non disponibile: ETIMEDOUT');
     return [

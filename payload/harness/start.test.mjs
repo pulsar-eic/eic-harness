@@ -1,3 +1,4 @@
+import { recordFixed, recordFound } from './errors.mjs';
 import { lock } from './run-lock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,57 +9,29 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const cli = (name) => fileURLToPath(new URL('./' + name + '.mjs', import.meta.url));
-test('a suspended worker reports recurring issues without advancing or replaying content', (t) => {
-  const { cwd, write, run, env } = fixture(t);
-  const rows = ['demo T1', 'older T2', 'older T3'].map((key) =>
-    JSON.stringify({
-      key,
-      head: 'a'.repeat(40),
-      verdict: 'NOT CHECKED',
-      evidence: {
-        level: 'ordinary',
-        checks: [{ reason: 'Nessun test trovato pnpm test private.test.ts' }],
-      },
-    }),
-  );
-  write('.git/harness-verifier.log', rows.join('\n') + '\n');
+test('a suspended worker is reminded of the lessons nobody wrote, without advancing', (t) => {
+  const { cwd, run, env, git } = fixture(t);
+  const [id] = recordFound(cwd, [{ source: 'codex', head: git('rev-parse', 'HEAD'), text: 'private text' }]);
+  recordFixed(cwd, [id], 'a'.repeat(40));
   env.MODE = 'fake';
   const result = run('demo', '--all');
   assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /Self-Improve · test assente/);
-  assert.doesNotMatch(result.stdout, /private.test.ts/);
+  assert.match(result.stdout, new RegExp('senza lezione: ' + id));
+  assert.doesNotMatch(result.stdout, /private text/);
   assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T1 ');
 });
 
-test('resume and status show shared hints for the next ticket and skip verifier children', (t) => {
-  const { cwd, write, run, env, base } = fixture(t);
-  const rows = ['older T1', 'older T2'].flatMap((key) =>
-    [
-      {
-        verdict: 'NOT CHECKED',
-        reason: 'Nessun test trovato pnpm test private.test.ts',
-      },
-      { verdict: 'PASS', agent: 'verifier', model: 'claude-sonnet-fixture', proof: 'a'.repeat(64) },
-    ].map((check) =>
-      JSON.stringify({
-        key,
-        head: 'a'.repeat(40),
-        verdict: check.verdict,
-        evidence: { level: 'ordinary', checks: [check] },
-      }),
-    ),
-  );
-  write('.git/harness-verifier.log', rows.join('\n') + '\n');
-  write(
-    base + 'FILES.md',
-    '## T1 — UI\n- src/ui/example\n## T2 — API\n- src/api/example',
-  );
+test('resume and status name the errors without a lesson and skip verifier children', (t) => {
+  const { cwd, run, env, git } = fixture(t);
   const resume = () =>
     spawnSync(process.execPath, [cli('continuity'), 'demo'], { cwd, env, encoding: 'utf8' }).stdout;
-  assert.match(run('--status').stdout, /Napkin · T1/);
-  assert.match(resume(), /__tests__/);
+  assert.doesNotMatch(run('--status').stdout + resume(), /senza lezione/);
+  const [id] = recordFound(cwd, [{ source: 'codex', head: git('rev-parse', 'HEAD'), text: 'x' }]);
+  recordFixed(cwd, [id], 'a'.repeat(40));
+  assert.match(run('--status').stdout, /senza lezione/);
+  assert.match(resume(), /senza lezione/);
   env.HARNESS_VERIFY_CHILD = '1';
-  assert.doesNotMatch(resume(), /Napkin/);
+  assert.doesNotMatch(resume(), /senza lezione/);
 });
 
 function fixture(t) {
@@ -115,7 +88,7 @@ if(env.HARNESS_VERIFY_CHILD){
 }
 const ticket=env.HARNESS_RUN_TICKET;
 if(model!=='opus'||!args.at(-1).includes('implementa')||args.includes('--dangerously-skip-permissions'))process.exit(9);
-if(!args.at(-1).includes('napkin')||!args.at(-1).includes('self-improve'))process.exit(11);
+if(!args.at(-1).includes('harness/run errors lesson')||!args.at(-1).includes('self-improve'))process.exit(11);
 if(!args.at(-1).includes('carica la skill ponytail')||!args.at(-1).includes('Caveman'))process.exit(10);
 fs.appendFileSync('calls',ticket+' ');
 const sibling={...env};delete sibling.HARNESS_RUN_TICKET;
