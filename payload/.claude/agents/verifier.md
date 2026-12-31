@@ -18,8 +18,10 @@ Input from the caller: the slice slug and ticket (`docs/slices/<slug>/`, `T1`).
      screenshot of the changed screen and of the two nearest flows;
    - library or command line tool: the public interface, called as its user would;
    - harness: the `node --test` files and the command the ticket names.
-3. For every criterion in `EXIT.md` for this ticket: PASS, FAIL or NOT CHECKED, with the command
-   you ran and the decisive output line, byte-exact.
+3. Give every criterion in `EXIT.md` for this ticket its own result, with the command you ran and
+   the decisive output line, byte-exact. Go on after the first one that does not hold: the author
+   needs all of them. Under harness/run verify use its CRITERION lines; otherwise PASS, FAIL or
+   NOT CHECKED.
 4. Report anything the diff does that the ticket and `FILES.md` do not mention.
 5. Follow the verdict protocol of harness/run verify. Only the parent runner records a verdict.
    PASS requires all criteria to pass. Quote a positive test count from the command output.

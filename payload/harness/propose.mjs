@@ -4,6 +4,7 @@
 //
 //   propose new <file.json>          { target, old, new, why, evidence: [..], expect, case }
 //   propose try <id> [--runs 3]      the case with and without the change, in throwaway copies
+//                                    and, when it helps, the cases of the changes approved before
 //   propose list | show <id>
 //   propose approve <id> [--untested '<reason>'] | reject <id> | rollback <id>
 //                                    the guard asks the user before try, approve and rollback
@@ -19,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { MARKS } from './instructions.mjs';
 import { CONFIG_FILE, projectConfig } from './project.mjs';
-import { MAX_RUNS, MIN_RUNS, caseProblems, trial } from './trial.mjs';
+import { MAX_RUNS, MIN_RUNS, caseProblems, protect, trial } from './trial.mjs';
 import { unsafe } from './unsafe-text.mjs';
 
 const DAY_MS = 86400000;
@@ -130,7 +131,25 @@ const readLedger = (root) => {
 const record = (root, entry) => appendFileSync(places(root).ledger, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 
 const caseFile = (id) => `evals/harness/proposta-${id}.json`;
-const score = ({ before, after, runs, verdict }) => `senza ${before}/${runs}, con ${after}/${runs}: ${verdict}`;
+const score = ({ before, after, runs, verdict, lost = [], weak = [], protected: safe = [] }) =>
+  [
+    `senza ${before}/${runs}, con ${after}/${runs}: ${lost.length ? `migliora, ma rompe la modifica approvata ${lost.join(', ')}` : verdict}`,
+    ...(lost.length ? [] : safe.length ? [`funzionano ancora le modifiche approvate prima (${safe.length - weak.length})`] : []),
+    ...(weak.length ? [`${weak.join(', ')} non funzionava già prima`] : []),
+  ].join('; ');
+
+/** The cases of the approved changes, kept in the project: what the next change must not break. */
+function approvedCases(root) {
+  const dir = path.join(root, 'evals/harness');
+  return (existsSync(dir) ? readdirSync(dir).sort() : []).flatMap((name) => {
+    const id = /^proposta-([0-9a-f]{8})\.json$/.exec(name)?.[1];
+    if (!id) return [];
+    const evalCase = readJson(path.join(dir, name), null);
+    const found = caseProblems(evalCase);
+    if (found.length) throw new Error(`evals/harness/${name} non si può riprovare: ${found.join('; ')}`);
+    return [{ id, evalCase }];
+  });
+}
 
 /** Text of the target now and after the change; a proposal written on another text is refused. */
 function versions(root, proposal) {
@@ -147,7 +166,12 @@ export async function tryOut(root, id, runs = MIN_RUNS) {
   const found = caseProblems(proposal.case, proposal.new);
   if (found.length) throw new Error(found.join('\n'));
   const { before, after } = versions(root, proposal);
+  const cases = approvedCases(root);
   const result = await trial(root, proposal.case, proposal.target, before, after, runs);
+  if (result.verdict === 'migliora' && cases.length) {
+    Object.assign(result, await protect(root, cases, proposal.target, before, after), { protected: cases.map((item) => item.id) });
+    if (result.lost.length) result.verdict = 'rompe';
+  }
   writeFileSync(path.join(places(root).dir, `${id}.json`), `${JSON.stringify({ ...proposal, trial: result }, null, 1)}\n`, { mode: 0o600 });
   return result;
 }
@@ -160,6 +184,8 @@ export function approve(root, id, now = new Date(), untested = '') {
       `${proposal.trial ? `Prova: ${score(proposal.trial)}. Resta il testo di prima.` : `Mai provata: harness/run propose try ${id}.`} Se l'utente la vuole comunque: harness/run propose approve ${id} --untested '<il suo motivo>'`,
     );
   }
+  const later = untested ? [] : approvedCases(root).filter((item) => !proposal.trial.protected?.includes(item.id));
+  if (later.length) throw new Error(`Dopo la prova è stata approvata ${later.map((item) => item.id).join(', ')}: le due modifiche insieme non sono mai state provate. Ripeti harness/run propose try ${id}.`);
   const { before, after } = versions(root, proposal);
   // The rules may have changed since it was written.
   const found = problems(root, proposal);

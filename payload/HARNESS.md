@@ -68,6 +68,7 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run mcp:check` | avvia davvero Engram e Context7 e interroga i grafi |
 | `harness/run status`, `harness/run next`, `harness/run start`, `harness/run resume` | stato e avvio dei ticket |
 | `harness/run risk`, `harness/run verify`, `harness/run review` | controlli di un ticket |
+| `harness/run criteria <slug> [Tn]` | l'ultimo esito di ogni criterio di `EXIT.md`. `verify` li registra uno per uno e avvisa se una correzione ne rompe uno già verificato |
 | `harness/run intent <slug>` | a fine slice, confronto tra `intent.md` e il risultato: usa un modello |
 | `harness/run work` | lavoro aperto della sessione: `start`, `steps`, `done`, `ask`, `stop` |
 | `harness/run metrics`, `harness/run watch` | misure |
@@ -77,7 +78,7 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run locate "<parole>"` | da dove partire quando la richiesta non nomina file o funzioni: file probabili, simboli, chi li usa, test |
 | `harness/run stack` | linguaggi, parti e comandi riconosciuti |
 | `harness/run instructions` | riscrive la sezione del progetto in `CLAUDE.md` e `AGENTS.md` |
-| `harness/run propose` | miglioramenti proposti: `list`, `show`, `try`, `approve`, `reject`, `rollback`, `stale`. `try <id>` esegue lo stesso compito con e senza la modifica, tre volte ciascuno, in copie usa e getta: consuma quota. Senza un miglioramento dimostrato resta il testo di prima |
+| `harness/run propose` | miglioramenti proposti: `list`, `show`, `try`, `approve`, `reject`, `rollback`, `stale`. `try <id>` esegue lo stesso compito con e senza la modifica, tre volte ciascuno, in copie usa e getta: consuma quota. Se migliora, ripete anche i casi delle modifiche già approvate: se ne rompe uno non si approva. Senza un miglioramento dimostrato resta il testo di prima |
 | `harness/run retry <slug> <Tn>` | dopo due FAIL di fila un agente nuovo rifà il ticket da prima; decidono test e verifier, senza PASS torna la soluzione di prima. Esperimento su 5 ticket (`freshRetry`): `--results` lo confronta con il metodo solito, `--restore` annulla un tentativo interrotto |
 | `harness/run evals` | prova le istruzioni con i modelli: consuma quota |
 

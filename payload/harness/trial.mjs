@@ -158,19 +158,70 @@ function arm({ root, files, evalCase, runs, claude }) {
   }
 }
 
+/**
+ * Do the changes approved before still work with this one? Each of their cases runs once; a miss may be
+ * chance, so only then it runs again and is compared with the text of today.
+ */
+function guardCases({ root, target, before, after, cases, claude }) {
+  const result = { lost: [], weak: [] };
+  const score = (copy, evalCase, runs) => {
+    let passed = 0;
+    for (let i = 0; i < runs; i += 1) {
+      const outcome = runInCopy(evalCase, copy, { claude });
+      if (outcome.broken) throw new Error(outcome.failures.join('; '));
+      passed += outcome.ok ? 1 : 0;
+    }
+    return passed;
+  };
+  const files = (text) => (text === null ? {} : { [target]: text });
+  const changed = copyProject(root, files(after));
+  let today;
+  try {
+    for (const { id, evalCase } of cases) {
+      if (score(changed, evalCase, 1)) continue;
+      const now = score(changed, evalCase, MIN_RUNS - 1);
+      today ??= copyProject(root, files(before));
+      const old = score(today, evalCase, MIN_RUNS);
+      if (judgeTrial(old, now, MIN_RUNS) === 'peggiora') result.lost.push(id);
+      // It fails without this change too: worth knowing, but not the fault of this proposal.
+      else if (old < MIN_RUNS - 1) result.weak.push(id);
+    }
+    return result;
+  } catch (error) {
+    return { broken: error.message };
+  } finally {
+    changed.drop();
+    today?.drop();
+  }
+}
+
+const inWorker = (data) =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: data });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+  });
+const unmeasured = (why) => new Error(`Prova non misurata: ${why}. Non dice nulla sulla modifica, ripetila.`);
+
+/** `cases`: [{ id, evalCase }]. Two copies at a time, like the trial itself. */
+export async function protect(root, cases, target, before, after) {
+  const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
+  const halves = [cases.filter((_, i) => i % 2 === 0), cases.filter((_, i) => i % 2 === 1)].filter((half) => half.length);
+  const results = await Promise.all(halves.map((half) => inWorker({ guard: { root, target, before, after, cases: half, claude } })));
+  const broken = results.find((item) => item.broken);
+  if (broken) throw unmeasured(broken.broken);
+  return { lost: results.flatMap((item) => item.lost), weak: results.flatMap((item) => item.weak) };
+}
+
 /** Both arms at the same time: the service is equally fast, or equally slow, for the two. */
 export async function trial(root, evalCase, target, before, after, runs) {
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
-  const work = (text) =>
-    new Promise((resolve, reject) => {
-      const worker = new Worker(new URL(import.meta.url), { workerData: { trial: { root, evalCase, runs, claude, files: text === null ? {} : { [target]: text } } } });
-      worker.once('message', resolve);
-      worker.once('error', reject);
-    });
+  const work = (text) => inWorker({ trial: { root, evalCase, runs, claude, files: text === null ? {} : { [target]: text } } });
   const [old, changed] = await Promise.all([work(before), work(after)]);
   const broken = old.broken ?? changed.broken;
-  if (broken) throw new Error(`Prova non misurata: ${broken}. Non dice nulla sulla modifica, ripetila.`);
+  if (broken) throw unmeasured(broken);
   return { ts: new Date().toISOString(), runs, before: old.passed, after: changed.passed, verdict: judgeTrial(old.passed, changed.passed, runs), failures: changed.failures.slice(0, 3) };
 }
 
 if (!isMainThread && workerData?.trial) parentPort.postMessage(arm(workerData.trial));
+if (!isMainThread && workerData?.guard) parentPort.postMessage(guardCases(workerData.guard));

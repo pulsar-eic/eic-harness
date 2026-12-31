@@ -57,6 +57,50 @@ test('a change that helps is measured in throwaway copies, then may be approved'
   assert.equal(existsSync(path.join(root, RULE)), false);
 });
 
+// Two rules in one file: each case works only while its own line is there.
+const PAIR = 'for n in uno due; do if grep -q "$n" .claude/rules/zero.md 2>/dev/null; then echo si > $n.txt; else echo no > $n.txt; fi; done';
+const sees = (name) => ({ prompt: `Scrivi il file ${name}.txt con la risposta giusta.`, check: { files: { 'hidden.sh': `grep -q si ${name}.txt\n` }, run: ['sh', 'hidden.sh'] } });
+const pair = (text, old, name) => ({ ...proposal, old, new: text, case: sees(name) });
+
+test('a change that breaks an approved one is refused, one that keeps it is not', (t) => {
+  const { root, run } = project(t, PAIR);
+  const first = add(root, pair('regola uno vale\n', '', 'uno'));
+  assert.equal(run('try', first).status, 0);
+  approve(root, first);
+  const bad = add(root, pair('regola due vale\n', 'regola uno vale\n', 'due'));
+  const refused = run('try', bad);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, new RegExp(`senza 0/3, con 3/3: migliora, ma rompe la modifica approvata ${first}`));
+  assert.match(run('approve', bad).stderr, /rompe/);
+  const good = add(root, pair('regola uno vale\nregola due vale\n', 'regola uno vale\n', 'due'));
+  const kept = run('try', good);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /funzionano ancora le modifiche approvate prima \(1\)/);
+  approve(root, good);
+});
+
+test('two changes tried apart were never tried together', (t) => {
+  const { root, run } = project(t, PAIR);
+  const first = add(root, pair('regola uno vale\n', '', 'uno'));
+  const other = '.claude/rules/altra.md';
+  const second = add(root, { ...pair('regola due vale\n', '', 'due'), target: other });
+  for (const id of [first, second]) run('try', id);
+  approve(root, first);
+  const file = path.join(root, '.git/harness-proposals', `${second}.json`);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...saved, trial: { ...saved.trial, before: 0, after: 3, verdict: 'migliora' } }));
+  assert.match(run('approve', second).stderr, new RegExp(`${first}: le due modifiche insieme`));
+});
+
+test('an approved case that already fails today is reported, not blamed on the new change', (t) => {
+  const { root, run } = project(t, PAIR);
+  mkdirSync(path.join(root, 'evals/harness'), { recursive: true });
+  writeFileSync(path.join(root, 'evals/harness/proposta-0123abcd.json'), JSON.stringify({ source: 'x', ...sees('due') }));
+  const result = run('try', add(root, pair('regola uno vale\n', '', 'uno')));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /0123abcd non funzionava già prima/);
+});
+
 test('a change without effect keeps the old text, and only the words of the user override it', (t) => {
   const { root, run } = project(t, 'echo "export const sum = 1;" > sum.mjs');
   const id = add(root, proposal);

@@ -53,6 +53,9 @@ Un agente propone, l'utente decide, un comando torna indietro.
 2. `harness/run propose try <id>` esegue un caso ricavato dall'errore vero, con e senza la modifica. Se non
    migliora in modo netto resta il testo di prima, salvo la parola dell'utente (`--untested '<motivo>'`).
    Con tre esecuzioni per parte serve una differenza di almeno due: il caso la darebbe al massimo 11 volte su 100.
+   Quando migliora, riprova anche i casi delle modifiche approvate prima (`evals/harness/proposta-*.json`), una
+   volta ciascuno e di nuovo solo se uno fallisce. Se ne rompe uno, o se dopo la prova ne è stata approvata
+   un'altra, non si approva: le modifiche devono funzionare insieme. Restano fuori quelle accettate senza caso.
 3. `harness/run propose approve <id>` la applica soltanto dopo il sì dell'utente (la guardia chiede) e
    soltanto se il file non è cambiato nel frattempo.
 4. Ogni decisione resta in `.git/harness-improvements.jsonl`; `harness/run propose rollback <id>` ripristina

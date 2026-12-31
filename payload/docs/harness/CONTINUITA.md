@@ -193,6 +193,12 @@ Claude corregge i percorsi espliciti con un solo livello `__tests__` mancante
 o in eccesso e racchiude fra apici un titolo Playwright semplice dopo `-g`.
 Un errore dopo l'avvio invalida comunque la prova.
 
+Il verifier dà un esito a ogni criterio di `EXIT.md`: `OK`, `KO` o `GAP` (non verificabile qui).
+Restano nella ricevuta e `harness/run criteria <slug> <Tn>` mostra gli ultimi. I nomi passano al giro
+dopo, così due verifiche si confrontano. Se la correzione rompe un criterio già verificato, il
+comando lo dice e lo scrive nell'errore: guarda prima quel diff. Un `PASS` che salta un criterio
+bocciato prima diventa `NOT CHECKED`. Se il verifier non elenca i criteri vale il solo verdetto.
+
 Per le verifiche doppie, se il registro riporta Opus PASS e Sonnet NOT CHECKED,
 il comando può ripartire da Sonnet entro 24 ore dal PASS originale. Servono
 stesso worktree, HEAD, ticket, perimetro, livello e impronta delle istruzioni e

@@ -50,6 +50,7 @@ export function reviewKey(root, slug, ticket, head, evidence) {
     ...[
       'verify',
       'verify-recovery',
+      'criteria',
       'checkpoint',
       'run-lock',
       'verify-preflight',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -197,8 +197,12 @@ test('the Codex task runs on the review_model of .codex/config.toml', async (t) 
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   assert.equal(reviewModel(repo), 'gpt-6.3-astra');
   assert.equal(reviewModel('/nonexistent'), null);
+  // Not in the project itself: when its last change was already reviewed there is no task to look at.
+  const cwd = mkdtempSync(path.join(tmpdir(), 'review-model-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  cpSync(path.join(repo, '.codex/config.toml'), path.join(cwd, '.codex/config.toml'));
   const h = harness(t);
-  await run({ cwd: repo }, h.deps);
+  await run({ cwd }, h.deps);
   const args = companion(h.spawned)[0].args;
   assert.deepEqual(args.slice(1, 5), ['task', '--json', '--model', 'gpt-6.3-astra']);
 });
