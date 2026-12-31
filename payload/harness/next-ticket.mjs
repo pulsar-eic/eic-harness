@@ -7,6 +7,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { errorsHint, filesIn } from './errors.mjs';
 import { intentState } from './intent.mjs';
 import { ticketOf } from './metrics.mjs';
 import { TYPES } from './skill-route.mjs';
@@ -145,6 +146,8 @@ function main(argv) {
     console.log(typeLine(next.type));
     const warning = exitWarning(read(path.join(dir, 'EXIT.md')));
     if (warning) console.log(warning);
+    const seen = errorsHint(root, filesIn(read(path.join(dir, 'FILES.md'))));
+    if (seen) console.log(seen);
     return 0;
   }
   const pending = tickets.filter((t) => !done.has(t.id));

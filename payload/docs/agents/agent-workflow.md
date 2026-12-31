@@ -155,10 +155,14 @@ esegue una query a Graphify (qualsiasi esito), e dopo tre rifiuti apre comunque.
 `Explore` e `Plan` non caricano `CLAUDE.md`, quindi per loro l'hook e' l'unica
 regola che arriva.
 
-Dopo ogni commit, merge o checkout di ramo `harness/refresh-graphs.sh`
-riporta a HEAD Graphify e code-review-graph, in background e sotto lucchetto.
-Per codice non ancora committato, quando `graphify` avvisa che il grafo e'
-indietro:
+Dopo ogni comando o modifica di Claude `harness/refresh-graphs.sh` confronta il
+codice col grafo e, se e' cambiato, aggiorna Graphify in background e sotto
+lucchetto, anche prima del commit. Modifiche ravvicinate fanno un solo
+aggiornamento. code-review-graph segue solo i commit. Se un aggiornamento
+fallisce non si ripete finche' il codice resta uguale: `harness/run doctor` dice
+perche', `harness/refresh-graphs.sh` riprova. Dopo un PASS `harness/run verify`
+aspetta il grafo. Se `graphify` avvisa che e' indietro, per esempio per file
+cambiati fuori da Claude:
 
 ```bash
 graphify extract . --code-only

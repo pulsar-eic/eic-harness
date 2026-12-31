@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { recordFound, reviewItems } from './errors.mjs';
+
 export const RECOVERED_LOG = 'codex-review-recovered.log';
 
 export const reviewArgs = (base) => ['review', '--base', base];
@@ -65,8 +67,15 @@ function main(argv) {
       console.error(`harness:review: copia del commit fallita: ${`${checkout.stderr}`.trim().split('\n').at(-1)}`);
       return 2;
     }
-    const run = spawnSync(codex, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'] });
+    const run = spawnSync(codex, args, { cwd, encoding: 'utf8', maxBuffer: 32 << 20, stdio: ['ignore', 'pipe', 'inherit'] });
+    process.stdout.write(run.stdout ?? '');
     exit = run.error ? 127 : run.status;
+    if (exit === 0) {
+      // Paths of the temporary copy say nothing once it is gone.
+      const text = [realpathSync(cwd), cwd].reduce((all, dir) => all.replaceAll(`${dir}/`, ''), run.stdout);
+      const ids = recordFound(root, reviewItems(text).map((item) => ({ source: 'codex', head, text: item })));
+      if (ids.length) console.log(`Rilievi salvati: ${ids.join(', ')}. Dopo la correzione: harness/run errors fix <id> <sha>`);
+    }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

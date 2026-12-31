@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { recordFixed, recordFound } from './errors.mjs';
 import { ticketOf } from './metrics.mjs';
 import { passedTickets, VERIFIER_LOG } from './verified.mjs';
 
@@ -18,7 +19,7 @@ export function reviewScope(cwd) {
   const head = git('rev-parse', 'HEAD');
   const branch = git('branch', '--show-current') || 'detached';
   const file = path.join(git('rev-parse', '--absolute-git-dir'), 'codex-findings.jsonl');
-  return { git, head, branch, file };
+  return { cwd, git, head, branch, file };
 }
 
 function pending({ file, branch }) {
@@ -70,7 +71,11 @@ export function recordBlock(scope, reason, thread) {
     thread,
   }));
   const fresh = events.filter((e) => !open.has(e.id));
-  if (fresh.length) append(scope, fresh);
+  if (fresh.length) {
+    append(scope, fresh);
+    // This log goes away with the worktree: the defect itself stays with the project.
+    recordFound(scope.cwd, fresh.map(({ id, head, title, text }) => ({ id, head, source: 'codex', text: title ? `${text}\n(${title})` : text })));
+  }
   return events.map((e) => e.id);
 }
 
@@ -92,7 +97,9 @@ export function findingHint(cwd) {
   ].join('\n');
 }
 
-function resolve(cwd, id, sha) {
+export const isPending = (cwd, id) => pending(reviewScope(cwd)).has(id);
+
+export function resolve(cwd, id, sha) {
   const scope = reviewScope(cwd);
   const { git, head } = scope;
   const item = pending(scope).get(id);
@@ -118,6 +125,7 @@ function resolve(cwd, id, sha) {
   ])
     git('merge-base', '--is-ancestor', from, to);
   append(scope, [{ kind: 'resolved', id, fix, ticket: ticket.key, pass }]);
+  recordFixed(cwd, [id], fix);
   console.log('Rilievo ' + id + ' collegato a ' + fix + ' e PASS ' + pass);
 }
 

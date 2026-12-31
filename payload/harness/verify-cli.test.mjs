@@ -72,6 +72,7 @@ for(const e of [
 ])console.log(JSON.stringify(e));
 `,
   );
+  write('harness/refresh-graphs.sh', '#!/bin/sh\necho "$*" >> .git/refresh-calls\necho rumore\n');
   cli('checkpoint', ['VERIFYING', 'T1']);
   const hook = (hook_event_name, source) => JSON.stringify({ cwd, hook_event_name, source });
   assert.match(cli('checkpoint', ['--hook'], hook('PreCompact', 'auto')), /VERIFYING T1/);
@@ -79,7 +80,9 @@ for(const e of [
     JSON.parse(cli('session-resume', [], hook('SessionStart', 'compact'))).hookSpecificOutput
       .additionalContext;
   assert.match(resume(), /superato: T1/);
-  cli('verify', ['demo', 'T1', '--deep-audit']);
+  const shown = cli('verify', ['demo', 'T1', '--deep-audit']);
+  assert.equal(readFileSync(path.join(cwd, '.git/refresh-calls'), 'utf8'), '--wait\n', 'a green ticket waits for the graph');
+  assert.equal(JSON.parse(shown.split('\n').at(-1)).verdict, 'PASS');
   const receipt = JSON.parse(readFileSync(path.join(cwd, '.git/harness-verifier.log'), 'utf8'));
   assert.equal(receipt.verdict, 'PASS');
   assert.deepEqual(
@@ -108,10 +111,25 @@ for(const e of [
   close(ids[0], fix);
   assert.doesNotMatch(resume(), /service.ts:243 squadra/);
   assert.match(resume(), /resolver.ts:242 quantità/);
-  close(ids[1], fix);
+  assert.match(cli('errors', ['fix', ids[1], fix]), /collegato a/);
+  const { readErrors } = await import('./errors.mjs');
+  assert.deepEqual(readErrors(cwd).map((item) => item.fix), [fix, fix]);
   assert.match(resume(), /Candidato T2/);
   const { verify } = await import('./verify.mjs');
   const args = ['demo', 'T1', '--deep-audit'];
+  const refusal = () => [
+    { type: 'assistant', message: { model: 'claude-opus-fixture', content: [] } },
+    { type: 'result', subtype: 'success', is_error: false, result: 'FAIL T1 ' + fix + ' | harness/demo.test.mjs:1 perde una scrittura' },
+  ];
+  const calls = readFileSync(path.join(cwd, '.git/refresh-calls'), 'utf8');
+  assert.equal(verify(cwd, args, refusal).verdict, 'FAIL');
+  const defect = readErrors(cwd).at(-1);
+  assert.deepEqual([defect.source, defect.key, defect.fix], ['verifier', 'demo T1', undefined]);
+  assert.match(defect.text, /perde una scrittura/);
+  assert.equal(readFileSync(path.join(cwd, '.git/refresh-calls'), 'utf8'), calls);
+  assert.match(cli('next-ticket', ['demo']), /Errori già trovati in questi file \(1\)[\s\S]*perde una scrittura/);
+  cli('verify', args);
+  assert.equal(readErrors(cwd).at(-1).fix, fix, 'the next PASS closes it');
   const provider = (agent) => {
     if (agent === 'security-verifier') throw new Error('Claude sonnet non disponibile: ETIMEDOUT');
     return [

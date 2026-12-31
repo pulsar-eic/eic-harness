@@ -27,9 +27,9 @@ done < <(git -C "$root" status --porcelain -z --untracked-files=no)
 drift=0
 node "$root/harness/plan-drift.mjs" "$base" || drift=$?
 
-# The graph is refreshed after every commit, but asynchronously, and refresh-graphs.sh
+# The graph is refreshed after every commit, but asynchronously: wait for a refresh already running. refresh-graphs.sh
 # exits 0 even when it skips or fails: prove the graph is at HEAD.
-"$root/harness/refresh-graphs.sh" >/dev/null
+"$root/harness/refresh-graphs.sh" --wait >/dev/null
 head="$(git -C "$root" rev-parse HEAD)"
 stamp="$(tr -d '[:space:]' <"$root/.code-review-graph/harness-built-commit" 2>/dev/null || true)"
 if [[ "$stamp" != "$head" ]]; then

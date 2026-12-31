@@ -69,17 +69,37 @@ export function isTestCommand(command) {
     )
   );
 }
+// Only the lines a runner writes about its own result can turn a run down. A message the code under
+// test prints («Error: …») or a test called «shows 3 errors» once voided runs that were green.
+const COUNT = String.raw`\d+\s+(?:passed|failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed|xpassed|interrupted|warnings?|deselected|obsolete|total|tests?|suites?)`;
+const summaryLine = new RegExp(
+  String.raw`^=*\s*(?:(?:Tests?|Test Files|Test Suites|Suites|Snapshots|Errors|Type Errors|Summary|Result):?\s+)?${COUNT}(?:\s*[,|;]\s*${COUNT})*(?:\s*\([^()]*\))?(?:\s+in [\d.]+\s?m?s(?:\s*\([^()]*\))?)?\s*=*$`,
+  'i',
+);
+const badCount = /\b[1-9]\d*\s+(?:failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed|interrupted)\b/i;
 const negative =
-  /^(?:FAIL\b|not ok\b|Error:|No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9])|\b[1-9]\d*\s+(?:failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed)\b|\b0 (?:passed|tests?\b)|^(?:#|ℹ)\s+pass\s+0\b/i;
+  /^(?:FAIL\b|not ok\b|(?:Error: )?No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9])|\b0 (?:passed|tests?\b)|^(?:#|ℹ)\s+pass\s+0\b/i;
+const refuses = (line, index, lines) =>
+  negative.test(line) ||
+  (summaryLine.test(line) && badCount.test(line)) ||
+  // After its last count the runner speaks, not the code under test.
+  (/^Error:/i.test(line) && !lines.slice(index + 1).some((later) => summaryLine.test(later) || /^(?:#|ℹ) pass/.test(later)));
+const clean = (output) => stripVTControlCharacters(output).split(/\r?\n/).map((line) => line.trim());
+
+/** Why a run was turned down: the line that decided, without what could be somebody's data. */
+export function rejectedLine(output, command = '') {
+  const line = runnerOf(command, config.testRunners) ? null : clean(output).find(refuses);
+  return line
+    ? line.replace(/\S+@\S+/g, '[email]').replace(/\d{6,}/g, '[numero]').slice(0, 160)
+    : 'riepilogo assente, tagliato o incompleto';
+}
 const positive =
   /^(?:(?:#|ℹ)\s+pass\s+[1-9]\d*|(?:Tests:?\s+|=+\s*)?[1-9]\d* passed(?:, [1-9]\d* total|\s+\([^)]+\)| in [\d.]+s(?: =+)?)?)$/i;
 export function summaries(output, command = '') {
-  const lines = stripVTControlCharacters(output)
-    .split(/\r?\n/)
-    .map((line) => line.trim());
+  const lines = clean(output);
   const own = runnerOf(command, config.testRunners);
   if (own) return own.read(lines);
-  if (lines.some((line) => negative.test(line))) return [];
+  if (lines.some(refuses)) return [];
   return lines.filter((line) => {
     if (!positive.test(line)) return false;
     const counts = line.match(/^(?:Tests:?\s+)?(\d+) passed(?:, (\d+) total|\s+\((\d+)\))$/i);

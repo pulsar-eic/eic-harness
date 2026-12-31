@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Keeps both code graphs at HEAD after every commit, merge and branch checkout.
-# Graphify is the graph agents query. code-review-graph is kept current alongside it but is not a discovery tool: see HARNESS.md.
+# Keeps the code graphs current. Graphify, the graph agents query, follows every change of a code
+# file, committed or not. code-review-graph follows HEAD and is not a discovery tool: see HARNESS.md.
 #
 # Two entry points, because the Claude Code Bash sandbox kills background jobs when the
 # command returns: git hooks cover commits made outside Claude Code,
 # and a Claude Code PostToolUse hook, which runs outside the sandbox, covers Claude's own.
 #
-#   refresh-graphs.sh                 refresh now, under the lock
+#   refresh-graphs.sh                 refresh now, under the lock, even after a failure
+#   refresh-graphs.sh --auto          the same, without repeating what already failed on this code
+#   refresh-graphs.sh --wait          --auto, after a refresh already running, and say how it ended
 #   refresh-graphs.sh --git-hook      from post-commit/post-merge/post-checkout
-#   refresh-graphs.sh --claude-hook   from the PostToolUse hook, tool input on stdin
+#   refresh-graphs.sh --claude-hook   from the PostToolUse hook of Bash, Edit and Write, tool input on stdin
 #   refresh-graphs.sh --install-hooks write the three git hooks, and the pre-commit of commit-gate.mjs
 set -uo pipefail
 
@@ -40,6 +42,12 @@ readonly LOCK="${GIT_DIR_ABS}/graph-refresh.lock"
 readonly PENDING="${GIT_DIR_ABS}/graph-refresh.pending"
 readonly LOG="${GIT_COMMON}/graph-refresh.log"
 readonly BACKUP="${GIT_DIR_ABS}/graph-refresh.backup"
+# The code the graph was built from, and the code on which the last attempt failed.
+readonly STATE="${GIT_DIR_ABS}/graph-refresh.state"
+readonly FAILED_STATE="${GIT_DIR_ABS}/graph-refresh.failed-state"
+# Seconds without new changes before a background refresh: one for a burst of edits, not one each.
+readonly SETTLE="${HARNESS_GRAPH_SETTLE_SECONDS:-2}"
+AUTO=0
 
 log() {
 	printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"${LOG}"
@@ -73,9 +81,24 @@ failure_mark() {
 	printf '%s/graph-refresh.failed.%s' "${GIT_DIR_ABS}" "$1"
 }
 
+# "<nodes> <nodes of files that no longer exist>" of the graph in place.
 graph_nodes() {
-	node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).nodes.length)' \
-		"${REPO_ROOT}/graphify-out/graph.json" 2>/dev/null
+	node "${REPO_ROOT}/harness/graph-state.mjs" nodes "${REPO_ROOT}/graphify-out/graph.json" "${REPO_ROOT}" 2>/dev/null
+}
+
+code_state() {
+	node "${REPO_ROOT}/harness/graph-state.mjs" state "${REPO_ROOT}" 2>/dev/null
+}
+
+graph_is_current() {
+	local head="$1" state="$2"
+	[[ "$(graphify_built_commit)" == "${head}" ]] || return 1
+	[[ -z "${state}" || "$(cat "${STATE}" 2>/dev/null)" == "${state}" ]]
+}
+
+# The same code fails the same way: a refusal was once repeated 14 times, a minute and a half each.
+already_failed() {
+	[[ "${AUTO}" == 1 && -n "$1" && "$(cat "${FAILED_STATE}" 2>/dev/null)" == "$1" ]]
 }
 
 keeps_enough() {
@@ -129,7 +152,7 @@ restore_backup() {
 # The retry extracts again, from a checkout that may have changed since the refusal: judge the graph
 # it published, and put back the saved files together, or the manifest would vouch for a lost graph.
 accept_shrink() {
-	local old="$1" published
+	local old="$1" published vanished
 	drop_backup
 	if ! mkdir "${BACKUP}.partial" ||
 		! copy_files "${REPO_ROOT}/graphify-out" "${BACKUP}.partial" 2>>"${LOG}" ||
@@ -140,7 +163,8 @@ accept_shrink() {
 		return 1
 	fi
 	if run_extract --allow-dedup-shrink; then
-		published="$(graph_nodes)"
+		read -r published vanished < <(graph_nodes)
+		[[ -z "${published}" ]] || published=$((published - vanished))
 		if keeps_enough "${old}" "${published}"; then
 			drop_backup
 			return 0
@@ -152,14 +176,18 @@ accept_shrink() {
 }
 
 extract_graph() {
-	local output old new
+	local output old new total vanished
 	if run_extract; then
 		rm -f "$(failure_mark graphify)"
 		return 0
 	fi
 	read -r old new < <(sed -nE 's/.*would shrink the graph from ([0-9]+) nodes to ([0-9]+) nodes.*/\1 \2/p' <<<"${output}")
+	if [[ -n "${old}" ]]; then
+		read -r total vanished < <(graph_nodes)
+		old=$((old - ${vanished:-0}))
+	fi
 	if [[ -n "${old}" ]] && keeps_enough "${old}" "${new}"; then
-		log "graphify: dedup shrink ${old} -> ${new} within limits, retrying"
+		log "graphify: dedup shrink ${old} -> ${new} within limits (${vanished:-0} nodes of deleted files not counted), retrying"
 		if accept_shrink "${old}"; then
 			rm -f "$(failure_mark graphify)"
 			return 0
@@ -170,24 +198,40 @@ extract_graph() {
 }
 
 refresh_once() {
-	local head stamp=""
+	local head state stamp=""
 	head="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null)" || return 0
 
 	# Only into a graph of this worktree's own: through a symlinked graphify-out the extract
 	# would overwrite the main checkout's graph with this branch.
 	# An interrupted retry leaves its graph at HEAD: restore before trusting the stamp.
-	if { is_main_worktree || has_own_graph; } && restore_backup && [[ "$(graphify_built_commit)" != "${head}" ]]; then
-		log "graphify: extract --code-only at ${head:0:8}"
-		extract_graph || log "graphify: failed"
+	if { is_main_worktree || has_own_graph; } && restore_backup; then
+		# Read before the extract: what changes while it runs is still to be indexed.
+		state="$(code_state)" || state=""
+		if ! graph_is_current "${head}" "${state}" && ! already_failed "${state}"; then
+			log "graphify: extract --code-only at ${head:0:8}"
+			printf '%s\n' "${state}" >"${STATE}.next"
+			if extract_graph; then
+				# The wrapper compares files with the date of the graph, which an extract that
+				# finds nothing new leaves as it was.
+				[[ ! "${STATE}.next" -nt "${REPO_ROOT}/graphify-out/graph.json" ]] ||
+					touch -r "${STATE}.next" "${REPO_ROOT}/graphify-out/graph.json"
+				mv "${STATE}.next" "${STATE}"
+				rm -f "${FAILED_STATE}"
+			else
+				mv "${STATE}.next" "${FAILED_STATE}"
+				log "graphify: failed"
+			fi
+		fi
 	fi
 
 	is_main_worktree || has_own_crg || return 0
 	if [[ ! -x "${CRG}" ]]; then
-		log "code-review-graph: ${CRG} not installed, skipped"
+		[[ "${AUTO}" == 1 ]] || log "code-review-graph: ${CRG} not installed, skipped"
 		return 0
 	fi
 	[[ -f "${CRG_STAMP}" ]] && stamp="$(tr -d '[:space:]' <"${CRG_STAMP}")"
 	[[ "${stamp}" == "${head}" ]] && return 0
+	[[ "${AUTO}" == 1 ]] && grep -qsF "a ${head:0:8}" "$(failure_mark code-review-graph)" && return 0
 	local crg_args=(build)
 	if [[ -n "${stamp}" ]] && git -C "${REPO_ROOT}" cat-file -e "${stamp}^{commit}" 2>/dev/null; then
 		crg_args=(update --base "${stamp}" --skip-flows)
@@ -206,16 +250,26 @@ refresh_once() {
 # One refresh at a time. A trigger that finds the lock taken leaves a pending mark, and
 # the running refresh goes round once more: ten commits in a row cost at most two runs,
 # not ten concurrent rebuilds of the same graph.
+# $1: seconds to let a burst of changes settle. After a slow refresh the pause is as long as the
+# refresh, up to a minute, so that a very large project does not extract without a break.
 refresh_locked() {
+	local settle="${1:-0}" began
 	is_main_worktree || has_own_graph || has_own_crg || return 0
 	exec 9>"${LOCK}"
 	while :; do
 		if flock -n 9; then
+			((settle == 0)) || sleep "${settle}"
 			rm -f "${PENDING}"
 			if [[ -f "${LOG}" ]] && (($(wc -l <"${LOG}") > 400)); then
 				tail -n 200 "${LOG}" >"${LOG}.tmp" && mv "${LOG}.tmp" "${LOG}"
 			fi
+			began=${SECONDS}
 			refresh_once
+			if ((settle > 0)); then
+				settle=$((SECONDS - began))
+				((settle >= SETTLE)) || settle="${SETTLE}"
+				((settle <= 60)) || settle=60
+			fi
 			flock -u 9
 			[[ -e "${PENDING}" ]] || break
 		else
@@ -226,13 +280,41 @@ refresh_locked() {
 	done
 }
 
+# For whoever needs the graph now: a green ticket, the risk map.
+refresh_and_report() {
+	local head state
+	if ! is_main_worktree && ! has_own_graph && ! has_own_crg; then
+		echo "grafo: questo worktree usa quello del checkout principale"
+		return 0
+	fi
+	exec 9>"${LOCK}"
+	flock -w 900 9 || {
+		echo "grafo NON aggiornato: un altro aggiornamento è fermo da 15 minuti"
+		return 0
+	}
+	rm -f "${PENDING}"
+	refresh_once
+	flock -u 9
+	# A change made meanwhile found the lock taken and left its mark: nobody else will look at it.
+	[[ ! -e "${PENDING}" ]] || start
+	is_main_worktree || has_own_graph || return 0
+	head="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+	state="$(code_state)" || state=""
+	if graph_is_current "${head}" "${state}"; then
+		echo "grafo aggiornato a ${head:0:8}"
+	else
+		echo "grafo NON aggiornato a ${head:0:8}: $(cat "$(failure_mark graphify)" 2>/dev/null || echo 'il codice è cambiato durante l’aggiornamento')"
+	fi
+}
+
 start() {
 	[[ "${HARNESS_GRAPH_REFRESH:-1}" != "0" ]] || return 0
 	if [[ "${HARNESS_GRAPH_REFRESH_FOREGROUND:-0}" == "1" ]]; then
+		AUTO=1
 		refresh_locked
 	else
 		# macOS ships nohup but no setsid executable. Keep launch errors visible.
-		nohup "${SELF}" </dev/null >>"${LOG}" 2>&1 &
+		nohup nice -n 10 "${SELF}" --auto "${SETTLE}" </dev/null >>"${LOG}" 2>&1 &
 	fi
 }
 
@@ -296,23 +378,33 @@ case "${1:-}" in
 --claude-hook)
 	input="$(cat)"
 	# The hook runs from CLAUDE_PROJECT_DIR, which stays on the main checkout in a `claude -w`
-	# session: hand over to the copy of this script in the worktree the command ran in.
+	# session: hand over to the copy of this script in the worktree of the edited file, or of the
+	# directory the command ran in.
+	file="$(printf '%s' "${input}" | sed -nE 's/.*"file_path" *: *"([^"]*)".*/\1/p' | head -n 1)"
 	cwd="$(printf '%s' "${input}" | sed -nE 's/.*"cwd" *: *"([^"]*)".*/\1/p' | head -n 1)"
+	[[ "${file}" != /* ]] || cwd="$(dirname "${file}")"
 	top="$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null || true)"
 	if [[ -n "${top}" && "${top}" != "${REPO_ROOT}" && -x "${top}/harness/refresh-graphs.sh" ]]; then
 		printf '%s' "${input}" | "${top}/harness/refresh-graphs.sh" --claude-hook
 		exit 0
 	fi
-	# Only git commands that can move HEAD start a refresh; the rest return at once.
-	if printf '%s' "${input}" | grep -Eq '(^|[^[:alnum:]_-])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(commit|merge|checkout|switch|rebase|pull|cherry-pick|revert|reset|am)([^[:alnum:]_-]|$)'; then
-		start
-	fi
+	# Any command can rewrite a file, so none is excluded by its text: the refresh compares the code
+	# with the graph and ends at once when nothing changed.
+	start
+	;;
+--auto)
+	AUTO=1
+	refresh_locked "${2:-0}"
+	;;
+--wait)
+	AUTO=1
+	refresh_and_report
 	;;
 "")
 	refresh_locked
 	;;
 *)
-	echo "usage: refresh-graphs.sh [--git-hook | --claude-hook | --install-hooks]" >&2
+	echo "usage: refresh-graphs.sh [--auto | --wait | --git-hook | --claude-hook | --install-hooks]" >&2
 	exit 2
 	;;
 esac
