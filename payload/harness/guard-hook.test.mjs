@@ -1073,7 +1073,11 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
     for (const [file, content] of [
       ['eslint.config.js', 'a'.repeat(300_000)], ['eslint.config.js', 'a/'.repeat(150_000)], ['src/a.ts', 'postgres://a:'.repeat(50_000)], ['test/a.test.ts', 'x ? describe : describe.skip;'.repeat(20_000)], ['test/a.test.ts', 'x ? describe : describe.skip;\n'.repeat(20_000)],
       ['test/a.test.ts', 'it.skip('.repeat(50_000)], ['test/a.test.ts', "it('a', {".repeat(50_000)], ['test/a_test.go', '\tt.Skip("x")\n'.repeat(20_000)], ['tests/test_a.py', 'pytest.mark.skipif('.repeat(30_000)], ['package.json', 'npm test || true '.repeat(20_000)],
-    ]) assert.equal(answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } }).status, 0, `${file}: ${content.slice(0, 20)}`);
+    ]) {
+      const from = Date.now();
+      const { status, signal, error, stderr } = answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } });
+      assert.equal(status, 0, `${file}: ${content.slice(0, 20).trim()} (${signal ?? status}, ${error?.code ?? 'no error'}, ${Date.now() - from} ms) ${stderr.slice(0, 300)}`);
+    }
     for (const command of ['docker run ' + 'down '.repeat(20_000), 'aws s3 ' + 'cp '.repeat(50_000), "sed -i '" + 's/a'.repeat(50_000) + "' f"]) assert.equal(answer({ tool_name: 'Bash', tool_input: { command } }).status, 0, command.slice(0, 20));
   } finally {
     rmSync(project, { recursive: true, force: true });
