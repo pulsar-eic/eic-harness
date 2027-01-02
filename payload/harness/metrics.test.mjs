@@ -8,16 +8,20 @@ import { fileURLToPath } from 'node:url';
 
 import {
   absentReviews,
+  afterPass,
+  causeOf,
   collect,
   guardBlocks,
   measure,
   parseLog,
+  parseReceipts,
   parseRules,
   planHealth,
   report,
   ruleFirings,
   ticketOf,
   ticketStats,
+  verdictShare,
 } from './metrics.mjs';
 
 const log = (rows) => rows.map((row) => row.join('\x1f')).join('\n');
@@ -235,4 +239,72 @@ test('where a shallow clone was cut nothing was added', (t) => {
   assert.equal(data.mapAddedAt('login'), null);
   assert.deepEqual(data.mapCommits('login'), []);
   assert.ok(collect(root, 14).mapAddedAt('login'));
+});
+
+const receipt = (key, head, verdict, checks = []) => JSON.stringify({ ts: '2026-10-05T00:00:00Z', head, key, verdict, line: '', evidence: { checks } });
+
+test('a fix after the first PASS is a remedy of the review or a defect found later', () => {
+  const history = parseLog(log([
+    ['c5', '2026-10-06T00:00:00Z', 'fix(api): terzo (s T1)'],
+    ['c4', '2026-10-05T12:00:00Z', 'fix(api): rimedio (s T1)'],
+    ['c3', '2026-10-05T11:00:00Z', 'fix(api): rimedio (s T2)'],
+    ['c2', '2026-10-05T10:00:00Z', 'feat(api): due (s T2)'],
+    ['c1', '2026-10-05T09:00:00Z', 'feat(api): uno (s T1)'],
+  ]));
+  const receipts = parseReceipts([receipt('s T1', 'c1', 'PASS'), 'rotta', receipt('s T2', 'c2', 'PASS'), receipt('s T1', 'c5', 'PASS')].join('\n'));
+  // T1 has both: a ticket counts once, for the worse of the two.
+  assert.deepEqual(afterPass({ history, receipts, reviewFixes: new Set(['c3', 'c4']), sinceMs: 0 }), { passed: 2, review: 1, later: 1 });
+});
+
+test('a fix before the first PASS, or a PASS on a commit that is gone, is not counted', () => {
+  const history = parseLog(log([['c2', '2026-10-05T10:00:00Z', 'fix(api): due (s T1)'], ['c1', '2026-10-05T09:00:00Z', 'feat(api): uno (s T1)']]));
+  const count = (...lines) => afterPass({ history, receipts: parseReceipts(lines.join('\n')), reviewFixes: new Set(), sinceMs: 0 });
+  assert.deepEqual(count(receipt('s T1', 'c2', 'PASS')), { passed: 1, review: 0, later: 0 });
+  assert.deepEqual(count(receipt('s T1', 'zz', 'PASS')), { passed: 0, review: 0, later: 0 });
+  assert.deepEqual(count(receipt('s T1', 'c1', 'FAIL')), { passed: 0, review: 0, later: 0 });
+});
+
+test('verdicts without a result are grouped by the rule that stopped them', () => {
+  const stopped = (reason) => [{ agent: 'security-reviewer', verdict: 'PASS' }, { agent: 'verifier', verdict: 'NOT CHECKED', reason }];
+  const receipts = parseReceipts([
+    receipt('s T1', 'a', 'NOT CHECKED', stopped('Prova fallita: npm test: x')),
+    receipt('s T2', 'b', 'NOT CHECKED', stopped('Prova fallita: npm run a: y')),
+    receipt('s T4', 'd', 'NOT CHECKED'),
+    receipt('s T3', 'c', 'PASS'),
+  ].join('\n'));
+  assert.deepEqual(verdictShare(receipts, 0), { total: 4, notChecked: 3, reasons: [['Prova fallita', 2], ['senza motivo', 1]] });
+  assert.deepEqual(verdictShare(receipts, Date.parse('2026-10-06T00:00:00Z')), { total: 0, notChecked: 0, reasons: [] });
+});
+
+test('the cause is one of the five words, on its own line', () => {
+  assert.equal(causeOf('Rischio: x\nCausa: Numeri\n'), 'numeri');
+  assert.equal(causeOf('Causa: accessi, la ricerca'), 'accessi');
+  assert.equal(causeOf('Causa: boh'), null);
+  assert.equal(causeOf('la causa: numeri'), null);
+});
+
+test('without receipts the new numbers are a dash, not zero per cent', () => {
+  const text = report({ commits: [], sinceIso: '2026-09-03T00:00:00Z', mapAddedAt: () => null, absent: 0, blocks: { total: 0, reasons: [] } });
+  assert.match(text, /^Corretti dopo il PASS: -$/m);
+  assert.match(text, /^Verifiche senza esito: -$/m);
+  assert.match(text, /^Cause dei fix: -$/m);
+});
+
+test('the numbers after the PASS come from the log, the receipts and the errors of the repository', (t) => {
+  const { root, git, commit } = repo(t);
+  commit(5, 'feat: uno (s T1)');
+  const first = git(['rev-parse', 'HEAD']).trim();
+  commit(4, 'feat: due (s T2)');
+  const second = git(['rev-parse', 'HEAD']).trim();
+  commit(3, 'fix: rimedio (s T2)\n\nRischio: x\nCausa: accessi');
+  const remedy = git(['rev-parse', '--short', 'HEAD']).trim();
+  commit(2, 'fix: dopo (s T1)');
+  commit(1, 'fix: senza ticket\n\nCausa: numeri');
+  const line = (key, head, verdict, checks) => JSON.stringify({ ts: new Date().toISOString(), head, key, verdict, evidence: { checks } });
+  writeFileSync(path.join(root, '.git/harness-verifier.log'), [line('s T1', first, 'PASS'), line('s T2', second, 'PASS'), line('s T2', second, 'NOT CHECKED', [{ verdict: 'NOT CHECKED', reason: 'Prova fallita: x' }])].join('\n'));
+  writeFileSync(path.join(root, '.git/harness-errors.jsonl'), `${JSON.stringify({ kind: 'found', id: 'a', source: 'codex', text: 'x' })}\n${JSON.stringify({ kind: 'fixed', id: 'a', fix: remedy })}\n${JSON.stringify({ kind: 'found', id: 'b', source: 'codex', text: 'y' })}\n${JSON.stringify({ kind: 'fixed', id: 'b', fix: 'sparito' })}\n`);
+  const text = report(collect(root, 14));
+  assert.match(text, /^Corretti dopo il PASS: 1\/2 \(50%\) · altri 1 solo per la review$/m);
+  assert.match(text, /^Verifiche senza esito: 1\/3 \(33%\)\n  1 Prova fallita$/m);
+  assert.match(text, /^Cause dei fix: accessi 1 · senza causa 1$/m);
 });
