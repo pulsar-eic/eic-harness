@@ -98,31 +98,10 @@
   "extras": {
     "spacing": {
       ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
-    },
-    "ui-states": {
-      ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
     }
   },
   "unavailable": [],
   "skills": [
-    {
-      "name": "a11y-debugging",
-      "repo": "ChromeDevTools/chrome-devtools-mcp",
-      "ref": "a14ac44b81cbfbdd98be13913bcfa86859a15a2c",
-      "path": "skills/a11y-debugging",
-      "runtimes": [
-        "codex"
-      ]
-    },
-    {
-      "name": "caliper",
-      "repo": "oyerindedaniel/caliper",
-      "ref": "c01d080057be292dd12f6dbca311deb715d6a00a",
-      "path": "skills/caliper",
-      "runtimes": [
-        "codex"
-      ]
-    },
     {
       "name": "caveman",
       "repo": "JuliusBrussee/caveman",
@@ -134,30 +113,12 @@
       ]
     },
     {
-      "name": "chrome-devtools",
-      "repo": "ChromeDevTools/chrome-devtools-mcp",
-      "ref": "a14ac44b81cbfbdd98be13913bcfa86859a15a2c",
-      "path": "skills/chrome-devtools",
-      "runtimes": [
-        "codex"
-      ]
-    },
-    {
       "name": "domain-modeling",
       "repo": "mattpocock/skills",
       "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
       "path": "skills/engineering/domain-modeling",
       "runtimes": [
         "codex",
-        "claude"
-      ]
-    },
-    {
-      "name": "frontend-ui-engineering",
-      "repo": "addyosmani/agent-skills",
-      "ref": "57d90c8b288b6d87787e6451f24af6e095ef4488",
-      "path": "skills/frontend-ui-engineering",
-      "runtimes": [
         "claude"
       ]
     },
@@ -241,18 +202,6 @@
       ]
     },
     {
-      "name": "ui-states",
-      "repo": "prabinpebam/design-library",
-      "ref": "418be47b04ae7f24bd45f7e22941c3b13887c4fa",
-      "path": ".github/skills/ui-states",
-      "runtimes": [
-        "codex"
-      ],
-      "extra": {
-        ".github/skills/craft/references/usability-heuristics.md": "references/usability-heuristics.md"
-      }
-    },
-    {
       "name": "wayfinder",
       "repo": "mattpocock/skills",
       "ref": "349eb107553f051004ac8fb48323ba4e0e804193",
@@ -262,5 +211,15 @@
         "claude"
       ]
     }
-  ]
+  ],
+  "look": {
+    "playwright-core": {
+      "version": "1.66.1",
+      "sha256": "278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743"
+    },
+    "axe-core": {
+      "version": "4.14.1",
+      "sha256": "e6b0ce02b84d892e2e33e403485e7f3d6c29e2be6df65daf44d89ba564139745"
+    }
+  }
 }

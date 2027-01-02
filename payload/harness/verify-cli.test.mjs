@@ -182,7 +182,7 @@ test('a ticket is verified by the same commits and types that call it done', (t)
   const write = (name, body) => writeFileSync(path.join(cwd, name), body);
   git('init', '-qb', 'wt/demo');
   mkdirSync(path.join(cwd, 'docs/slices/demo'), { recursive: true });
-  for (const [name, body] of Object.entries({ TICKETS: '## T-1 — uno\nTipo: web, dati\n\n## T2 — due\nTipo: web', FILES: 'a.md', EXIT: 'x', MAP: 'x' })) write(`docs/slices/demo/${name}.md`, body);
+  for (const [name, body] of Object.entries({ TICKETS: '## T-1 — uno\nTipo: web, dati\n\n## T2 — due\nTipo: web', FILES: 'a.md', EXIT: 'Senza foto T1: cambia solo un documento\nSenza foto T2: cambia solo un documento', MAP: 'x' })) write(`docs/slices/demo/${name}.md`, body);
   git('add', '-A');
   git('commit', '-qm', 'plan');
   const commit = (file, subject) => {

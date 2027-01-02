@@ -18,9 +18,9 @@ Non modificare `AGENTS.md`, `CLAUDE.md`, skill o `harness/` durante un task di p
 - Una libreria o un comando si usa dalla documentazione corrente (Context7), non a memoria.
 
 ### Ordine di partenza
-- Se il compito corrisponde a una skill di progetto (`avvia-progetto`, `implementa`, `project-design-system`, `ui-audit`, ...) caricala per prima con lo strumento Skill; su «implementa», «avvia implementazione», «wayfinder N» o «slice <slug>» e' `implementa`.
+- Se il compito corrisponde a una skill di progetto (`avvia-progetto`, `implementa`, `interfaccia`, ...) caricala per prima con lo strumento Skill; su «implementa», «avvia implementazione», «wayfinder N» o «slice <slug>» e' `implementa`.
 - Poi la memoria (Engram: salva decisioni, bug, convenzioni e path, mai il transcript), poi il grafo, poi grep e lettura.
-- Una richiesta di modifica a parole che non dice cosa toccare («questa sezione non va», «non mi piace com'e' fatta») carica per prima `inquadra` con lo strumento Skill: triage, poi `intent.md` breve approvato dall'utente; per una modifica piccola e precisa niente brief.
+- Una richiesta di modifica a parole che non dice cosa toccare («questa sezione non va», «non mi piace com'e' fatta») carica per prima `inquadra` con lo strumento Skill (`interfaccia` se riguarda come si vede o si usa una schermata): triage, poi `intent.md` breve approvato dall'utente; per una modifica piccola e precisa niente brief.
 
 ### Discovery
 - La richiesta non nomina un file o una funzione: prima di leggere codice `harness/run locate "<2-4 termini del codice, di solito inglesi> <parole dell'utente>"`: «ordina le cartelle» → `sort folder ordina cartelle`. Le due lingue insieme trovano di più. Conferma il punto con `graphify explain`, di' all'utente in una frase da dove parti e comincia lì. Se i risultati non c'entrano, un secondo tentativo con un sinonimo, poi grep.

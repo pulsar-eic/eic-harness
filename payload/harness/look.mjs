@@ -1,0 +1,577 @@
+#!/usr/bin/env node
+// harness/run look <address>...: photographs the pages of the running application and measures them,
+// on a phone and on a desktop. It judges only what a number can decide; the photos are for the eyes.
+//
+//   harness/run look http://localhost:3000/orders --name prima
+//   harness/run look http://localhost:3000/orders --name dopo --against prima --ticket "ordini T1"
+//   harness/run look http://localhost:3000/ --login passi.json --journey viaggio.json
+//   harness/run look http://localhost:3000/ --journey giro.json --read-only   whoever explores cannot write, whatever they press
+//   harness/run look --photos schermo.png --ticket "app T2"      a simulator: photos, no measures
+//   harness/run look --blind prima dopo                         two versions for a judge, in an order nobody chose
+//   harness/run look --unblind <folder>                         which was which, after the judgement
+//
+// Photos and report stay in .harness-look/<name>/, outside Git; one line for each run goes to
+// harness-look.jsonl in the common Git directory, where verify looks for the proof of a ticket.
+import { execFileSync } from 'node:child_process';
+import { createHash, randomInt } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { appendRecord } from './errors.mjs';
+import { FOLDER, LOOK_LOG, workingTree } from './look-evidence.mjs';
+import { focusState, measureLook, measurePage, measureShape, openingTime, watchReaction } from './look-page.mjs';
+import { stress } from './look-stress.mjs';
+
+export const RULES_FILE = 'docs/ux/regole.json';
+const WIDTHS = [360, 1440];
+const TALLEST = 6000;
+// A taller photo is shrunk by whoever opens it, until its words cannot be read.
+const PIECE = 1400;
+const limitPause = () => Number(process.env.HARNESS_LOOK_PAUSE ?? 21_000);
+const MAX_STOPS = 80;
+const SLOW_MS = 400;
+const SLOW_OPENING_MS = 2500;
+const VALUED = ['--name', '--ticket', '--against', '--login', '--journey', '--widths', '--agreed'];
+const USAGE = 'Uso: harness/run look <indirizzo o file.html>... [--name <nome>] [--against <nome>] [--ticket "<slug> <Tn>"] [--login <passi.json>] [--journey <passi.json>] [--read-only] [--widths 360,1440] [--dark] [--stress] [--agreed "<parte tolta d’accordo con l’utente>"] [--remote] | --photos <immagine>... --ticket "<slug> <Tn>" | --blind <nome> <nome> | --unblind <cartella>';
+
+export function parseArgs(args) {
+  const options = { pages: [], widths: WIDTHS, agreed: [], name: null };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) options.pages.push(arg);
+    else if (['--dark', '--remote', '--photos', '--stress'].includes(arg)) options[arg.slice(2)] = true;
+    else if (arg === '--read-only') options.readOnly = true;
+    else if (VALUED.includes(arg) && args[i + 1] !== undefined) {
+      const value = args[(i += 1)];
+      if (arg === '--agreed') options.agreed.push(value);
+      else options[arg.slice(2)] = arg === '--widths' ? value.split(',').map(Number) : value;
+    } else throw new Error(`${arg}: opzione sconosciuta o senza valore. ${USAGE}`);
+  }
+  options.name ??= options.against ? 'dopo' : options.stress ? 'limiti' : 'ultimo';
+  if (options.stress && (options.ticket || options.journey || options.photos)) throw new Error('--stress prova i limiti di una pagina: niente --ticket, --journey o --photos');
+  // It finds its own widths: this is where it starts.
+  if (options.stress) options.widths = [1440];
+  if (!options.pages.length) throw new Error(USAGE);
+  for (const name of [options.name, options.against]) if (name && !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name)) throw new Error('Il nome usa solo lettere minuscole, numeri e trattini');
+  if (options.name === options.against) throw new Error('--name e --against devono essere due nomi diversi');
+  if (!options.widths.every((width) => Number.isInteger(width) && width >= 240 && width <= 3840)) throw new Error('--widths: larghezze intere da 240 a 3840');
+  if (options.ticket && !/^[a-z0-9][a-z0-9-]* T\d+[a-z]?$/.test(options.ticket)) throw new Error('--ticket "<slug> <Tn>"');
+  return options;
+}
+
+/** A journey writes and presses: only against an application of this machine, with test data. */
+export function address(text, { remote = false, acts = false } = {}) {
+  const url = /^[a-z]+:\/\//i.test(text) ? new URL(text) : pathToFileURL(realpathSync(text));
+  if (!['http:', 'https:', 'file:'].includes(url.protocol)) throw new Error(`${text}: indirizzo non ammesso`);
+  const local = url.protocol === 'file:' || /^(?:localhost|127(?:\.\d+){3}|\[::1\]|.+\.localhost)$/.test(url.hostname);
+  if (!local && acts) throw new Error(`${url.host}: percorsi e accessi si provano solo su un'applicazione di questo computer, con dati di prova`);
+  if (!local && !remote) throw new Error(`${url.host} non è su questo computer: aggiungi --remote solo se la pagina è pubblica e senza dati reali`);
+  return url;
+}
+
+const DOES = ['goto', 'click', 'fill', 'select', 'press', 'go', 'wait', 'photo'];
+/** What a person does outside the page: the back button, a reload, a lost connection. */
+const GO = {
+  back: (page) => page.goBack(),
+  reload: (page) => page.reload(),
+  offline: (page) => page.context().setOffline(true),
+  online: (page) => page.context().setOffline(false),
+};
+/** [{"goto":"/x"},{"fill":["#email","env:E2E_USER"]},{"click":"text=Salva"},{"wait":"text=Salvato"},{"photo":"salvato"}] */
+export function readSteps(file) {
+  const steps = JSON.parse(readFileSync(file, 'utf8'));
+  const text = (value) => typeof value === 'string' && value;
+  const ok = (step) => {
+    const [[does, value] = [], ...more] = Object.entries(step ?? {});
+    if (more.length || !DOES.includes(does)) return false;
+    if (does === 'go') return Object.hasOwn(GO, value);
+    if (does === 'fill' || does === 'select') return Array.isArray(value) && value.length === 2 && value.every((item) => typeof item === 'string');
+    return does === 'photo' ? /^[a-z0-9][a-z0-9-]{0,40}$/.test(value) : text(value);
+  };
+  if (!Array.isArray(steps) || !steps.length) throw new Error(`${file}: serve una lista di passi`);
+  const bad = steps.findIndex((step) => !ok(step));
+  if (bad >= 0) throw new Error(`${file}: passo ${bad + 1} non valido. Passi ammessi, uno per voce: ${DOES.join(', ')}`);
+  return steps;
+}
+
+/** What the user asked for this project, in a form a program can check. */
+export function readRules(root) {
+  const file = path.join(root, RULES_FILE);
+  if (!existsSync(file)) return [];
+  const rules = JSON.parse(readFileSync(file, 'utf8'));
+  const list = (value) => value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
+  const number = (value) => value === undefined || Number.isFinite(value);
+  const limits = ['is', 'not', 'min', 'max'];
+  const known = ['id', 'says', 'date', 'on', 'css', 'allow', ...limits];
+  const ok = (rule) =>
+    /^[a-z0-9][a-z0-9-]{0,40}$/.test(rule?.id ?? '') && [rule.says, rule.date, rule.on].every((value) => typeof value === 'string' && value.trim()) &&
+    Object.keys(rule).every((key) => known.includes(key)) && list(rule.is) && list(rule.not) && [rule.min, rule.max, rule.allow].every(number) &&
+    // A property without a limit, or a limit without a property, would check nothing.
+    Boolean(rule.css) === limits.some((key) => rule[key] !== undefined);
+  if (!Array.isArray(rules)) throw new Error(`${RULES_FILE}: serve una lista di regole`);
+  const bad = rules.findIndex((rule) => !ok(rule));
+  if (bad >= 0) throw new Error(`${RULES_FILE}: regola ${bad + 1} non valida. Servono id, says (le parole dell’utente), date, on (selettore); con css anche is, not, min o max`);
+  return rules;
+}
+
+const engineAt = (dir) => existsSync(path.join(dir, 'playwright-core/index.mjs')) && existsSync(path.join(dir, 'axe-core/axe.min.js'));
+/** The folder with playwright-core and axe-core: installed with the harness, never by the project. */
+export function engine(root) {
+  const main = path.dirname(path.resolve(root, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()));
+  return [process.env.HARNESS_LOOK_ENGINE, path.join(root, 'harness/.tools/look'), path.join(main, 'harness/.tools/look')].filter(Boolean).find(engineAt) ?? null;
+}
+
+export async function browserOf(chromium, more = {}) {
+  const own = process.env.HARNESS_BROWSER;
+  const tries = own ? [{ executablePath: own }] : [{ channel: 'chrome' }, { channel: 'chromium' }, { channel: 'msedge' }];
+  let last;
+  for (const options of tries) {
+    try {
+      return await chromium.launch({ ...options, ...more });
+    } catch (error) {
+      last = error;
+    }
+  }
+  throw new Error(`nessun browser utilizzabile: installa Google Chrome o indica il programma in HARNESS_BROWSER (${last.message.split('\n')[0]})`);
+}
+
+const same = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+
+async function settled(page) {
+  await page.waitForLoadState('load').catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+  await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
+  await page.waitForTimeout(250);
+}
+
+async function photograph(page, file) {
+  const size = page.viewportSize();
+  // An application that scrolls inside a panel: make room for all of it, then put things back.
+  const hidden = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('body *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight / 2).map((el) => el.scrollHeight - el.clientHeight)));
+  if (hidden) {
+    await page.setViewportSize({ width: size.width, height: Math.min(TALLEST, size.height + hidden) });
+    await page.waitForTimeout(150);
+  }
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.screenshot({ path: file, fullPage: true, animations: 'disabled', ...(height > TALLEST ? { clip: { x: 0, y: 0, width: size.width, height: TALLEST } } : {}) });
+  const pieces = [];
+  const seen = Math.min(height, TALLEST);
+  if (seen > PIECE * 1.2) {
+    for (let y = 0; y < seen; y += PIECE) {
+      const piece = file.replace(/\.png$/, `-pezzo-${pieces.length + 1}.png`);
+      await page.screenshot({ path: piece, fullPage: true, animations: 'disabled', clip: { x: 0, y, width: size.width, height: Math.min(PIECE, seen - y) } });
+      pieces.push(path.basename(piece));
+    }
+  }
+  if (hidden) await page.setViewportSize(size);
+  return { cut: height > TALLEST || size.height + hidden > TALLEST, pieces };
+}
+
+async function focusFindings(page) {
+  const found = [];
+  for (let i = 0; i < MAX_STOPS; i += 1) {
+    await page.keyboard.press('Tab');
+    const state = await page.evaluate(focusState).catch(() => null);
+    if (!state || state.again) break;
+    if (!state.shown) found.push({ level: 'errore', rule: 'focus-invisibile', law: 20, text: 'da tastiera non si vede dove sei', on: state.name });
+    if (state.covered) found.push({ level: 'attenzione', rule: 'focus-coperto', law: 20, text: 'il comando attivo è coperto da un altro elemento', on: state.name });
+  }
+  return found;
+}
+
+async function axeFindings(page, source) {
+  await page.evaluate(source);
+  const { violations, incomplete } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'], rules: { 'target-size': { enabled: false } } }));
+  const each = (list) => list.flatMap(({ id, help, impact, nodes }) => nodes.map((node) => ({ level: /critical|serious/.test(impact) ? 'errore' : 'attenzione', rule: `axe-${id}`, law: id === 'color-contrast' ? 10 : null, text: help, on: String(node.target) })));
+  const unsure = incomplete.find(({ id }) => id === 'color-contrast')?.nodes.length ?? 0;
+  return [
+    ...each(violations),
+    ...(unsure ? [{ level: 'nota', rule: 'contrasto-da-guardare', law: 10, text: `${unsure} testi con uno sfondo che il programma non sa leggere: il contrasto si giudica sulla foto`, on: 'pagina' }] : []),
+  ];
+}
+
+/** A GraphQL request that only reads, by its own text. */
+function graphqlRead(body) {
+  try {
+    return [JSON.parse(body)].flat().every(({ query }) => /^\s*(?:query\b|\{)/.test(query) && !/\b(?:mutation|subscription)\b/.test(query));
+  } catch {
+    return false;
+  }
+}
+
+/** What a press would send is stopped before it leaves. What the page already sent by itself, to renew the
+ * session for example, goes on only if it is the same request, body included: where every action has one
+ * address, the address alone says nothing. */
+async function holdWrites(context) {
+  const usual = new Set();
+  const addresses = new Set();
+  const held = [];
+  let acting = false;
+  await context.route('**/*', async (route) => {
+    const request = route.request();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return route.fallback();
+    const { origin, pathname } = new URL(request.url());
+    const body = request.postDataBuffer()?.toString('latin1') ?? null;
+    const same = `${request.method()} ${request.url()} ${body}`;
+    // A body the browser does not show (a file, for example) is never «the same».
+    const hidden = body === null && Boolean(request.headers()['content-type']);
+    if (!acting) {
+      addresses.add(origin + pathname);
+      if (!hidden) usual.add(same);
+    } else if (hidden || !(usual.has(same) || (addresses.has(origin + pathname) && graphqlRead(body)))) {
+      held.push({ level: 'nota', rule: 'scrittura-fermata', law: null, text: 'questa richiesta poteva scrivere: fermata da --read-only, l’errore che segue non è della pagina', on: `${request.method()} ${pathname}` });
+      return route.abort('blockedbyclient');
+    }
+    return route.fallback();
+  });
+  return { start: () => { acting = true; }, take: () => held.splice(0) };
+}
+
+async function act(page, step, base, notes) {
+  const [does, value] = Object.entries(step)[0];
+  const wait = { timeout: 10_000 };
+  if (does === 'goto') await page.goto(new URL(value, base).href);
+  else if (does === 'wait') await page.locator(value).first().waitFor(wait);
+  else if (does === 'go') {
+    await GO[value](page);
+    await settled(page);
+  } else if (does === 'select') await page.locator(value[0]).first().selectOption(value[1], wait);
+  else if (does === 'fill') {
+    const [target, text] = value;
+    const secret = /^env:(\w+)$/.exec(text)?.[1];
+    if (secret && process.env[secret] === undefined) throw new Error(`manca la variabile ${secret}`);
+    await page.locator(target).first().fill(secret ? process.env[secret] : text, wait);
+  } else {
+    const from = page.url();
+    await page.evaluate(watchReaction);
+    if (does === 'click') await page.locator(value).first().click(wait);
+    else await page.keyboard.press(value);
+    // A page that has been replaced has reacted: its watcher is gone with it.
+    await page.waitForFunction(() => !window.__lookReaction || window.__lookReaction.ms !== null, null, { timeout: 1500 }).catch(() => {});
+    const ms = await page.evaluate(() => window.__lookReaction?.ms ?? null).catch(() => null);
+    const moved = page.url() !== from || (await page.evaluate(() => !window.__lookReaction).catch(() => true));
+    if (ms === null && !moved) notes.push({ level: 'attenzione', rule: 'nessuna-reazione', law: 6, text: 'dopo la pressione non cambia nulla per 1,5 secondi', on: value });
+    else if (ms > SLOW_MS) notes.push({ level: 'attenzione', rule: 'reazione-lenta', law: 6, text: `la prima reazione arriva dopo ${ms} ms, meglio entro ${SLOW_MS}`, on: value });
+  }
+}
+
+const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const slug = (text) => text.toLowerCase().replace(/\.html?$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'inizio';
+
+async function shoot(root, options, dir) {
+  const acts = Boolean(options.login || options.journey);
+  const targets = options.pages.map((text) => address(text, { remote: options.remote, acts }));
+  const [login, journey] = [options.login, options.journey].map((file) => (file ? readSteps(file) : []));
+  const rules = readRules(root);
+  const home = engine(root);
+  if (!home) throw new Error('manca il motore delle foto: rilancia l’installazione dell’harness in questo progetto');
+  const { chromium } = await import(pathToFileURL(path.join(home, 'playwright-core/index.mjs')).href);
+  const axe = readFileSync(path.join(home, 'axe-core/axe.min.js'), 'utf8');
+  const browser = await browserOf(chromium);
+  // One login for all the widths: applications limit them, and many renew the session at every page.
+  let session;
+  const atWidth = async (width) => {
+    const touch = width < 800;
+    const pages = [];
+    const context = await browser.newContext({ viewport: { width, height: touch ? 800 : 900 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', bypassCSP: true, ...(options.readOnly ? { serviceWorkers: 'block' } : {}), ...(session ? { storageState: session } : {}), ...(options.dark ? { colorScheme: 'dark' } : {}) });
+    const writes = options.readOnly ? await holdWrites(context) : null;
+    const page = await context.newPage();
+    const broken = [];
+    page.on('pageerror', (error) => broken.push({ level: 'errore', rule: 'pagina-rotta', law: 20, text: `errore della pagina: ${error.message.split('\n')[0].slice(0, 160)}`, on: 'pagina' }));
+    let refused = false;
+    page.on('response', (response) => { refused ||= response.status() === 429; });
+    // An application that limits its requests sends to the login page: wait for it, then enter again.
+    const open = async (url) => {
+      const arrived = () => same(new URL(page.url()).pathname, url.pathname);
+      let response;
+      for (let tries = 0; ; tries += 1) {
+        refused = false;
+        response = await page.goto(url.href, { timeout: 30_000 });
+        await settled(page);
+        if (!refused || arrived() || tries === 3) break;
+        await page.waitForTimeout(limitPause());
+      }
+      return { response, arrived: arrived() };
+    };
+    const snap = async (label, at, found, more = {}) => {
+      const file = `${slug(label)}-${at}.png`;
+      const { cut, pieces } = await photograph(page, path.join(dir, file));
+      const entry = { page: label, width: at, photo: file, pieces, sha256: digest(path.join(dir, file)), parts: [], ...more, found: [...found, ...(cut ? [{ level: 'nota', rule: 'foto-tagliata', law: null, text: `pagina più alta di ${TALLEST}px: la foto si ferma lì`, on: 'pagina' }] : [])] };
+      pages.push(entry);
+      return entry;
+    };
+    const record = async (label, notes) => {
+      await settled(page);
+      const entry = await snap(label, width, []);
+      const { found, ...rest } = await page.evaluate(measurePage, { touch, rules });
+      const shape = await page.evaluate(measureShape);
+      const { looks, found: foreign } = await page.evaluate(measureLook);
+      Object.assign(entry, rest);
+      entry.found.unshift(...broken.splice(0), ...notes, ...(writes?.take() ?? []), ...found, ...shape, ...foreign, ...(await axeFindings(page, axe)));
+      return looks;
+    };
+    const steps = async (list, base, onPhoto) => {
+      const notes = [];
+      for (const [i, step] of list.entries()) {
+        if (step.photo) {
+          await onPhoto(step.photo, notes.splice(0));
+          continue;
+        }
+        await act(page, step, base, notes).catch(async (error) => {
+          const file = path.join(root, FOLDER, `fermo-${width}.png`);
+          const seen = await page.screenshot({ path: file, timeout: 5000 }).then(() => `. Dove si è fermato: ${file}`, () => '');
+          throw new Error(`passo ${i + 1} a ${width}px (${Object.keys(step)[0]}): ${error.message.split('\n')[0]}${seen}`);
+        });
+      }
+      return notes;
+    };
+    if (login.length) {
+      // A session kept only by the tab does not come along: then the steps are repeated.
+      if (!(await open(targets[0])).arrived || !session) await steps(login, targets[0], async () => {});
+      await settled(page);
+      broken.length = 0;
+    }
+    for (const url of targets) {
+      const label = url.protocol === 'file:' ? path.basename(url.pathname) : url.pathname;
+      if (options.stress) {
+        await stress({ page, url, label, open, snap, broken: () => broken.splice(0) });
+        continue;
+      }
+      const { response } = await open(url);
+      const notes = [];
+      if (response && response.status() >= 400) notes.push({ level: 'errore', rule: 'pagina-non-servita', law: 20, text: `il server risponde ${response.status()}`, on: 'pagina' });
+      const landed = new URL(page.url());
+      if (!same(landed.pathname, url.pathname)) notes.push({ level: 'errore', rule: 'altra-pagina', law: null, text: `chiesta ${url.pathname}, aperta ${landed.pathname}: forse serve --login`, on: 'pagina' });
+      const opening = await page.evaluate(openingTime).catch(() => null);
+      if (opening > SLOW_OPENING_MS) notes.push({ level: 'attenzione', rule: 'apertura-lenta', law: 6, text: `il contenuto principale si vede dopo ${opening} ms, meglio entro ${SLOW_OPENING_MS}`, on: 'pagina' });
+      const looks = await record(label, notes);
+      Object.assign(pages.at(-1), { opening, looks });
+      pages.at(-1).found.push(...(await focusFindings(page)));
+    }
+    if (journey.length) {
+      await open(targets[0]);
+      writes?.start();
+      const rest = await steps(journey, targets[0], record);
+      if (rest.length || !journey.at(-1).photo) await record('fine-percorso', rest);
+    }
+    if (login.length) session = await context.storageState();
+    await context.close();
+    return pages;
+  };
+  try {
+    // A journey writes: two widths at once on the same data would disturb each other.
+    if (!login.length && !journey.length) return (await Promise.all(options.widths.map(atWidth))).flat();
+    const pages = [];
+    for (const width of options.widths) pages.push(...(await atWidth(width)));
+    return pages;
+  } finally {
+    await browser.close();
+  }
+}
+
+// The numbers of a text change with the data: the same fault keeps its key.
+// A sweep moves the width of a fault with every correction: there the fault is the same at any width.
+const keyOf = ({ page, width, sweep }, item) => [page, sweep ? 'ogni' : width, item.rule, item.on.replace(/\d+/g, '#')].join('|');
+const errorsOf = (pages) => pages.flatMap((page) => page.found.filter(({ level }) => level === 'errore').map((item) => ({ ...item, page: page.page, width: page.width, key: keyOf(page, item) })));
+
+/** What a change brought: errors that were not there, errors gone, parts of the page that disappeared. */
+export function compare(before, after, agreed = []) {
+  const [old, now] = [errorsOf(before), errorsOf(after)];
+  const count = (list) => list.reduce((all, { key }) => all.set(key, (all.get(key) ?? 0) + 1), new Map());
+  const minus = (list, other) => {
+    const left = count(other);
+    return list.filter(({ key }) => !(left.get(key) > 0 && left.set(key, left.get(key) - 1)));
+  };
+  const lost = [];
+  const missing = [];
+  for (const page of before) {
+    const twin = after.find((item) => item.page === page.page && item.width === page.width);
+    if (!twin && page.sweep) continue;
+    if (!twin) missing.push(`${page.page} a ${page.width}px`);
+    else {
+      // Dates and amounts change by themselves: a part is the same when only its numbers differ.
+      const plain = (part) => part.replace(/\d+/g, '0');
+      const left = twin.parts.filter((part) => !page.parts.includes(part)).map(plain);
+      for (const part of page.parts) {
+        if (twin.parts.includes(part) || agreed.includes(part)) continue;
+        const at = left.indexOf(plain(part));
+        if (at >= 0) left.splice(at, 1);
+        else lost.push({ page: page.page, width: page.width, part });
+      }
+    }
+  }
+  const opening = after.flatMap(({ page, width, opening: ms }) => {
+    const was = before.find((item) => item.page === page && item.width === width)?.opening;
+    return Number.isFinite(was) && Number.isFinite(ms) ? [{ page, width, was, ms }] : [];
+  });
+  return { introduced: minus(now, old), solved: minus(old, now), lost, missing, opening };
+}
+
+/** The same thing with two looks on two pages: which value where. At least two pages photographed at one width. */
+export function coherence(pages) {
+  const seen = new Map();
+  for (const { page, width, looks } of pages) {
+    for (const [role, traits] of Object.entries(looks ?? {})) {
+      for (const [trait, value] of Object.entries(traits)) {
+        const key = `${role}|${trait}|${width}`;
+        const item = seen.get(key) ?? { role, trait, width, values: new Map() };
+        item.values.set(value, [...(item.values.get(value) ?? []), page]);
+        seen.set(key, item);
+      }
+    }
+  }
+  const merged = new Map();
+  for (const { role, trait, width, values } of seen.values()) {
+    if (values.size < 2) continue;
+    const list = [...values].sort((a, b) => b[1].length - a[1].length).map(([value, where]) => ({ value, pages: where }));
+    const key = `${role}|${trait}|${JSON.stringify(list)}`;
+    merged.set(key, { role, trait, widths: [...(merged.get(key)?.widths ?? []), width], values: list });
+  }
+  return [...merged.values()];
+}
+
+const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function sheet(report, base) {
+  const rows = report.pages.map((page) => {
+    const twin = base?.pages.find((item) => item.page === page.page && item.width === page.width);
+    const shot = (title, src) => `<figure><figcaption>${title}</figcaption><img src="${escape(src)}" alt="${escape(`${page.page} a ${page.width}px, ${title}`)}"></figure>`;
+    const list = page.found.map((item) => `<li><b>${item.level}</b> ${escape(item.text)} <i>${escape(item.on)}</i></li>`).join('');
+    return `<section><h2>${escape(page.page)} · ${page.width}px</h2><div>${twin ? shot('prima', `../${base.name}/${twin.photo}`) : ''}${shot(twin ? 'dopo' : 'oggi', page.photo)}</div><details><summary>${page.found.length} segnalazioni</summary><ul>${list}</ul></details></section>`;
+  });
+  return `<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(report.name)}</title><style>body{font:16px/1.5 system-ui;margin:24px;color:#1a1a1a;background:#f4f4f2}section{margin-bottom:48px}section>div{display:flex;gap:24px;align-items:flex-start;overflow-x:auto}figure{margin:0;flex:0 1 auto}img{max-width:100%;border:1px solid #bbb;background:#fff}figcaption{font-weight:600;margin-bottom:8px}</style><h1>Foto «${escape(report.name)}»</h1>${rows.join('')}</html>`;
+}
+
+const readReport = (root, name) => {
+  const file = path.join(root, FOLDER, name, 'report.json');
+  if (!existsSync(file)) throw new Error(`nessuna foto «${name}»: scattale con --name ${name}`);
+  return JSON.parse(readFileSync(file, 'utf8'));
+};
+
+export async function look(cwd, args, take = shoot) {
+  const options = parseArgs(args);
+  const git = (...argv) => execFileSync('git', argv, { cwd, encoding: 'utf8' }).trim();
+  const root = git('rev-parse', '--show-toplevel');
+  const base = options.against ? readReport(root, options.against) : null;
+  const dir = path.join(root, FOLDER, options.name);
+  // Photos replace the folder of their name: a draft or the steps somebody keeps there would go with it.
+  const there = existsSync(dir) ? readdirSync(dir) : [];
+  if (there.length && (!there.includes('report.json') || there.some((name) => !/^(?:index\.html|report\.json)$|\.(?:png|jpe?g|webp)$/i.test(name)))) throw new Error(`${path.join(FOLDER, options.name)} contiene file che non sono foto di look e andrebbero persi: scegli un altro --name`);
+  const at = workingTree(root);
+  const ready = `${dir}.nuovo`;
+  rmSync(ready, { recursive: true, force: true });
+  mkdirSync(ready, { recursive: true });
+  let pages;
+  try {
+    if (options.photos) {
+      pages = options.pages.map((file, i) => {
+        const type = path.extname(file).toLowerCase();
+        if (!['.png', '.jpg', '.jpeg', '.webp'].includes(type) || !statSync(file).isFile()) throw new Error(`${file}: serve un'immagine`);
+        const photo = `${i + 1}-${slug(path.basename(file, path.extname(file)))}${type}`;
+        copyFileSync(file, path.join(ready, photo));
+        return { page: path.basename(file), width: null, photo, sha256: digest(path.join(ready, photo)), parts: [], found: [] };
+      });
+    } else pages = await take(root, options, ready);
+    // The code changed while the photos were taken: they show neither version.
+    const now = workingTree(root);
+    if (now.head !== at.head || now.state !== at.state) throw new Error('il codice è cambiato durante le foto: ripetile');
+  } catch (error) {
+    rmSync(ready, { recursive: true, force: true });
+    throw error;
+  }
+  const report = { schema: 1, ts: new Date().toISOString(), name: options.name, ticket: options.ticket ?? null, head: at.head, clean: at.clean, measured: !options.photos, against: options.against ?? null, coherence: coherence(pages), pages };
+  writeFileSync(path.join(ready, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(path.join(ready, 'index.html'), sheet(report, base));
+  rmSync(dir, { recursive: true, force: true });
+  execFileSync('mv', [ready, dir]);
+  const change = base && compare(base.pages, pages, options.agreed);
+  const errors = errorsOf(pages);
+  appendRecord(path.join(path.resolve(root, git('rev-parse', '--git-common-dir')), LOOK_LOG), `${JSON.stringify({
+    ts: report.ts, name: report.name, key: report.ticket, head: at.head, clean: at.clean, measured: report.measured,
+    base: base && { head: base.head, clean: base.clean, measured: base.measured },
+    errors: errors.length, blocking: (change ? change.introduced : errors).length, lost: change ? change.lost.map(({ part }) => part) : [], missing: change?.missing ?? [], agreed: options.agreed,
+    photos: pages.map(({ page, width, photo, sha256 }) => ({ page, width, file: path.join(FOLDER, options.name, photo), sha256 })),
+  })}\n`);
+  return { report, change, errors, dir };
+}
+
+export function summary({ report, change, errors, dir }) {
+  const lines = [`Foto: ${path.join(dir, 'index.html')}`];
+  const sound = report.pages.filter(({ sweep, found }) => sweep && !found.length);
+  for (const name of new Set(sound.map(({ page }) => page))) lines.push(`\n${name}, nessun difetto che comincia a: ${sound.filter(({ page }) => page === name).map(({ width }) => `${width}px`).join(', ')} (foto da guardare)`);
+  for (const page of report.pages.filter((item) => !sound.includes(item))) {
+    const count = (level) => page.found.filter((item) => item.level === level).length;
+    lines.push(`\n${page.page}${page.width ? ` a ${page.width}px` : ''} — ${page.photo}: ${count('errore')} errori, ${count('attenzione')} da valutare`);
+    if (Number.isFinite(page.opening)) lines.push(`  aperta in ${page.opening} ms`);
+    if (page.pieces?.length) lines.push(`  da leggere a pezzi, dall’alto: ${page.pieces.join(', ')}`);
+    const grouped = new Map();
+    for (const item of page.found) {
+      const key = `${item.level}|${item.rule}`;
+      grouped.set(key, [...(grouped.get(key) ?? []), item]);
+    }
+    for (const items of [...grouped.values()].sort((a, b) => ['errore', 'attenzione', 'nota'].indexOf(a[0].level) - ['errore', 'attenzione', 'nota'].indexOf(b[0].level))) {
+      const [first] = items;
+      lines.push(`  ${first.level}${first.law ? ` (legge ${first.law})` : ''}: ${first.text} — ${items.slice(0, 3).map(({ on }) => on).join('; ')}${items.length > 3 ? ` e altri ${items.length - 3}` : ''}`);
+    }
+  }
+  if (report.coherence?.length) {
+    lines.push('\nStessa cosa, aspetto diverso fra le pagine (da valutare):');
+    for (const { role, trait, widths, values } of report.coherence) lines.push(`  ${role}, ${trait}${widths.length > 1 ? '' : ` a ${widths[0]}px`}: ${values.map(({ value, pages }) => `${value} in ${pages.join(', ')}`).join(' · ')}`);
+  }
+  if (change) {
+    lines.push(`\nRispetto a «${report.against}»: ${change.solved.length} errori risolti, ${change.introduced.length} nuovi`);
+    for (const item of change.introduced.slice(0, 10)) lines.push(`  nuovo: ${item.page} a ${item.width}px, ${item.text} — ${item.on}`);
+    for (const { page, width, was, ms } of change.opening) lines.push(`  apertura di ${page} a ${width}px: prima ${was} ms, ora ${ms} ms`);
+    if (change.lost.length) lines.push(`Non più sulla pagina (dillo all’utente, o ripeti con --agreed "<parte>"):\n${change.lost.slice(0, 30).map(({ page, width, part }) => `  ${page} a ${width}px: ${part}`).join('\n')}`);
+    if (change.missing.length) lines.push(`Non rifotografate: ${change.missing.join(', ')}`);
+  }
+  if (!report.clean) lines.push('\nCodice non ancora committato: queste foto non valgono come prova del ticket.');
+  const blocking = change ? change.introduced.length : errors.length;
+  const old = report.pages.flatMap(({ found }) => found).filter(({ level }) => level === 'errore').length;
+  lines.push(`\nlook: ${blocking ? `${blocking} errori${change ? ' nuovi' : ''} da correggere` : `${old ? `nessun errore nuovo, ${old} c’erano già` : 'nessun errore misurabile'}. Il resto si giudica guardando le foto`}`);
+  return { text: lines.join('\n'), code: blocking ? 1 : 0 };
+}
+
+const BLIND_LOG = 'harness-look-blind.jsonl';
+/** Two sets of photos as 1 and 2: the order is drawn here and written where the judge does not look. */
+export function blind(cwd, [a, b, ...rest], draw = () => randomInt(2)) {
+  if (!a || !b || a === b || rest.length) throw new Error('Uso: harness/run look --blind <nome> <nome>, due serie di foto già scattate');
+  const git = (...argv) => execFileSync('git', argv, { cwd, encoding: 'utf8' }).trim();
+  const root = git('rev-parse', '--show-toplevel');
+  const [one, two] = [a, b].map((name) => readReport(root, name));
+  const shots = (report) => report.pages.map(({ page, width }) => `${page} a ${width}px`).sort().join(', ');
+  // A page that only one of them shows would tell the judge which is which.
+  if (shots(one) !== shots(two)) throw new Error(`le due serie non mostrano le stesse pagine: ${shots(one)} / ${shots(two)}`);
+  const dir = mkdtempSync(path.join(root, FOLDER, 'cieca-'));
+  const order = draw() ? [two, one] : [one, two];
+  for (const [i, report] of order.entries()) {
+    mkdirSync(path.join(dir, String(i + 1)));
+    for (const { photo, pieces = [] } of report.pages) for (const file of [photo, ...pieces]) copyFileSync(path.join(root, FOLDER, report.name, file), path.join(dir, String(i + 1), file));
+  }
+  appendFileSync(path.resolve(root, git('rev-parse', '--git-common-dir'), BLIND_LOG), `${JSON.stringify({ dir: path.basename(dir), order: order.map(({ name }) => name) })}\n`);
+  return dir;
+}
+
+export function unblind(cwd, name) {
+  const file = path.resolve(cwd, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd, encoding: 'utf8' }).trim(), BLIND_LOG);
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  const found = lines.find(({ dir }) => dir === path.basename(name ?? ''));
+  if (!found) throw new Error(`nessun confronto «${name ?? ''}»`);
+  return found.order;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  try {
+    const [first, ...names] = process.argv.slice(2);
+    if (first === '--blind') console.log(`Per il giudice: ${blind(process.cwd(), names)}, cartelle 1 e 2. Dopo il giudizio: harness/run look --unblind <cartella>`);
+    else if (first === '--unblind') console.log(unblind(process.cwd(), names[0]).map((name, i) => `${i + 1} = ${name}`).join('\n'));
+    else {
+      const { text, code } = summary(await look(process.cwd(), process.argv.slice(2)));
+      console.log(text);
+      process.exitCode = code;
+    }
+  } catch (error) {
+    console.error(`look: ${error.message}`);
+    process.exitCode = 2;
+  }
+}

@@ -44,7 +44,7 @@ export function failureReason(command, text) {
 
 export function reviewKey(root, slug, ticket, head, evidence) {
   const hash = createHash('sha256').update(
-    JSON.stringify([root, slug, ticket, head, evidence.level, evidence.scopeHash, models]),
+    JSON.stringify([root, slug, ticket, head, evidence.level, evidence.scopeHash, evidence.look ?? null, models]),
   );
   for (const name of [
     ...[
@@ -62,6 +62,9 @@ export function reviewKey(root, slug, ticket, head, evidence) {
       'guard-hook',
       'models',
       'skill-route',
+      'look-evidence',
+      'ux-path',
+      'ux-laws',
     ].map((n) => 'harness/' + n + '.mjs'),
     ...['verifier', 'security-reviewer', 'security-verifier'].map(
       (n) => '.claude/agents/' + n + '.md',

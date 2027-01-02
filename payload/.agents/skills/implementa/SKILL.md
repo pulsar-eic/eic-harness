@@ -108,6 +108,8 @@ risposta va anche nel corpo del commit di codice come riga `Rischio: …`:
 - **regressione**: primo commit `test(...)` con il test rosso che riproduce il
   difetto, tag `(<slug> T1)`, e la prova che fallisce per il motivo atteso. Poi
   il `fix(...)` senza modificare quel test: `harness/run risk` lo controlla.
+- **riordino** (`Tipo: riordino`): primo commit `test(...)` con i risultati di oggi, verdi; poi `refactor(...)` senza toccare quei test:
+  `harness/run risk` lo controlla. Se i test c'erano già, nel corpo `Già fissati da: <file>`. Un risultato che sembra sbagliato resta com'è e diventa `harness/run work ask`.
 - **sostituzione**: nello stesso effort sparisce il modulo vecchio; nessuna
   implementazione parallela.
 - **estensione** / **nuovo**: slice verticale, pattern della zona.
@@ -122,10 +124,12 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 
 1. Graphify prima di leggere codice; implementa la slice; fai passare il comando
    del ticket e incolla l'output vero.
-2. UI: verifica su superficie vera (browser, build di produzione su una porta privata), screenshot,
-   confronto con il design system o con l'esistente, due o tre giri.
-3. Semplifica una volta; commit convenzionale con `(<slug> T1)` in fondo al
-   soggetto, solo i path del ticket (`git add -- <file nuovi>`, poi `git commit -F - -- <path>`).
+2. UI: `harness/run look <pagine> --name prima` prima di toccare il codice. Finito il codice, per ogni ticket: semplifica una volta;
+   commit convenzionale con `(<slug> T1)` in fondo al soggetto, solo i path del ticket (`git add -- <file nuovi>`, poi `git commit -F - -- <path>`).
+3. UI, dopo il commit: `harness/run look <pagine> --against prima --ticket "<slug> <Tn>"`. Un criterio `<nome>/P1` di `EXIT.md` si percorre con `--journey` e finisce
+   con `{"photo":"<nome>-p1"}`. Apri le foto, poi `interface-reviewer`, al massimo tre giri; salva la sua tabella delle venti leggi UX in
+   `docs/ux/leggi/<slug>-<Tn>.md` e committala (`docs: leggi UX (<slug> Tn)`). Dopo una correzione al codice ripeti le foto; il revisore riguarda le leggi toccate e aggiorna
+   prove e commit. Senza foto, senza un esito per ogni legge o con una violazione che fa danno il PASS non parte.
 4. `harness/run risk`: file fuori da `FILES.md`, test rosso toccato, funzioni
    senza test. Correggi o motiva.
 5. Esegui `harness/run verify <slug> <Tn>` sul commit. Aggiungi `--security`
@@ -152,4 +156,5 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 - Non pianificare durante l'implementazione: una decisione mancante si riapre in
   `MAP.md`.
 - Non allargare il diff oltre `FILES.md` senza aggiornarlo nello stesso commit.
-- Push, merge in `main` e deploy solo con il sì dell'utente (la guardia chiede).
+- Push, merge in `main` e deploy solo con il sì dell'utente (la guardia chiede). Prima del primo deploy per persone vere manca
+  `docs/project/LANCIO.md`: proponi il controllo di `inquadra`, guida `lancio.md`.

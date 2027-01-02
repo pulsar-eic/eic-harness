@@ -149,8 +149,8 @@ test('routes reference registered skills and local guides', () => {
   for (const skill of skills)
     assert.ok(Object.values(registry.groups).flat().includes(skill), skill);
   for (const guide of guides) assert.ok(doc.includes('### ' + guide + '\n'), guide);
-  assert.ok(skills.includes('project-design-system') && skills.includes('security-and-hardening'));
-  assert.ok(!route(['ui']).skills.includes('motion-craft'));
+  assert.ok(skills.includes('interfaccia') && skills.includes('security-and-hardening'));
+  assert.ok(route(['audit']).skills.includes('interfaccia'));
   assert.ok(!route(['ui', 'audit']).guides.includes('tdd'));
   assert.ok(route(['endpoint']).guides.includes('api'));
 });

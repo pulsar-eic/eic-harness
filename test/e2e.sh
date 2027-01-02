@@ -47,6 +47,14 @@ payload='{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m 
 CLAUDE_PROJECT_DIR="$project" node harness/guard-hook.mjs <<<"$payload" | grep -q '"permissionDecision":"deny"'
 echo "guardia attiva"
 
+# The photos: the engine is there without a package.json, and the command measures a real page.
+printf '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>a</title><main><h1>Prova</h1><p style="color:#fff;background:#fff">nascosto</p></main></html>' >"$work/pagina.html"
+[[ -e harness/.tools/look/playwright-core/index.mjs && -e harness/.tools/look/axe-core/axe.min.js ]]
+if harness/run look "$work/pagina.html" >"$work/look.log" 2>&1; then exit 1; fi
+grep -q 'testo dello stesso colore dello sfondo' "$work/look.log" || { cat "$work/look.log"; exit 1; }
+[[ -e .harness-look/ultimo/pagina-360.png && ! -e package.json && -z "$(git status --porcelain .harness-look)" ]]
+echo "pagina fotografata e misurata"
+
 # Empty: the first session is told to ask, and a verdict of "configured" needs real choices.
 start() { echo '{"source":"startup","cwd":"'"$project"'"}' | node harness/session-resume.mjs; }
 start | grep -q 'avvia-progetto'
@@ -68,7 +76,7 @@ node -e '
   const fs = require("fs"), c = JSON.parse(fs.readFileSync("harness.config.json"));
   fs.writeFileSync("harness.config.json", JSON.stringify({ ...c, profiles: ["api"] }));'
 harness/run instructions
-grep -q 'Tipo di progetto: API' CLAUDE.md && grep -q '"ui-audit": "off"' .claude/settings.local.json
+grep -q 'Tipo di progetto: API' CLAUDE.md && grep -q '"interfaccia": "off"' .claude/settings.local.json
 harness/run validate
 echo "profilo applicato"
 for name in CLAUDE.md AGENTS.md; do

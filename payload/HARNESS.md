@@ -19,7 +19,12 @@ costruisce, il design system, le lingue, la tecnologia e le regole da non violar
 | `harness.config.json` | scelte lette anche dalle guardie e dal verifier |
 | «Questo progetto» in `CLAUDE.md` e `AGENTS.md` | generata da `harness/run instructions`; l'avvio della sessione segnala quando non descrive più il progetto |
 | `docs/project/PROGETTO.md` | scopo, utenti, tecnologia, regole |
-| `DESIGN.md` e i token | design system, se lo crea l'harness (`project-design-system`); `node harness/design-check.mjs` ne misura i contrasti |
+| `DESIGN.md` e i token | design system, se lo crea l'harness (`interfaccia`), con la sezione «Gusto»: ciò che hai approvato, scartato e corretto; `node harness/design-check.mjs` misura i contrasti |
+| `docs/ux/<nome>.md` | un percorso approvato prima del codice, con i criteri `P1`, `P2`…: passano in `EXIT.md` come `<nome>/P1 (T2)` |
+| `docs/ux/studio/<nome>/` | che cosa hanno capito visitatore e analista, e le tue risposte: il disegno parte da lì |
+| `docs/ux/leggi/<slug>-<Tn>.md` | l'esito delle venti leggi della UX per quel ticket, con la prova di ciascuna |
+| `docs/ux/revisione-ux.md`, `docs/ux/revisione-ui.md` | l'ultima revisione di come funziona e di come si presenta: difetti con prova, e quali sono stati corretti |
+| `docs/ux/regole.json` | le tue correzioni che si possono misurare: `harness/run look` le controlla a ogni foto |
 
 Il profilo (`gestionale`, `app-mobile`, `sito`, `api`, `documenti-ai`, anche più di uno) decide i tipi di
 ticket, le prove richieste e le skill visibili: `harness/profiles.json`. Il tipo di un ticket decide chi lo
@@ -41,6 +46,21 @@ Ogni scelta si cambia dopo, su richiesta: «cambia il colore principale», «i t
 6. Ticket successivo, senza chiedere, finché il lavoro aperto (`harness/run work`) è finito.
 7. `harness/run intent <slug>`: un verifier separato rilegge `intent.md` e dice, punto per punto, che cosa è risolto.
 
+Una richiesta larga («voglio fare un'app», «è lenta», «il codice è un pasticcio») parte da una tabella, `strade.md` di `inquadra`: che cosa viene prima e quale numero lo
+dimostra. «Siamo pronti per andare online?» apre `lancio.md`: undici prove sull'insieme, con l'esito in `docs/project/LANCIO.md`.
+
+## La squadra delle schermate
+
+Per la prima pagina importante `interfaccia` chiama la squadra intera, in quest'ordine: `ux-visitor` la usa come la useresti tu; `ux-analyst` legge
+requisiti, codice e dati; la sessione ti fa poche domande e ti chiede gli esempi; `art-director` scrive l'idea; tre `ux-designer` disegnano senza vedersi e scegli tu; `frontend-engineer`
+costruisce e rifinisce; `interface-reviewer` dà un esito alle venti leggi e `art-director` confronta con gli esempi. Ognuno legge solo le sue fra le dieci guide di Wondel.ai in `.claude/ux/`. Procedura: `.claude/skills/interfaccia/references/squadra.md`.
+
+La pagina approvata è la campione (`docs/ux/campione.md`): da lì in poi entrano solo gli agenti che servono (`visual-designer`, `ux-writer`, `interaction-designer` sui difetti del loro mestiere), chi corregge non controlla la propria correzione, e ogni mestiere
+legge e aggiorna le sue lezioni in `docs/ux/lezioni.md`. Procedura: `staffetta.md`, accanto a `squadra.md`.
+
+Per controllare l'aspetto senza cambiarlo («controlla la UI») lavorano in due che non si parlano: la sessione misura, `ui-auditor` guarda solo le foto. Entra nel rapporto ciò che ha una regola,
+un fatto e una correzione sola. Le correzioni si fanno una causa alla volta, con le stesse foto prima e dopo. Procedure: `ui-controlla.md` e `ui-correggi.md`, accanto a `squadra.md`.
+
 ## Cosa parte da solo
 
 | Momento | Script in `harness/` | Effetto |
@@ -49,6 +69,8 @@ Ogni scelta si cambia dopo, su richiesta: «cambia il colore principale», «i t
 | Prima di Bash, Edit, Write, Agent | `guard-hook.mjs` | nega `--no-verify`, test spenti, migration gia' committate, credenziali e, con `tenantColumn`, tabelle senza isolamento, `rm -r` del progetto o della cartella personale; chiede conferma, anche in bypass, per push, deploy, pubblicazioni, comandi che perdono lavoro o dati (`danger.mjs`) e modifiche ai controlli dell'harness |
 | Prima di ogni commit | `commit-gate.mjs` | le stesse regole sul diff in stage, chiunque l'abbia scritto: credenziali, `.env`, test spenti, lint indebolito, migration in `main` |
 | Dopo Bash, Edit e Write | `refresh-graphs.sh` | se il codice è cambiato aggiorna Graphify in sottofondo, anche prima del commit; dopo un commit aggiorna anche il grafo di rischio |
+| Verifica di un ticket con una schermata | `look-evidence.mjs` | senza foto del commit, con errori misurati nuovi, con foto che il verifier non ha aperto, o senza la foto di un criterio di `docs/ux/` (`<nome>-p1`), il PASS non si dà. `Senza foto <Tn>: <motivo>` in `EXIT.md` per ciò che non si vede |
+| Verifica di un ticket con una schermata | `ux-laws.mjs` | il PASS non si dà se una delle venti leggi non ha esito o prova, se il codice è cambiato dopo il controllo, o se una violazione danneggia chi usa la pagina |
 | Ticket con PASS | `verify.mjs` | aspetta che il grafo sia al codice del ticket e lo dice |
 | Rilievo di Codex o FAIL del verifier | `errors.mjs` | salva l'errore; resta anche dopo la correzione e senza il worktree. Finché un errore corretto non ha una lezione, lo ricordano PASS, `resume` e `status` |
 | Messaggio dell'utente | `correction-hook.mjs` | riconosce una correzione e chiede una proposta di miglioramento a fine lavoro; non conserva il testo |
@@ -76,6 +98,8 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run errors lesson <id>` | che cosa insegna un errore corretto: quando può ripetersi, che cosa fare, quale prova lo dimostra, se vale solo qui o ovunque. `--none` se non insegna nulla, `--same <id>` se è già successo. `errors lessons` le elenca |
 | `harness/run commit-gate` | il controllo del pre-commit, da aggiungere al tuo se ne hai già uno |
 | `harness/run locate "<parole>"` | da dove partire quando la richiesta non nomina file o funzioni: file probabili, simboli, chi li usa, test |
+| `harness/run look <indirizzo>` | foto, misure e tempo di apertura delle pagine a 360 e 1440, in `.harness-look/`. `--against <foto di prima>` dice errori nuovi, errori risolti e parti sparite; `--ticket "<slug> <Tn>"` ne fa la prova del ticket; `--journey` e `--login` ripetono passi; `--read-only` ferma ciò che una pressione scriverebbe; `--stress` cerca dove la pagina cede: i due lati di ogni larghezza in cui cambia forma, nomi lunghi e importi grandi, attesa, vuoto ed errore; con più pagine dice dove la stessa cosa ha un aspetto diverso; `--blind <a> <b>` prepara due versioni per un giudice, in ordine tirato a sorte |
+| `harness/run scene <file.json>` | immagini 3D di oggetti semplici e di una stanza, con luce e ombre, fatte sul computer: `--out <cartella>`, `--quality draft` per provare. Solo con il livello «scena»; guida `scena-3d.md` |
 | `harness/run stack` | linguaggi, parti e comandi riconosciuti |
 | `harness/run instructions` | riscrive la sezione del progetto in `CLAUDE.md` e `AGENTS.md` |
 | `harness/run propose` | miglioramenti proposti: `list`, `show`, `try`, `approve`, `reject`, `rollback`, `stale`. `try <id>` esegue lo stesso compito con e senza la modifica, tre volte ciascuno, in copie usa e getta: consuma quota. Se migliora, ripete anche i casi delle modifiche già approvate: se ne rompe uno non si approva. Senza un miglioramento dimostrato resta il testo di prima |
@@ -85,6 +109,12 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 ## Limiti
 
 - `locate` dà il punto di partenza, non l'elenco dei file da cambiare; confronta parole, non significati: con i termini del codice trova molto di più.
+- `look` misura solo pagine web, con Chrome installato; per le app bastano le foto del simulatore (`--photos`). Non sa se l'applicazione aperta è davvero quella del commit, e non giudica il gusto. `--stress` allunga i dati già in pagina, non quelli veri, e prova attesa, vuoto ed errore solo se i dati arrivano dal browser: una pagina già pronta dal server si prova a mano.
+- Il tempo di apertura vale su questo computer e su questo server: serve a confrontare prima e dopo, non a dire quanto aspetta un cliente.
+- Il controllo prima del lancio è una guida, non un blocco: un deploy approvato parte anche senza.
+- L'esito delle venti leggi lo scrive un agente: il controllo vede che c'è, che ha una prova e che parla del codice giusto; che sia vero lo controlla a campione il verifier, e per ultimo tu.
+- Il permesso per `harness/run look` e `harness/run scene` vale solo mentre lavora `interfaccia`, squadra compresa: Claude ti chiede una volta se può aprire quella skill. Fuori da lì, e per un sito esterno (`--remote`), chiede ogni volta.
+- `--read-only` non vede le scritture via WebSocket, né una scrittura fatta con GET o già partita da sola all'apertura della pagina. Può fermare anche una ricerca: meglio una lettura in meno che un dato cambiato.
 - Le guardie leggono il testo del comando: valori calcolati a runtime e script Python o Node restano fuori. I file scritti così li ferma il controllo al commit; un `rm` o un deploy lanciato da uno script o via `ssh` no.
 - Deploy e pubblicazioni si riconoscono da un elenco di strumenti: uno che non c'è passa senza conferma.
 - Una chiave pubblica per natura (web Firebase, anon Supabase) si dichiara con `harness-allow-secret: <motivo>` sulla riga sopra.

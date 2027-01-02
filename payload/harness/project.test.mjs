@@ -89,6 +89,13 @@ test('design-check measures contrast and names what is missing, in both themes',
   assert.match(designProblems(css(noFocus)).join('\n'), /tema chiaro: manca --color-focus/);
   assert.match(designProblems(css(colors, `[data-theme="dark"] {\n${theme({ ...colors, bg: '#111111' })}\n}`)).join('\n'), /tema scuro: text su bg/);
   assert.match(designProblems(css(colors).replace(/@media[\s\S]*/, '')).join('\n'), /prefers-reduced-motion/);
+  // The word in a name, or a rule that changes nothing, is not a rule for reduced motion.
+  for (const fake of [':root { --prefers-reduced-motion-placeholder: 1; }', '@media (prefers-reduced-motion: reduce) { :root { --duration-fast: 120ms; } }', '@media (prefers-reduced-motion: no-preference) { :root { --duration-fast: 0.01ms; --duration-base: 0.01ms; } }'])
+    assert.match(designProblems(css(colors).replace(/@media[\s\S]*/, fake)).join('\n'), /non porta --duration-base/, fake);
+  assert.match(designProblems(`${css(colors)}.b { color: #fff; background: #fff }`).join('\n'), /\.b: testo e sfondo quasi uguali/);
+  assert.match(designProblems(`${css(colors)}.b { color: var(--color-on-primary); background-color: var(--color-bg) }`).join('\n'), /quasi uguali/);
+  assert.match(designProblems(`${css(colors)}.b { animation: gira 1s infinite }`).join('\n'), /animazione infinita/);
+  assert.deepEqual(designProblems(`${css(colors)}.b { color: var(--color-on-primary); background: var(--color-primary) }`), []);
   for (const first of ['@import "tailwindcss";', '@charset "utf-8";', '@layer base, components;']) assert.deepEqual(designProblems(`${first}\n${css(colors)}`), [], first);
   assert.deepEqual(designProblems('.x { color: red }'), ['nessun blocco :root con i token']);
 });

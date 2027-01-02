@@ -41,7 +41,7 @@ export function render(root, config = projectConfig(root)) {
   add(commands.length ? `Test e controlli: ${commands.map((command) => `\`${command}\``).join(', ')}.` : 'Nessun comando di test: il primo ticket che scrive codice lo introduce.');
   if (config.setupCommands.length) add(`Preparazione: ${config.setupCommands.map((command) => `\`${command}\``).join(', ')}.`);
   add(`Testi per gli utenti in ${config.userLanguage ?? 'lingua da decidere'}, codice e commenti in ${config.codeLanguage}.`);
-  if (status === 'existing' || status === 'created') add(`L’interfaccia segue \`${source}\`: carica \`project-design-system\` prima di toccarla. Si cambia solo su richiesta dell’utente.`);
+  if (status === 'existing' || status === 'created') add(`L’interfaccia segue \`${source}\`: carica \`interfaccia\` prima di toccarla. Si cambia solo su richiesta dell’utente.`);
   if (config.tenantColumn) add(`Dati separati per cliente con \`${config.tenantColumn}\`: ogni accesso conserva l’isolamento e ha un test negativo.`);
   for (const kind of kinds) for (const proof of kind.proofs) add(proof);
   for (const trait of config.traits) for (const text of TRAITS[trait] ?? []) add(text);

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { ticketOf } from './metrics.mjs';
+import { isTest } from './skill-route.mjs';
 
 // "Da leggere, non modificare", "Fuori scope": listed to be read, not changed.
 const READ_ONLY_SECTION = /leggere|non modificare|fuori/i;
@@ -61,12 +62,11 @@ export function outsidePlan(changed, planned, slug) {
   );
 }
 
-const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|tests?|e2e)\/|_test\.py$|(?:^|\/)test_[^/]+\.py$)/;
-
 // A regression ticket starts with a red `test(...)` commit; the `fix(...)` of the same ticket may
-// not rewrite that test, or the proof the bug is gone is gone too (playbook, feedback loop).
+// not rewrite that test, or the proof the bug is gone is gone too (playbook, feedback loop). A `riordino`
+// starts with tests that hold the results of today: rewritten, they would hold the new ones.
 export function redTestsTouched(changed, redCommitFiles) {
-  const red = new Set(redCommitFiles.filter((file) => TEST_FILE.test(file)));
+  const red = new Set(redCommitFiles.filter((file) => isTest(file)));
   return changed.filter((file) => red.has(file));
 }
 
@@ -75,6 +75,15 @@ export function redTestsTouched(changed, redCommitFiles) {
 export function missingRisk(subject, body) {
   return /^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && !/^Rischio:\s*\S/m.test(body);
 }
+
+/** Whether the section of `ticket` in TICKETS.md has the type `riordino`. */
+export function tidies(ticketsMd, ticket) {
+  const section = ticketsMd.split(/^(?=## )/m).find((text) => /^## T-?(\d+[a-z]?)\b/.exec(text)?.[1] === ticket.replace(/^T-?/, ''));
+  return /\briordino\b/i.test(/^Tipo:(.*)$/m.exec(section ?? '')?.[1] ?? '');
+}
+
+/** `Gia' fissati da: test/prezzo.test.js`: the tests that held the results before this ticket. */
+export const heldBy = (body) => [...body.matchAll(/^Gi(?:à|a') fissati da:\s*(.+)$/gm)].flatMap(([, list]) => list.split(/[\s,`]+/)).filter(Boolean);
 
 function git(root, args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -99,12 +108,15 @@ function main(argv) {
   }
   const changed = git(root, ['diff', '--name-only', '-z', `${base}`, 'HEAD']).split('\0').filter(Boolean);
   let status = 0;
-  if (missingRisk(subject, git(root, ['log', '-1', '--format=%b', 'HEAD']))) {
+  const body = git(root, ['log', '-1', '--format=%b', 'HEAD']);
+  if (missingRisk(subject, body)) {
     console.log(`plan-drift: ${ticket.key} has no "Rischio:" line in the commit body.`);
     console.log('Say what the change could break and the riskiest step, then amend the body.');
     status = 1;
   }
-  if (/^fix[(:!]/.test(subject)) {
+  const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
+  const tidying = existsSync(ticketsMd) && tidies(readFileSync(ticketsMd, 'utf8'), ticket.key.slice(slug.length + 1));
+  if (/^fix[(:!]/.test(subject) || (tidying && !/^test[(:!]/.test(subject))) {
     const redFiles = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${ticket.key})`, 'HEAD^'])
       .split('\n')
       .filter((line) => / test[(:!]/.test(` ${line.slice(41)}`))
@@ -112,14 +124,22 @@ function main(argv) {
         git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0'),
       )
       .filter(Boolean);
+    const held = tidying ? heldBy(body) : [];
+    redFiles.push(...held);
+    const lost = held.filter((file) => !isTest(file) || !existsSync(path.join(root, file)));
+    if (lost.length || (tidying && !redFiles.some(isTest))) {
+      console.log(lost.length ? `plan-drift: not a test of this repository: ${lost.join(', ')}` : `plan-drift: nothing holds the results of today in ${ticket.key}.`);
+      console.log('A tidying starts with a test(...) commit, green on the old code; when the tests are already there, name them in the body: "Già fissati da: <file>".');
+      status = 1;
+    }
     // Only what the fix commit itself changed: a wide base also holds the test(...) commit,
     // and its own test file is not a rewrite.
     const fixFiles = git(root, ['diff', '--name-only', '-z', 'HEAD^', 'HEAD']).split('\0').filter(Boolean);
     const touched = redTestsTouched(fixFiles, redFiles);
     if (touched.length) {
-      console.log(`plan-drift: the fix rewrites the red test of ${ticket.key}:`);
+      console.log(tidying ? `plan-drift: the tidying rewrites the tests that hold the results of today in ${ticket.key}:` : `plan-drift: the fix rewrites the red test of ${ticket.key}:`);
       for (const file of touched) console.log(`  ${file}`);
-      console.log('Fix the code, not the test; a wrong test is a new test(...) commit first.');
+      console.log(tidying ? 'Same results, same tests: a result that has to change is a question to the user and another ticket.' : 'Fix the code, not the test; a wrong test is a new test(...) commit first.');
       status = 1;
     }
   }

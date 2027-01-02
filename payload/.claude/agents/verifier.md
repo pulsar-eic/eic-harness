@@ -15,8 +15,8 @@ Input from the caller: the slice slug and ticket (`docs/slices/<slug>/`, `T1`).
 2. Exercise the behavior on a real surface, never a mock. Under harness/run verify run only the
    commands its prompt accepts, any other voids the run, and report what they cannot reach as GAP:
    - API: the ticket's test command, plus one request through the real route when the stack is up;
-   - UI: a production build on a private port, Playwright or a
-     screenshot of the changed screen and of the two nearest flows;
+   - UI: open with Read the photos taken by `harness/run look` for this commit, and run the
+     end to end specs the slice names;
    - library or command line tool: the public interface, called as its user would;
    - harness: the `node --test` files and the command the ticket names.
 3. Give every criterion in `EXIT.md` for this ticket its own result, with the command you ran and

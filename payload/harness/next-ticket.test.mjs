@@ -118,7 +118,7 @@ test('EXIT.md commands the verifier cannot run are named before the ticket start
 test('the type of a ticket names agent, skills and proof', () => {
   const [web, none] = parseTickets('## T1 — Pagina\nTipo: Web\nBloccato da: nessuno\n## T2 — Altro\n');
   assert.equal(web.type, 'web');
-  assert.match(typeLine(web.type), /agente frontend-engineer · skill project-design-system, frontend-ui-engineering · prova: .*360 e 1440/);
+  assert.match(typeLine(web.type), /agente frontend-engineer · skill interfaccia · prova: .*360 e 1440/);
   assert.equal(none.type, null);
   assert.match(typeLine(none.type), /Tipo assente/);
   assert.match(typeLine('constructor'), /Tipo sconosciuto/);
@@ -142,9 +142,9 @@ test('every type of a ticket is kept, so a second one can raise the level of con
   assert.match(typeLine(['web', 'datti']), /Tipo sconosciuto «datti»/);
 });
 
-test('a regression with only its red test is not done; other types are', () => {
-  const tickets = parseTickets('## T1 — A\nTipo: difetto\n## T2 — B\nTipo: api\n');
-  const red = ['test(x): riproduce (demo T1)', 'test: copre (demo T2)'];
+test('a regression or a tidying with only its tests is not done; other types are', () => {
+  const tickets = parseTickets('## T1 — A\nTipo: difetto\n## T2 — B\nTipo: api\n## T3 — C\nTipo: riordino\n');
+  const red = ['test(x): riproduce (demo T1)', 'test: copre (demo T2)', 'test: fissa (demo T3)'];
   assert.deepEqual([...doneTickets(red, 'demo', tickets)], ['T2']);
   assert.deepEqual([...doneTickets(['fix(x): corretto (demo T1)', ...red], 'demo', tickets)].sort(), ['T1', 'T2']);
 });

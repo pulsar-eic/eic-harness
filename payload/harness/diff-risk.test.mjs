@@ -18,7 +18,7 @@ function withRepo(run) {
     git('config', 'user.email', 'test@example.invalid');
     git('config', 'user.name', 'test');
     mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });
-    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'review.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs']) {
+    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'review.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs', 'skill-route.mjs', 'project.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) {
       copyFileSync(path.join(path.dirname(script), file), path.join(root, 'harness', file));
     }
     const stub = (file, body) => {
@@ -104,6 +104,60 @@ test('the fix of a regression ticket cannot rewrite its red test', () => {
     const rewritten = run();
     assert.equal(rewritten.status, 1, rewritten.stderr);
     assert.match(rewritten.stdout, /rewrites the red test of demo T1:\n {2}src\/x\.test\.mjs/);
+  });
+});
+
+test('a tidying cannot rewrite the tests that hold the results of today; another type of ticket can', () => {
+  for (const [type, status] of [['riordino', 1], ['api', 0]]) {
+    withRepo((root, run) => {
+      const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+      const write = (name, text) => {
+        mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+        writeFileSync(path.join(root, name), text);
+      };
+      const commit = (...lines) => (git('add', '.'), git('commit', '-qm', ...lines));
+      write('docs/slices/demo/FILES.md', '## Da modificare\n\n- `src/`\n');
+      write('docs/slices/demo/TICKETS.md', `## T1 — prezzo\nTipo: ${type}\n\n## T10 — altro\nTipo: riordino\n`);
+      write('src/x.test.mjs', '4701.77\n');
+      commit('test(demo): fissa i prezzi di oggi (demo T1)');
+      write('src/x.mjs', 'clear\n');
+      commit('refactor(demo): in ordine (demo T1)', '-m', 'Rischio: nessuno');
+      assert.equal(run().status, 0, 'same tests');
+      write('src/x.test.mjs', '4701.78\n');
+      commit('refactor(demo): un centesimo (demo T1)', '-m', 'Rischio: nessuno');
+      const result = run();
+      assert.equal(result.status, status, result.stdout + result.stderr);
+      if (status) assert.match(result.stdout, /hold the results of today in demo T1:\n {2}src\/x\.test\.mjs/);
+    });
+  }
+});
+
+test('a tidying needs tests that hold the results: its own, or the ones it names', () => {
+  withRepo((root, run) => {
+    const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    const write = (name, text) => {
+      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      writeFileSync(path.join(root, name), text);
+    };
+    const step = (text, ...body) => {
+      write('src/price.go', text);
+      git('add', '.');
+      git('commit', '-qm', 'refactor(demo): in ordine (demo T1)', '-m', ['Rischio: nessuno', ...body].join('\n'));
+      return run();
+    };
+    write('docs/slices/demo/FILES.md', '## Da modificare\n\n- `src/`\n');
+    write('docs/slices/demo/TICKETS.md', '## T1 — prezzo\nTipo: riordino\n');
+    write('src/price_test.go', 'held\n');
+    git('add', '.');
+    git('commit', '-qm', 'feat: inizio');
+    const none = step('1\n');
+    assert.equal(none.status, 1);
+    assert.match(none.stdout, /nothing holds the results of today in demo T1/);
+    const named = step('2\n', 'Già fissati da: `src/price_test.go`');
+    assert.equal(named.status, 0, named.stdout + named.stderr);
+    assert.match(step('3\n', 'Già fissati da: src/manca_test.go').stdout, /not a test of this repository: src\/manca_test\.go/);
+    write('src/price_test.go', 'changed\n');
+    assert.match(step('4\n', "Gia' fissati da: src/price_test.go").stdout, /rewrites the tests that hold/);
   });
 });
 

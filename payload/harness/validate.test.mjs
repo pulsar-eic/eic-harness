@@ -37,11 +37,13 @@ test('a removed hook, skill or server is named', (t) => {
   delete settings.hooks.Stop;
   writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(settings));
   rmSync(path.join(dir, '.agents/skills/wayfinder'), { recursive: true });
+  rmSync(path.join(dir, '.claude/ux/lean-ux'), { recursive: true });
   writeFileSync(path.join(dir, '.mcp.json'), '{}');
   const text = problems(dir).join('\n');
   assert.match(text, /hook Stop senza codex-stop-gate\.mjs/);
   assert.match(text, /manca \.agents\/skills\/wayfinder\/SKILL\.md/);
   assert.match(text, /server engram assente/);
+  assert.match(text, /manca \.claude\/ux\/lean-ux\/GUIDE\.md/);
 });
 
 test('a slice without its sections is refused', (t) => {
@@ -80,6 +82,24 @@ test('an unknown ticket type is refused, several known ones are not', (t) => {
   assert.match(wrong('Tipo: web, pagina').join(), /«pagina»/);
   // Finished work stays as it was written.
   assert.deepEqual(wrong('Tipo: pagina', 'chiusa'), []);
+});
+
+test('a criterion of an approved path that no ticket carries is refused, until the work is closed', (t) => {
+  const dir = copy(t);
+  const slice = path.join(dir, 'docs/slices/demo');
+  mkdirSync(slice);
+  mkdirSync(path.join(dir, 'docs/ux'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs/ux/ordini.md'), '# Percorso: ordini\nStato: approvato il 01/01/2027\n## Criteri\n- P1: uno\n- P2: due\n');
+  writeFileSync(path.join(slice, 'MAP.md'), 'Percorso: docs/ux/ordini.md\n');
+  writeFileSync(path.join(slice, 'TICKETS.md'), '## T1 — Uno\n\nTipo: web\n');
+  const wrong = (exit, status = 'pronta') => {
+    writeFileSync(path.join(dir, 'docs/slices/INDEX.md'), `| 1 | demo | Demo | ${status} | Claude | 31/12/2026 |\n`);
+    writeFileSync(path.join(slice, 'EXIT.md'), exit);
+    return problems(dir).filter((line) => line.startsWith('docs/slices/demo: '));
+  };
+  assert.match(wrong('- ordini/P1 (T1): uno').join(), /non porta ordini\/P2/);
+  assert.deepEqual(wrong('- ordini/P1 (T1): uno\n- ordini/P2 (fuori): non serve più'), []);
+  assert.deepEqual(wrong('- ordini/P1 (T1): uno', 'chiusa'), []);
 });
 
 test('a server of the project counts, also remote or written another way', (t) => {
