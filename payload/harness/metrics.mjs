@@ -106,6 +106,15 @@ export const CAUSES = ['accessi', 'numeri', 'stati', 'insieme', 'altro'];
 const CAUSE = new RegExp(`^Causa:[ \\t]*(${CAUSES.join('|')})\\b`, 'im');
 export const causeOf = (body) => CAUSE.exec(body)?.[1].toLowerCase() ?? null;
 
+/** The `Tipo:` line of `ticket` in TICKETS.md, or nothing. */
+export function typesIn(ticketsMd, ticket) {
+  const section = ticketsMd.split(/^(?=## )/m).find((text) => /^## T-?(\d+[a-z]?)\b/.exec(text)?.[1] === ticket.replace(/^T-?/, ''));
+  return /^Tipo:(.*)$/m.exec(section ?? '')?.[1].trim() ?? '';
+}
+
+/** Whether the fixes of a ticket of these types say their cause. */
+export const asksCause = (types) => /\b(?:dati|api)\b/i.test(types.replace(/\([^)]*\)/g, ''));
+
 /** The receipts of the verifier, oldest first. */
 export function parseReceipts(text) {
   return text.split('\n').flatMap((line) => {
@@ -119,20 +128,25 @@ export function parseReceipts(text) {
 }
 
 // Tickets corrected after their first PASS. The remedy of a review is a normal step of the loop; any
-// other fix is something that the PASS and the review did not see. `history`: newest first.
+// other fix is something that the PASS and the review did not see. `history`: newest first. The first
+// PASS may be older than the window: after a fix there is always a new one, and it must not hide the fix.
 export function afterPass({ history, receipts, reviewFixes, sinceMs }) {
   const at = new Map(history.map(({ hash }, i) => [hash, i]));
   const first = new Map();
-  for (const { key, verdict, head, ts } of receipts)
-    if (verdict === 'PASS' && Date.parse(ts) >= sinceMs && at.has(head) && !first.has(key)) first.set(key, at.get(head));
+  const recent = new Set();
+  for (const { key, verdict, head, ts } of receipts) {
+    if (verdict !== 'PASS' || !at.has(head)) continue;
+    if (!first.has(key)) first.set(key, at.get(head));
+    if (Date.parse(ts) >= sinceMs) recent.add(key);
+  }
   // Ticket -> whether every fix after its PASS is a remedy of the review.
   const fixed = new Map();
-  history.forEach(({ hash, kind, subject }, i) => {
-    const key = kind === 'fix' ? ticketOf(subject)?.key : null;
+  history.forEach(({ hash, date, kind, subject }, i) => {
+    const key = kind === 'fix' && Date.parse(date) >= sinceMs ? ticketOf(subject)?.key : null;
     if (first.has(key) && i < first.get(key)) fixed.set(key, (fixed.get(key) ?? true) && reviewFixes.has(hash));
   });
   const review = [...fixed.values()].filter(Boolean).length;
-  return { passed: first.size, review, later: fixed.size - review };
+  return { passed: new Set([...recent, ...fixed.keys()]).size, review, later: fixed.size - review };
 }
 
 /** How many verifications ended without a result, and which rule stopped them. */
@@ -366,10 +380,19 @@ export function collect(cwd, window) {
       .map(({ fix }) => spawnSync('git', ['rev-parse', '-q', '--verify', '--end-of-options', `${fix}^{commit}`], { cwd: root, encoding: 'utf8' }).stdout.trim())
       .filter(Boolean),
   );
+  const tickets = new Map();
+  const typesOf = ({ slug, key }) => {
+    const file = path.join(root, 'docs/slices', slug, 'TICKETS.md');
+    if (!tickets.has(slug)) tickets.set(slug, existsSync(file) ? readFileSync(file, 'utf8') : '');
+    return typesIn(tickets.get(slug), key.slice(slug.length + 1));
+  };
   const causes = log(`--since=${sinceIso}`, '--format=%s%x1f%b%x1e')
     .split('\x1e')
     .map((entry) => entry.trimStart().split('\x1f'))
-    .filter(([subject]) => KIND.exec(subject)?.[1] === 'fix' && ticketOf(subject))
+    .filter(([subject]) => {
+      const ticket = KIND.exec(subject)?.[1] === 'fix' && ticketOf(subject);
+      return ticket?.slug && asksCause(typesOf(ticket));
+    })
     .map(([, body]) => causeOf(body));
   return {
     root,

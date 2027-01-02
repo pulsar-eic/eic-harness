@@ -264,6 +264,20 @@ test('a fix before the first PASS, or a PASS on a commit that is gone, is not co
   assert.deepEqual(count(receipt('s T1', 'c1', 'FAIL')), { passed: 0, review: 0, later: 0 });
 });
 
+test('the first PASS counts even when it is older than the window: a new one after the fix hides nothing', () => {
+  const history = parseLog(log([
+    ['c3', '2026-10-20T00:00:00Z', 'fix(api): tardi (s T1)'],
+    ['c2', '2026-10-02T00:00:00Z', 'fix(api): allora (s T2)'],
+    ['c1', '2026-10-01T00:00:00Z', 'feat(api): uno (s T1)'],
+  ]));
+  const at = (day, key, head) => JSON.stringify({ ts: `2026-10-${day}T01:00:00Z`, head, key, verdict: 'PASS' });
+  const count = (...lines) => afterPass({ history, receipts: parseReceipts(lines.join('\n')), reviewFixes: new Set(), sinceMs: Date.parse('2026-10-10T00:00:00Z') });
+  assert.deepEqual(count(at('01', 's T1', 'c1'), at('21', 's T1', 'c3')), { passed: 1, review: 0, later: 1 });
+  assert.deepEqual(count(at('01', 's T1', 'c1')), { passed: 1, review: 0, later: 1 });
+  // Passed and corrected before the window: not of this period.
+  assert.deepEqual(count(at('01', 's T2', 'c1')), { passed: 0, review: 0, later: 0 });
+});
+
 test('verdicts without a result are grouped by the rule that stopped them', () => {
   const stopped = (reason) => [{ agent: 'security-reviewer', verdict: 'PASS' }, { agent: 'verifier', verdict: 'NOT CHECKED', reason }];
   const receipts = parseReceipts([
@@ -300,6 +314,10 @@ test('the numbers after the PASS come from the log, the receipts and the errors 
   const remedy = git(['rev-parse', '--short', 'HEAD']).trim();
   commit(2, 'fix: dopo (s T1)');
   commit(1, 'fix: senza ticket\n\nCausa: numeri');
+  // Only a fix of a dati or api ticket was asked for its cause.
+  commit(1, 'fix: bottone (s T3)');
+  mkdirSync(path.join(root, 'docs/slices/s'), { recursive: true });
+  writeFileSync(path.join(root, 'docs/slices/s/TICKETS.md'), '## T1 — uno\nTipo: dati\n\n## T2 — due\nTipo: api\n\n## T3 — tre\nTipo: web\n');
   const line = (key, head, verdict, checks) => JSON.stringify({ ts: new Date().toISOString(), head, key, verdict, evidence: { checks } });
   writeFileSync(path.join(root, '.git/harness-verifier.log'), [line('s T1', first, 'PASS'), line('s T2', second, 'PASS'), line('s T2', second, 'NOT CHECKED', [{ verdict: 'NOT CHECKED', reason: 'Prova fallita: x' }])].join('\n'));
   writeFileSync(path.join(root, '.git/harness-errors.jsonl'), `${JSON.stringify({ kind: 'found', id: 'a', source: 'codex', text: 'x' })}\n${JSON.stringify({ kind: 'fixed', id: 'a', fix: remedy })}\n${JSON.stringify({ kind: 'found', id: 'b', source: 'codex', text: 'y' })}\n${JSON.stringify({ kind: 'fixed', id: 'b', fix: 'sparito' })}\n`);

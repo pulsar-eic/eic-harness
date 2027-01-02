@@ -198,8 +198,14 @@ test('what a run cost and how long it took come with its outcome; a slow one is 
     assert.deepEqual([cost, durationMs], [null, null]);
   });
   withFakeClaude('exec sleep 5', (claude, cwd) => {
-    const { ok, broken, failures } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 200 });
-    assert.deepEqual([ok, broken], [false, true]);
+    const { ok, broken, timedOut, failures } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 200 });
+    assert.deepEqual([ok, broken, timedOut], [false, true, true]);
     assert.match(failures[0], /ETIMEDOUT/);
   });
+});
+
+test('a run stopped by the limit of turns says so', () => {
+  const ended = (subtype) => `echo '{"type":"result","subtype":"${subtype}","result":""}'`;
+  withFakeClaude(ended('error_max_turns'), (claude, cwd) => assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).outOfTurns, true));
+  withFakeClaude(ended('success'), (claude, cwd) => assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).outOfTurns, false));
 });

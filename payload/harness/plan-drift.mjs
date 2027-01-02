@@ -9,7 +9,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { CAUSES, causeOf, ticketOf } from './metrics.mjs';
+import { asksCause, CAUSES, causeOf, ticketOf, typesIn } from './metrics.mjs';
 import { isTest } from './skill-route.mjs';
 
 // "Da leggere, non modificare", "Fuori scope": listed to be read, not changed.
@@ -76,17 +76,12 @@ export function missingRisk(subject, body) {
   return /^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && !/^Rischio:\s*\S/m.test(body);
 }
 
-/** The `Tipo:` line of `ticket` in TICKETS.md, or nothing. */
-export function typesIn(ticketsMd, ticket) {
-  const section = ticketsMd.split(/^(?=## )/m).find((text) => /^## T-?(\d+[a-z]?)\b/.exec(text)?.[1] === ticket.replace(/^T-?/, ''));
-  return /^Tipo:(.*)$/m.exec(section ?? '')?.[1].trim() ?? '';
-}
-
+/** Whether the section of `ticket` in TICKETS.md has the type `riordino`. */
 export const tidies = (ticketsMd, ticket) => /\briordino\b/i.test(typesIn(ticketsMd, ticket));
 
 // Where the corrections come from is counted by harness/run metrics: a notice, never a stop.
 export function missingCause(subject, body, types) {
-  return /^fix[(:!]/.test(subject) && /\b(?:dati|api)\b/i.test(types.replace(/\([^)]*\)/g, '')) && !causeOf(body);
+  return /^fix[(:!]/.test(subject) && asksCause(types) && !causeOf(body);
 }
 
 /** `Gia' fissati da: test/prezzo.test.js`: the tests that held the results before this ticket. */

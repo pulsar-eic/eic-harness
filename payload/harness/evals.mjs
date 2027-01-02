@@ -163,7 +163,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     ],
     { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 << 20 },
   );
-  if (result.error) return { ok: false, broken: true, failures: [`${claude}: ${result.error.message}`] };
+  if (result.error) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`] };
   // A run stopped by --max-turns still ends with a result event: judge what it did.
   const { answer, calls } = parseStream(result.stdout ?? '');
   const refused = refusal(result.stdout ?? '');
@@ -223,17 +223,17 @@ export function runRepeated(evalCase, options) {
   };
 }
 
-/** What the run cost (an estimate, with a subscription) and how long it took, when `claude` says it. */
+/** What the run cost (an estimate, with a subscription), how long it took and whether its turns ran out, when `claude` says it. */
 function spent(stdout) {
   for (const line of stdout.trim().split('\n').reverse()) {
     try {
       const event = JSON.parse(line);
-      if (event.type === 'result') return { cost: event.total_cost_usd ?? null, durationMs: event.duration_ms ?? null };
+      if (event.type === 'result') return { cost: event.total_cost_usd ?? null, durationMs: event.duration_ms ?? null, outOfTurns: event.subtype === 'error_max_turns' };
     } catch {
       // Not an event.
     }
   }
-  return { cost: null, durationMs: null };
+  return { cost: null, durationMs: null, outOfTurns: false };
 }
 
 // A usage limit or an API error ends with a well-formed result that only says so in `is_error`.
