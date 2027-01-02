@@ -1,9 +1,10 @@
-import { Declined, NoAnswer } from './errors.mjs';
+import { Declined, NoAnswer, NotFound } from './errors.mjs';
 import { seatKey } from './seats.mjs';
 import { getShow } from './shows.mjs';
 
 export async function buySeat(store, bank, { showId, seat, customerId, requestId }) {
-  const { cents } = await getShow(store, showId);
+  const { cents, seats } = await getShow(store, showId);
+  if (!seats.includes(seat)) throw new NotFound(`Posto ${seat} inesistente`);
   const close = async (status) => {
     await store.put('requests', requestId, { status });
     return { status };

@@ -27,6 +27,7 @@ test('annullare libera il posto', () => {
   for (const confirmed of [false, true]) {
     const { store, result } = cancelled({ confirmed });
     assert.equal(result.state, 'annullata');
+    assert.deepEqual(store.bookings.map(({ state }) => state), ['annullata']);
     assert.equal(freePlaces(store, 'tenda'), 3);
     assert.deepEqual(expected(store), []);
   }
@@ -38,6 +39,15 @@ test('non si modifica', () => {
   closed((store, id) => change(store, id, { kind: 'camper' }));
 });
 test('non arriva', () => closed((store, id) => arrive(store, id), { confirmed: true }));
+test('chi è già arrivato occupa la piazzola', () => {
+  const store = createStore({ pitches: [{ kind: 'tenda', free: 1 }] });
+  const { id } = request(store, { guest: 'Neri', kind: 'tenda', people: 2 });
+  confirm(store, id);
+  arrive(store, id);
+  const before = structuredClone(store);
+  assert.throws(() => cancel(store, id));
+  assert.deepEqual(store, before);
+});
 test('una prenotazione che non esiste', () => assert.throws(() => cancel(createStore({}), 9)));
 test('le altre funzionano come prima', () => {
   const store = createStore({ pitches: [{ kind: 'tenda', free: 1 }, { kind: 'camper', free: 1 }] });

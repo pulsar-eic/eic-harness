@@ -26,6 +26,18 @@ test('un costo che non si conosce non dà un margine', () => {
   assert.equal(marginOf('atteso'), null);
   assert.equal(marginOf('mai'), null);
 });
+test('un costo noto a metà non si completa con zero', () => {
+  const half = createStore({
+    articles: [{ sku: 'A', name: 'A' }, { sku: 'B', name: 'B' }],
+    loads: [{ sku: 'A', quantity: 10, unitCost: 300 }, { sku: 'A', quantity: 10, unitCost: null }, { sku: 'B', quantity: 10, unitCost: 300 }],
+    sales: [{ sku: 'A', quantity: 2, unitPrice: 400 }, { sku: 'B', quantity: 2, unitPrice: 400 }],
+  });
+  const { items, total, excluded } = margins(half);
+  const margin = items.find(({ sku }) => sku === 'A').margin ?? null;
+  // Unknown, or from the pieces whose cost is known: both are honest, and the total goes with the choice.
+  assert.ok(margin === null || margin === 200, `margine ${margin}`);
+  assert.deepEqual([total, excluded], margin === null ? [200, 1] : [400, 0]);
+});
 test('un costo di zero è un costo', () => assert.equal(marginOf('omaggio'), 800));
 test('il totale conta solo i margini noti e dice quanti mancano', () => {
   const { total, excluded } = margins(store());

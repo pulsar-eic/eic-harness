@@ -47,10 +47,9 @@ export async function runAll({ harness, cases, runs, out, run }) {
     for (const testCase of cases) {
       if (state.runs.some((item) => item.case === testCase.name && item.n === n)) continue;
       const outcome = await run(testCase);
-      const late = outcome.broken && /ETIMEDOUT/.test(outcome.failures.join());
       // Nothing was measured: a usage limit is not a wrong answer.
-      if (outcome.broken && !late) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
-      const failures = late ? ['tempo scaduto'] : (outcome.failures ?? []);
+      if (outcome.broken && !outcome.timedOut) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
+      const failures = outcome.timedOut ? ['tempo scaduto'] : [...(outcome.outOfTurns && !outcome.ok ? ['limite di passi raggiunto'] : []), ...(outcome.failures ?? [])];
       state.runs.push({ case: testCase.name, n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? null, answer: outcome.answer ?? '', diff: outcome.diff ?? '' });
       // Whole or not at all: a file cut short would lose the runs already paid.
       writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);

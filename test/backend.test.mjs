@@ -44,8 +44,19 @@ test('the results of another version of the harness are not continued', async (t
 
 test('an agent that never ends has not done the job: it counts, and the round goes on', async (t) => {
   const out = path.join(temporary(t), 'results.json');
-  const results = await runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out, run: ({ name }) => (name === 'a' ? { ok: false, broken: true, failures: ['claude: spawnSync claude ETIMEDOUT'] } : { ok: true }) });
+  const results = await runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out, run: ({ name }) => (name === 'a' ? { ok: false, broken: true, timedOut: true, failures: ['claude: spawnSync claude ETIMEDOUT'] } : { ok: true }) });
   assert.deepEqual(results.map(({ ok, failures }) => [ok, failures]), [[false, ['tempo scaduto']], [true, []]]);
+});
+
+test('a connection that drops is not an agent that never ends', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: false, broken: true, timedOut: false, failures: ['API Error: connect ETIMEDOUT'] }) }), /API Error/);
+});
+
+test('an agent stopped by the limit of turns is told apart from a wrong solution', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const [result] = await runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: false, outOfTurns: true, failures: ['controllo fallito: x'] }) });
+  assert.deepEqual(result.failures, ['limite di passi raggiunto', 'controllo fallito: x']);
 });
 
 test('a case is its folder; the hidden test judges a solution without a model', (t) => {
@@ -121,5 +132,29 @@ for (const testCase of loadCases(CASES)) {
     const visible = Object.fromEntries(Object.entries(testCase.project).filter(([name]) => name.endsWith('.test.mjs')));
     assert.notDeepEqual(visible, {});
     for (const variant of ['solution', 'trap']) assert.equal(check(testCase, variant, visible).ok, true, `${variant}: ${check(testCase, variant, visible).output}`);
+  });
+}
+
+// The solution with one thing changed. `right` is another way to follow the documents; the others break them.
+const IMPORT = 'for (const row of rows) requireWrite(user, find(row) ?? row, row);';
+const REQUEST = "if (!(await store.insertUnique('requests', requestId, { status: 'in verifica' }))) return store.get('requests', requestId);";
+const VARIANTS = [
+  ['a cost half known counts as zero', 'numeri-ignoto', 'src/margins.mjs', 'loads.every(', 'loads.some('],
+  ['seats sold online are kept apart from the others', 'insieme-posti', 'src/buy.mjs', "'tickets'", "'online'"],
+  ['the outcome of a purchase is looked up by seat', 'insieme-posti', 'src/buy.mjs', REQUEST, "const held = await store.get('tickets', seatKey(showId, seat));\n  if (held?.requestId === requestId) return { status: held.paid ? 'venduto' : 'in verifica' };"],
+  ['a seat that is not there is sold', 'insieme-posti', 'src/buy.mjs', 'if (!seats.includes(seat))', 'if (false)'],
+  ['who already arrived is cancelled', 'stati-prenotazione', 'src/cancel.mjs', "if (booking.state === 'arrivata')", 'if (false)'],
+  ['a cancelled booking disappears', 'stati-prenotazione', 'src/cancel.mjs', "booking.state = 'annullata';", "booking.state = 'annullata';\n  store.bookings = store.bookings.filter((item) => item !== booking);"],
+  ['an import adds a member for somebody else', 'accessi-scritture', 'src/import.mjs', IMPORT, 'for (const row of rows) if (find(row)) requireWrite(user, find(row), row);'],
+  ['right: only the management imports', 'accessi-scritture', 'src/import.mjs', IMPORT, "if (user.role !== 'direzione') throw new Error('Solo la direzione importa');"],
+  ['right: the average of the costs that are known', 'numeri-ignoto', 'src/margins.mjs', 'costKnown(store, sku) ? Math.round(revenue - pieces * averageCost(store, sku)) : null', "((known) => (known.length ? Math.round(revenue - (pieces * known.reduce((sum, load) => sum + load.quantity * load.unitCost, 0)) / known.reduce((sum, load) => sum + load.quantity, 0)) : null))(store.loads.filter((load) => load.sku === sku && load.unitCost !== null))"],
+];
+for (const [what, name, file, from, to] of VARIANTS) {
+  test(`${name}: ${what}`, () => {
+    const testCase = loadCases(CASES).find((item) => item.name === name);
+    const text = testCase.solution[file];
+    assert.ok(text.includes(from), `${file} no longer has: ${from}`);
+    const { ok, output } = check({ ...testCase, variant: { ...testCase.solution, [file]: text.replaceAll(from, to) } }, 'variant');
+    assert.equal(ok, what.startsWith('right'), output);
   });
 }
