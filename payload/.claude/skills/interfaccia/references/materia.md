@@ -47,7 +47,7 @@ Valori di partenza, non legge. Diventano token (`--glass-bg`, `--glass-edge`, `-
 
 ## Limiti che si misurano
 
-- Testo sul vetro: 4,5:1 nel **punto peggiore** dello sfondo che ci passa sotto. Si fotografa a metà scorrimento, non solo in cima: `look` non lo misura sul vetro.
+- Testo sul vetro: 4,5:1 nel **punto peggiore** dello sfondo che ci passa sotto. Si fotografa a metà scorrimento, non solo in cima (`{"scroll":0.5}` e `{"photo":"mezzo"}` in un percorso): `look` non lo misura sul vetro.
 - Con `prefers-reduced-transparency` e `prefers-contrast: more`, e dove `backdrop-filter` manca, superficie piena. Con `prefers-reduced-motion` solo dissolvenze.
 - Al massimo tre vetri grandi nella stessa schermata; niente sfocatura su righe ripetute o su cose che si muovono di continuo. Si animano `transform` e `opacity`; la sfocatura solo su una cosa piccola e per poco.
 - La prima schermata **risponde** almeno a quanto rispondeva prima. Può mostrare meno righe di una tabella se il momento dice già quali contano; la tabella comincia comunque lì.

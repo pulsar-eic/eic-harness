@@ -27,7 +27,7 @@ Se la correzione può valere solo lì, chiedi: «vale ovunque o solo qui?». Una
 - Scartata: direzione editoriale. Motivo non detto. 15/01/2027
 ```
 
-Se `DESIGN.md` non c'è (design system `existing` altrove), la sezione sta in `docs/ux/gusto.md`. Massimo trenta righe: oltre, unisci.
+Se `DESIGN.md` non c'è (design system `existing` altrove), la sezione sta in `docs/ux/gusto.md`, e chi giudica o disegna legge quella. Massimo trenta righe: oltre, unisci.
 
 ## Controlli automatici
 

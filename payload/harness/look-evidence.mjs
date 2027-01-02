@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { isTest } from './skill-route.mjs';
+import { SCREEN, isTest } from './skill-route.mjs';
 
 export const FOLDER = '.harness-look';
 export const LOOK_LOG = 'harness-look.jsonl';
@@ -14,8 +14,6 @@ export const LOOK_LOG = 'harness-look.jsonl';
 export const MAX_PHOTOS = 8;
 
 const TOOLING = /^(?:docs|harness|\.harness-look|\.claude|\.agents|\.codex)\//;
-// Swift and Dart say nothing by their name: there the type `app` of the ticket does.
-const SCREEN = /\.(?:tsx|jsx|vue|svelte|astro|css|s[ac]ss|less|html?|blade\.php|twig|erb|hbs|ejs|heex|cshtml|razor)$/;
 const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|s[ac]ss|less|html?|php|py|rb|erb|go|java|kt|cs|cshtml|razor|swift|dart|twig|hbs|ejs|ex|heex|rs)$/;
 /** The words of the screens: they change what a person sees as much as code does. */
 const WORDS = /(?:^|\/)(?:locales?|i18n|lang|langs|messages|translations|l10n)\/.*\.(?:json|ya?ml|po|properties|arb|strings)$/i;

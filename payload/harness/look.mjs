@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 
 import { appendRecord } from './errors.mjs';
 import { FOLDER, LOOK_LOG, workingTree } from './look-evidence.mjs';
-import { focusState, measureLook, measurePage, measureShape, openingTime, watchReaction } from './look-page.mjs';
+import { focusState, measureLook, measurePage, measureShape, openWindow, openingTime, watchReaction } from './look-page.mjs';
 import { stress } from './look-stress.mjs';
 
 export const RULES_FILE = 'docs/ux/regole.json';
@@ -33,14 +33,14 @@ const MAX_STOPS = 80;
 const SLOW_MS = 400;
 const SLOW_OPENING_MS = 2500;
 const VALUED = ['--name', '--ticket', '--against', '--login', '--journey', '--widths', '--agreed'];
-const USAGE = 'Uso: harness/run look <indirizzo o file.html>... [--name <nome>] [--against <nome>] [--ticket "<slug> <Tn>"] [--login <passi.json>] [--journey <passi.json>] [--read-only] [--widths 360,1440] [--dark] [--stress] [--agreed "<parte tolta d’accordo con l’utente>"] [--remote] | --photos <immagine>... --ticket "<slug> <Tn>" | --blind <nome> <nome> | --unblind <cartella>';
+const USAGE = 'Uso: harness/run look <indirizzo o file.html>... [--name <nome>] [--against <nome>] [--ticket "<slug> <Tn>"] [--login <passi.json>] [--journey <passi.json>] [--read-only] [--widths 360,1440] [--dark] [--motion] [--stress] [--agreed "<parte tolta d’accordo con l’utente>"] [--remote] | --photos <immagine>... --ticket "<slug> <Tn>" | --blind <nome> <nome> | --unblind <cartella>';
 
 export function parseArgs(args) {
   const options = { pages: [], widths: WIDTHS, agreed: [], name: null };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (!arg.startsWith('--')) options.pages.push(arg);
-    else if (['--dark', '--remote', '--photos', '--stress'].includes(arg)) options[arg.slice(2)] = true;
+    else if (['--dark', '--motion', '--remote', '--photos', '--stress'].includes(arg)) options[arg.slice(2)] = true;
     else if (arg === '--read-only') options.readOnly = true;
     else if (VALUED.includes(arg) && args[i + 1] !== undefined) {
       const value = args[(i += 1)];
@@ -50,6 +50,7 @@ export function parseArgs(args) {
   }
   options.name ??= options.against ? 'dopo' : options.stress ? 'limiti' : 'ultimo';
   if (options.stress && (options.ticket || options.journey || options.photos)) throw new Error('--stress prova i limiti di una pagina: niente --ticket, --journey o --photos');
+  if (options.motion && (options.ticket || options.photos || options.stress)) throw new Error('--motion fa vedere il movimento: niente --ticket, --photos o --stress. Le prove si scattano con il movimento ridotto');
   // It finds its own widths: this is where it starts.
   if (options.stress) options.widths = [1440];
   if (!options.pages.length) throw new Error(USAGE);
@@ -73,7 +74,7 @@ export function address(text, { remote = false, acts = false } = {}) {
   return url;
 }
 
-const DOES = ['goto', 'click', 'fill', 'select', 'press', 'go', 'wait', 'photo'];
+const DOES = ['goto', 'click', 'again', 'fill', 'select', 'press', 'scroll', 'go', 'wait', 'photo'];
 /** What a person does outside the page: the back button, a reload, a lost connection. */
 const GO = {
   back: (page) => page.goBack(),
@@ -81,13 +82,17 @@ const GO = {
   offline: (page) => page.context().setOffline(true),
   online: (page) => page.context().setOffline(false),
 };
-/** [{"goto":"/x"},{"fill":["#email","env:E2E_USER"]},{"click":"text=Salva"},{"wait":"text=Salvato"},{"photo":"salvato"}] */
+/** [{"goto":"/x"},{"fill":["#email","env:E2E_USER"]},{"click":"text=Salva"},{"wait":"text=Salvato"},{"photo":"salvato"}]
+ * {"again":["text=Salva",150]} presses twice on the same spot, 150 ms apart; {"scroll":0.5} goes half way down,
+ * and the photo after it is the screen as it is there. */
 export function readSteps(file) {
   const steps = JSON.parse(readFileSync(file, 'utf8'));
   const text = (value) => typeof value === 'string' && value;
   const ok = (step) => {
     const [[does, value] = [], ...more] = Object.entries(step ?? {});
     if (more.length || !DOES.includes(does)) return false;
+    if (does === 'again') return Array.isArray(value) && value.length === 2 && text(value[0]) && Number.isInteger(value[1]) && value[1] >= 0 && value[1] <= 5000;
+    if (does === 'scroll') return typeof value === 'number' && value >= 0 && value <= 1;
     if (does === 'go') return Object.hasOwn(GO, value);
     if (does === 'fill' || does === 'select') return Array.isArray(value) && value.length === 2 && value.every((item) => typeof item === 'string');
     return does === 'photo' ? /^[a-z0-9][a-z0-9-]{0,40}$/.test(value) : text(value);
@@ -153,8 +158,12 @@ async function settled(page) {
   await page.waitForTimeout(250);
 }
 
-async function photograph(page, file) {
+async function photograph(page, file, { screen = false } = {}) {
   const size = page.viewportSize();
+  if (screen) {
+    await page.screenshot({ path: file, animations: 'disabled' });
+    return { cut: false, pieces: [] };
+  }
   // An application that scrolls inside a panel: make room for all of it, then put things back.
   const hidden = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('body *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight / 2).map((el) => el.scrollHeight - el.clientHeight)));
   if (hidden) {
@@ -176,8 +185,25 @@ async function photograph(page, file) {
   return { cut: height > TALLEST || size.height + hidden > TALLEST, pieces };
 }
 
+/** A window that opens and leaves the keyboard behind: who does not use a mouse is still on the page under it. */
+async function windowFindings(page, { walk = false } = {}) {
+  const open = await page.evaluate(openWindow).catch(() => null);
+  if (!open) return [];
+  const say = (text) => [{ level: 'errore', rule: 'finestra-senza-tastiera', law: 20, text, on: `finestra «${open.name}»` }];
+  if (!open.inside) return say('la finestra è aperta ma la tastiera è rimasta sulla pagina sotto');
+  // Tab moves the keyboard, and the next step of a journey would press another command: only at the end.
+  for (let i = 0; walk && i < 12; i += 1) {
+    await page.keyboard.press('Tab');
+    const now = await page.evaluate(openWindow).catch(() => null);
+    // Out on the browser's own buttons is right; on the page below is not.
+    if (now && !now.inside && !now.body) return say('con Tab si esce dalla finestra e si arriva ai comandi sotto');
+  }
+  return [];
+}
+
 async function focusFindings(page) {
   const found = [];
+  await page.evaluate(() => { delete window.__lookSeen; }).catch(() => {});
   for (let i = 0; i < MAX_STOPS; i += 1) {
     await page.keyboard.press('Tab');
     const state = await page.evaluate(focusState).catch(() => null);
@@ -273,11 +299,51 @@ async function onElement(page, selector, stillHere, use) {
   }
 }
 
-async function act(page, step, base, notes, stillHere) {
+/** To a part of the way down, in the page or in the panel that scrolls in its place. */
+async function scrollTo(page, part) {
+  await page.evaluate((way) => {
+    const room = (el) => el.scrollHeight - el.clientHeight;
+    const boxes = [...document.querySelectorAll('body *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight / 2);
+    const box = [document.scrollingElement, ...boxes].sort((a, b) => room(b) - room(a))[0];
+    box.scrollTo({ top: room(box) * way, behavior: 'instant' });
+  }, part);
+  await page.waitForTimeout(200);
+}
+
+/** Two presses of a hurried finger on the same spot, whatever is there the second time. */
+async function twice(page, [selector, ms], notes, stillHere, held) {
+  const sent = new Map();
+  const count = (request) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method()) || graphqlRead(request.postData())) return;
+    const key = `${request.method()} ${new URL(request.url()).pathname} ${request.postData() ?? ''}`;
+    sent.set(key, (sent.get(key) ?? 0) + 1);
+  };
+  let spot;
+  await onElement(page, selector, stillHere, async (element, left) => {
+    await element.scrollIntoViewIfNeeded(left);
+    const box = await element.boundingBox();
+    if (!box) throw new Error(`${selector} non si vede`);
+    spot = [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  page.on('request', count);
+  await page.mouse.click(...spot);
+  await page.waitForTimeout(ms);
+  stillHere(page);
+  await page.mouse.click(...spot);
+  await page.waitForTimeout(500);
+  page.off('request', count);
+  // --read-only refused the first one: what the page did next answers that refusal, not the press.
+  if (held && sent.size) return notes.push({ level: 'nota', rule: 'doppio-invio-non-provato', law: 6, text: 'con --read-only le scritture sono fermate: la doppia pressione si prova senza, su dati di prova', on: selector });
+  for (const [key, times] of sent) if (times > 1) notes.push({ level: 'attenzione', rule: 'doppio-invio', law: 6, text: `due pressioni a ${ms} ms hanno mandato ${times} volte la stessa scrittura: ${key.split(' ').slice(0, 2).join(' ')}`, on: selector });
+}
+
+async function act(page, step, base, notes, stillHere, held) {
   const [does, value] = Object.entries(step)[0];
   const wait = { timeout: 10_000 };
   if (does === 'goto') await page.goto(new URL(value, base).href);
   else if (does === 'wait') await page.locator(value).first().waitFor(wait);
+  else if (does === 'scroll') await scrollTo(page, value);
+  else if (does === 'again') await twice(page, value, notes, stillHere, held);
   else if (does === 'go') {
     await GO[value](page);
     await settled(page);
@@ -321,6 +387,39 @@ export function oneName(used, name) {
   return free;
 }
 
+/** The project writes its dark theme under an attribute or a class: the system alone would not turn it on. */
+function turnDark() {
+  const turn = () => {
+    for (const name of ['data-theme', 'data-bs-theme', 'data-mode', 'data-color-scheme']) document.documentElement.setAttribute(name, 'dark');
+    document.documentElement.classList.add('dark');
+  };
+  if (document.documentElement) return turn();
+  // Before the page has a root, when it runs at every opening.
+  new MutationObserver((_, watcher) => document.documentElement && (watcher.disconnect(), turn())).observe(document, { childList: true });
+}
+
+async function darken(page) {
+  // Again: the code of the page may have written its own theme over it.
+  await page.evaluate(turnDark);
+  await page.waitForTimeout(150);
+  const shot = (await page.screenshot({ type: 'jpeg', quality: 50, animations: 'disabled' })).toString('base64');
+  // What is painted decides: the ground may be on a wrapper, or a white panel may cover a dark body.
+  const light = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/jpeg;base64,${data}`;
+    await image.decode();
+    const side = 40;
+    const paint = Object.assign(document.createElement('canvas'), { width: side, height: side }).getContext('2d');
+    paint.drawImage(image, 0, 0, side, side);
+    const { data: points } = paint.getImageData(0, 0, side, side);
+    let bright = 0;
+    for (let at = 0; at < points.length; at += 4) bright += Math.max(points[at], points[at + 1], points[at + 2]) > 150;
+    return bright > (side * side) / 2;
+  }, shot).catch(() => false);
+  return light ? [{ level: 'attenzione', rule: 'tema-scuro-assente', law: null, text: 'chiesto il tema scuro, la pagina resta in gran parte chiara', on: 'pagina' }] : [];
+}
+
+const FRAMES = [0, 150, 350, 700];
 async function shoot(root, options, dir) {
   const acts = Boolean(options.login || options.journey);
   const targets = options.pages.map((text) => address(text, { remote: options.remote, acts }));
@@ -338,12 +437,18 @@ async function shoot(root, options, dir) {
     const touch = width < 800;
     const pages = [];
     const [labels, files] = [new Set(), new Set()];
-    const context = await browser.newContext({ viewport: { width, height: touch ? 800 : 900 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', bypassCSP: true, ...(options.readOnly ? { serviceWorkers: 'block' } : {}), ...(session ? { storageState: session } : {}), ...(options.dark ? { colorScheme: 'dark' } : {}) });
+    const context = await browser.newContext({ viewport: { width, height: touch ? 800 : 900 }, hasTouch: touch, isMobile: touch, reducedMotion: options.motion ? 'no-preference' : 'reduce', bypassCSP: true, ...(options.readOnly ? { serviceWorkers: 'block' } : {}), ...(session ? { storageState: session } : {}), ...(options.dark ? { colorScheme: 'dark' } : {}) });
+    if (options.dark) await context.addInitScript(turnDark);
     const stillHere = acts ? await keepHere(context) : () => {};
     const writes = options.readOnly ? await holdWrites(context) : null;
     const page = await context.newPage();
     const broken = [];
     page.on('pageerror', (error) => broken.push({ level: 'errore', rule: 'pagina-rotta', law: 20, text: `errore della pagina: ${error.message.split('\n')[0].slice(0, 160)}`, on: 'pagina' }));
+    // Answers the page is still waiting for: a photo taken now shows the waiting, not the page.
+    const late = new Set();
+    page.on('request', (request) => { if (['fetch', 'xhr'].includes(request.resourceType())) late.add(request); });
+    for (const end of ['requestfinished', 'requestfailed']) page.on(end, (request) => late.delete(request));
+    page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) late.clear(); });
     let refused = false;
     page.on('response', (response) => { refused ||= response.status() === 429; });
     // An application that limits its requests sends to the login page: wait for it, then enter again.
@@ -363,15 +468,39 @@ async function shoot(root, options, dir) {
       // A sweep photographs one page at many widths: there the width is the difference.
       const label = oneName(labels, `${title}|${at}`).replace(`|${at}`, '');
       const file = `${oneName(files, `${slug(label)}-${at}`)}.png`;
-      const { cut, pieces } = await photograph(page, path.join(dir, file));
-      const entry = { page: label, width: at, photo: file, pieces, sha256: digest(path.join(dir, file)), parts: [], ...more, found: [...found, ...(cut ? [{ level: 'nota', rule: 'foto-tagliata', law: null, text: `pagina più alta di ${TALLEST}px: la foto si ferma lì`, on: 'pagina' }] : [])] };
+      const { screen, ...rest } = more;
+      const { cut, pieces } = await photograph(page, path.join(dir, file), { screen });
+      const entry = { page: label, width: at, photo: file, pieces, sha256: digest(path.join(dir, file)), parts: [], ...rest, found: [...found, ...(cut ? [{ level: 'nota', rule: 'foto-tagliata', law: null, text: `pagina più alta di ${TALLEST}px: la foto si ferma lì`, on: 'pagina' }] : [])] };
       pages.push(entry);
       return entry;
     };
-    const record = async (label, notes) => {
+    // What moves, as it moves: the photo below is taken when everything has stopped.
+    const film = async (label) => {
+      const from = Date.now();
+      const frames = [];
+      let moving = 0;
+      for (const at of FRAMES) {
+        await page.waitForTimeout(Math.max(0, from + at - Date.now()));
+        const file = `${oneName(files, `${slug(label)}-${width}-moto-${frames.length + 1}`)}.png`;
+        moving += await page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length).catch(() => 0);
+        await page.screenshot({ path: path.join(dir, file) });
+        frames.push(file);
+      }
+      const still = !moving && new Set(frames.map((file) => digest(path.join(dir, file)))).size === 1;
+      return { frames, notes: still ? [{ level: 'nota', rule: 'nessun-movimento', law: null, text: `nei primi ${FRAMES.at(-1)} ms non si muove nulla`, on: 'pagina' }] : [] };
+    };
+    const record = async (label, notes, { screen = false, frames } = {}) => {
+      if (options.motion && !frames) {
+        const seen = await film(label);
+        frames = seen.frames;
+        notes = [...notes, ...seen.notes];
+      }
       await settled(page);
-      const entry = await snap(label, width, []);
-      const { found, ...rest } = await page.evaluate(measurePage, { touch, rules });
+      if (options.dark) notes = [...notes, ...(await darken(page))];
+      if (late.size) notes = [...notes, { level: 'nota', rule: 'dati-in-arrivo', law: 6, text: `foto scattata mentre la pagina aspettava ancora ${late.size === 1 ? 'una risposta' : `${late.size} risposte`}: può mostrare l’attesa, non i dati`, on: [...late].slice(0, 2).map((request) => new URL(request.url()).pathname).join(', ') }];
+      const entry = await snap(label, width, [], { screen, ...(frames ? { frames } : {}) });
+      const { found: all, ...rest } = await page.evaluate(measurePage, { touch, rules });
+      const found = options.motion ? all.filter(({ rule }) => rule !== 'movimento-ridotto') : all;
       const shape = await page.evaluate(measureShape);
       const { looks, found: foreign } = await page.evaluate(measureLook);
       Object.assign(entry, rest);
@@ -380,18 +509,23 @@ async function shoot(root, options, dir) {
     };
     const steps = async (list, base, onPhoto) => {
       const notes = [];
+      let scrolled = false;
       for (const [i, step] of list.entries()) {
         stillHere(page);
         if (step.photo) {
-          await onPhoto(step.photo, notes.splice(0));
+          await onPhoto(step.photo, notes.splice(0), { screen: scrolled });
           continue;
         }
-        await act(page, step, base, notes, stillHere).catch(async (error) => {
+        const was = page.url();
+        if ('scroll' in step) scrolled = step.scroll > 0;
+        await act(page, step, base, notes, stillHere, Boolean(writes)).catch(async (error) => {
           const file = path.join(root, FOLDER, `fermo-${width}.png`);
           const seen = await page.screenshot({ path: file, timeout: 5000 }).then(() => `. Dove si è fermato: ${file}`, () => '');
           throw new Error(`passo ${i + 1} a ${width}px (${Object.keys(step)[0]}): ${error.message.split('\n')[0]}${seen}`);
         });
         stillHere(page);
+        // Another page opens at its top.
+        if (page.url() !== was || 'goto' in step || 'go' in step) scrolled = false;
       }
       return notes;
     };
@@ -404,7 +538,9 @@ async function shoot(root, options, dir) {
     for (const url of targets) {
       const label = labelOf(url);
       if (options.stress) {
+        const first = pages.length;
         await stress({ page, url, label, open, snap, broken: () => broken.splice(0) });
+        if (options.dark) pages[first]?.found.push(...(await open(url), await darken(page)));
         continue;
       }
       const { response } = await open(url);
@@ -414,15 +550,31 @@ async function shoot(root, options, dir) {
       if (!same(landed.pathname, url.pathname)) notes.push({ level: 'errore', rule: 'altra-pagina', law: null, text: `chiesta ${url.pathname}, aperta ${landed.pathname}: forse serve --login`, on: 'pagina' });
       const opening = await page.evaluate(openingTime).catch(() => null);
       if (opening > SLOW_OPENING_MS) notes.push({ level: 'attenzione', rule: 'apertura-lenta', law: 6, text: `il contenuto principale si vede dopo ${opening} ms, meglio entro ${SLOW_OPENING_MS}`, on: 'pagina' });
-      const looks = await record(label, notes);
+      let film1;
+      if (options.motion) {
+        // Opened again: the entrance is over by the time a page has settled.
+        await page.goto(url.href, { waitUntil: 'commit' });
+        // An application draws after its code has arrived: until then there is nothing to film.
+        await page.waitForFunction(() => document.body && (document.body.innerText.trim() || document.querySelector('img, svg, canvas, video')), null, { timeout: 10_000 }).catch(() => {});
+        film1 = await film(label);
+        notes.push(...film1.notes);
+      }
+      const looks = await record(label, notes, { frames: film1?.frames });
       Object.assign(pages.at(-1), { opening, looks });
       pages.at(-1).found.push(...(await focusFindings(page)));
     }
     if (journey.length) {
       await open(targets[0]);
       writes?.start();
-      const rest = await steps(journey, targets[0], record);
-      if (rest.length || !journey.at(-1).photo) await record('fine-percorso', rest);
+      const seen = async (label, notes, more) => {
+        await record(label, notes, more);
+        pages.at(-1).found.push(...(await windowFindings(page)));
+      };
+      const rest = await steps(journey, targets[0], seen);
+      if (rest.length || !journey.at(-1).photo) await seen('fine-percorso', rest);
+      // Only at the end: the keyboard moves through the page and would change the steps that follow.
+      if (!pages.at(-1).found.some(({ rule }) => rule === 'finestra-senza-tastiera')) pages.at(-1).found.push(...(await windowFindings(page, { walk: true })));
+      pages.at(-1).found.push(...(await focusFindings(page)));
     }
     if (login.length) session = await context.storageState();
     await context.close();
@@ -474,7 +626,13 @@ export function compare(before, after, agreed = []) {
     const was = before.find((item) => item.page === page && item.width === width)?.opening;
     return Number.isFinite(was) && Number.isFinite(ms) ? [{ page, width, was, ms }] : [];
   });
-  return { introduced: minus(now, old), solved: minus(old, now), lost, missing, opening };
+  // At the first width where it shows: the others say the same.
+  const flatter = after.flatMap(({ page, width, depth }) => {
+    const was = before.find((item) => item.page === page && item.width === width)?.depth;
+    const less = Object.entries(was ?? {}).filter(([kind, times]) => depth && times > 0 && depth[kind] < times / 2);
+    return less.length ? [{ page, width, text: less.map(([kind, times]) => `${kind} ${times} → ${depth[kind]}`).join(', ') }] : [];
+  }).filter(({ page }, i, all) => all.findIndex((item) => item.page === page) === i);
+  return { introduced: minus(now, old), solved: minus(old, now), lost, missing, opening, flatter };
 }
 
 const faultsOf = (pages) => [...new Set(errorsOf(pages.filter(({ sweep }) => !sweep)).map(({ page, width, rule }) => `${page}|${width}|${rule}`))];
@@ -593,6 +751,7 @@ export function summary({ report, change, errors, dir, back = [] }) {
     const count = (level) => page.found.filter((item) => item.level === level).length;
     lines.push(`\n${page.page}${page.width ? ` a ${page.width}px` : ''} — ${page.photo}: ${count('errore')} errori, ${count('attenzione')} da valutare`);
     if (Number.isFinite(page.opening)) lines.push(`  aperta in ${page.opening} ms`);
+    if (page.frames?.length) lines.push(`  il movimento, in ordine: ${page.frames.join(', ')}`);
     if (page.pieces?.length) lines.push(`  da leggere a pezzi, dall’alto: ${page.pieces.join(', ')}`);
     const grouped = new Map();
     for (const item of page.found) {
@@ -604,6 +763,9 @@ export function summary({ report, change, errors, dir, back = [] }) {
       lines.push(`  ${first.level}${first.law ? ` (legge ${first.law})` : ''}: ${first.text} — ${items.slice(0, 3).map(({ on }) => on).join('; ')}${items.length > 3 ? ` e altri ${items.length - 3}` : ''}`);
     }
   }
+  const measured = report.pages.filter(({ idle }) => idle);
+  const idle = (measured[0]?.idle ?? []).filter((id) => measured.every((page) => page.idle.includes(id)));
+  if (idle.length) lines.push(`\nRegole di ${RULES_FILE} che non hanno trovato nulla in queste pagine: ${idle.join(', ')}. Se la cosa c’è ancora, il selettore è cambiato e la regola non controlla più: correggila.`);
   if (report.coherence?.length) {
     lines.push('\nStessa cosa, aspetto diverso fra le pagine (da valutare):');
     for (const { role, trait, widths, values } of report.coherence) lines.push(`  ${role}, ${trait}${widths.length > 1 ? '' : ` a ${widths[0]}px`}: ${values.map(({ value, pages }) => `${value} in ${pages.join(', ')}`).join(' · ')}`);
@@ -613,6 +775,7 @@ export function summary({ report, change, errors, dir, back = [] }) {
     for (const item of change.introduced.slice(0, 10)) lines.push(`  nuovo: ${item.page} a ${item.width}px, ${item.text} — ${item.on}`);
     for (const { page, width, was, ms } of change.opening) lines.push(`  apertura di ${page} a ${width}px: prima ${was} ms, ora ${ms} ms`);
     if (change.lost.length) lines.push(`Non più sulla pagina (dillo all’utente, o ripeti con --agreed "<parte>"):\n${change.lost.slice(0, 30).map(({ page, width, part }) => `  ${page} a ${width}px: ${part}`).join('\n')}`);
+    if (change.flatter?.length) lines.push(`Profondità persa rispetto a prima (voluta? confrontala con «Gusto»):\n${change.flatter.map(({ page, width, text }) => `  ${page} a ${width}px: ${text}`).join('\n')}`);
     if (change.missing.length) lines.push(`Non rifotografate: ${change.missing.join(', ')}`);
   }
   if (back.length) lines.push(`\nGià corretto una volta, è tornato:\n${back.slice(0, 5).map(({ page, width, text }) => `  ${page} a ${width}px: ${text}`).join('\n')}\nCorreggi la causa, poi scrivi che cosa insegna in docs/ux/lezioni.md, sotto il mestiere che lo ha rifatto; se si misura, un controllo in docs/ux/regole.json.`);
@@ -637,7 +800,7 @@ export function blind(cwd, [a, b, ...rest], draw = () => randomInt(2)) {
   const order = draw() ? [two, one] : [one, two];
   for (const [i, report] of order.entries()) {
     mkdirSync(path.join(dir, String(i + 1)));
-    for (const { photo, pieces = [] } of report.pages) for (const file of [photo, ...pieces]) copyFileSync(path.join(root, FOLDER, report.name, file), path.join(dir, String(i + 1), file));
+    for (const { photo, pieces = [], frames = [] } of report.pages) for (const file of [photo, ...pieces, ...frames]) copyFileSync(path.join(root, FOLDER, report.name, file), path.join(dir, String(i + 1), file));
   }
   appendFileSync(path.resolve(root, git('rev-parse', '--path-format=absolute', '--git-common-dir'), BLIND_LOG), `${JSON.stringify({ dir: path.basename(dir), order: order.map(({ name }) => name) })}\n`);
   return dir;

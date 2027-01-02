@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto';
 
 import { projectConfig } from './project.mjs';
 
+/** The files a person sees. Swift and Dart say nothing by their name: there the type `app` of the ticket does. */
+export const SCREEN = /\.(?:tsx|jsx|vue|svelte|astro|css|s[ac]ss|less|html?|blade\.php|twig|erb|hbs|ejs|heex|cshtml|razor)$/;
+
 const { sensitivePaths } = projectConfig(fileURLToPath(new URL('..', import.meta.url)));
 const registry = JSON.parse(readFileSync(new URL('./skills.claude.json', import.meta.url)));
 const allowed = new Set(Object.values(registry.groups).flat());
@@ -57,7 +60,7 @@ export function route(scope) {
   for (const item of scope) {
     const file = item.replace(/^\.\//, '');
     if (Object.hasOwn(TYPES, item)) as(item);
-    if (/\.(?:tsx|jsx|vue|svelte|css|scss|html)$|^ui$/.test(file)) {
+    if (SCREEN.test(file) || file === 'ui') {
       as('web');
       add('playwright');
     }

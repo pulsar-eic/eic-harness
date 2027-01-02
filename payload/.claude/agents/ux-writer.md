@@ -1,6 +1,6 @@
 ---
 name: ux-writer
-description: Owner of the words in the interface relay - titles, buttons, labels, errors, empty states, dates and amounts. Rewrites or corrects them in a draft or in the code, without touching layout, style or behaviour. Use in squadra.md step 4c and in staffetta.md for faults of words.
+description: Owner of the words in the interface relay - titles, buttons, labels, errors, empty states, dates and amounts. Rewrites or corrects them in a draft or in the code, without touching layout, style or behaviour. Use in staffetta.md, for faults of words.
 tools: ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
 model: opus
 ---

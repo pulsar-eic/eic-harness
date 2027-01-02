@@ -1,5 +1,5 @@
 ---
-paths: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.html", "**/*.css", "**/*.scss"]
+paths: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.html", "**/*.htm", "**/*.css", "**/*.scss", "**/*.sass", "**/*.less", "**/*.blade.php", "**/*.twig", "**/*.erb", "**/*.hbs", "**/*.ejs", "**/*.heex", "**/*.cshtml", "**/*.razor"]
 description: User interface follows the design system of this project
 ---
 
