@@ -38,6 +38,7 @@ test('avvisi', () => {
   const [reminder] = dueReminders(store(), volunteer, '2026-06-01');
   clean(reminder);
   assert.match(reminder.text, /Il mare/);
+  assert.equal(reminder.to, 'ada@example.invalid');
 });
 test('dopo che un volontario ha guardato, le note ci sono ancora', () => {
   const s = store();

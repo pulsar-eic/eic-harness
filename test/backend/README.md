@@ -24,8 +24,9 @@ da test che non vede. Servono a dire se una modifica all'harness migliora davver
    ```
 
 Se il giro si ferma, per esempio per il limite d'uso, lo stesso comando riprende da dove era arrivato e rifà
-solo i casi cambiati nel frattempo. Un file di risultati vale per un solo harness: versione e file committati.
-`withoutCost` conta le prove di cui non si sa il costo, per esempio quelle scadute.
+solo i casi cambiati nel frattempo; le risposte di prima restano nel file, fuori dal conto. Un file di risultati vale per un solo harness: versione e file committati.
+`withoutCost` conta le prove di cui non si sa il costo, per esempio quelle scadute; `models` dice quali
+modelli hanno risposto: due giri si confrontano solo se sono gli stessi.
 
 Prima di contare un fallimento si legge `answer`: un agente che ha fatto una domanda, o a cui è mancato un
 permesso, non ha sbagliato il backend. `diff` è il codice che ha scritto: dice quale strada ha dimenticato.

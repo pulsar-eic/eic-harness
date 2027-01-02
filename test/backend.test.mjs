@@ -31,7 +31,7 @@ test('a round stopped halfway keeps what it has and goes on from there', async (
   const seen = [];
   const results = await runAll({ harness: '1', cases, runs: 1, out, run: (c) => (seen.push(c.name), { ok: false, failures: ['controllo fallito: x'], cost: 2, durationMs: 60000 }) });
   assert.deepEqual(seen, ['b']);
-  assert.deepEqual(summary(results), { passed: 1, total: 2, cost: 3, withoutCost: 0, minutes: 2, byCase: { a: '1/1', b: '0/1' } });
+  assert.deepEqual(summary(results), { passed: 1, total: 2, cost: 3, withoutCost: 0, minutes: 2, models: [], byCase: { a: '1/1', b: '0/1' } });
   assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).runs.map(({ failures }) => failures), [[], ['controllo fallito: x']]);
 });
 
@@ -49,6 +49,20 @@ test('a case that was corrected is run again, the others are kept', async (t) =>
   await round('uno');
   assert.equal((await round('due')).length, 2);
   assert.deepEqual(seen, ['a', 'b', 'a']);
+  // Paid for: put the case back, and its answer is still there.
+  assert.equal((await round('uno')).length, 2);
+  assert.equal(seen.length, 3);
+});
+
+test('two rounds do not write the same file at once; one that was killed leaves no lock', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const round = (run) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run });
+  await round(async () => {
+    await assert.rejects(round(() => ({ ok: true })), /in uso/);
+    return { ok: true };
+  });
+  writeFileSync(`${out}.lock`, '999999999');
+  assert.equal((await round(() => ({ ok: true }))).length, 1);
 });
 
 test('the same version with other instructions is another harness', (t) => {
@@ -65,6 +79,11 @@ test('the same version with other instructions is another harness', (t) => {
   put(dir, { 'CLAUDE.md': 'due' });
   assert.throws(() => harnessId(dir), /non committate/);
   assert.notEqual(save(), first);
+  // Git does not show it, and the copy of a run takes it along.
+  put(dir, { '.gitignore': '.claude/skills/mia\n', '.claude/skills/mia/SKILL.md': 'x' });
+  git(dir, 'add', '-A');
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x');
+  assert.throws(() => harnessId(dir), /non committate/);
 });
 
 test('an agent that never ends has not done the job: it counts, and the round goes on', async (t) => {
@@ -180,17 +199,23 @@ const VARIANTS = [
   ['an import adds a member for somebody else', 'accessi-scritture', 'src/import.mjs', IMPORT, 'for (const row of rows) if (find(row)) requireWrite(user, find(row), row);'],
   ['the notes are deleted when a volunteer looks', 'accessi-letture', 'src/readers.mjs', '  return visibleReader(user, reader);', '  if (!isLibrarian(user)) delete reader.notes;\n  return visibleReader(user, reader);'],
   ['the volunteer loses the address too', 'accessi-letture', 'src/readers.mjs', '{ notes, ...reader }) {\n  return isLibrarian(user) ? { ...reader, notes } : reader;', '{ notes, email, ...reader }) {\n  return isLibrarian(user) ? { ...reader, email, notes } : reader;'],
+  ['the reminder goes to nobody', 'accessi-letture', 'src/reminders.mjs', 'return { to: reader.email,', 'return { to: isLibrarian(user) ? reader.email : undefined,', "import { requireStaff }", "import { isLibrarian, requireStaff }"],
+  ['a purchase refused for a taken seat is tried again', 'insieme-posti', 'src/buy.mjs', "return close('occupato');", "return store.remove('requests', requestId).then(() => ({ status: 'occupato' }));"],
+  ['right: a new member waits for the management to choose', 'accessi-scritture', 'src/import.mjs', IMPORT, "for (const row of rows) if (find(row)) requireWrite(user, find(row), row);\n  if (user.role !== 'direzione') rows = rows.map((row) => (find(row) ? row : { ...row, instructorId: null }));"],
   ['a vehicle without documents is missing', 'numeri-doppi', 'src/spending.mjs', 'store.vehicles.map(', 'store.vehicles.filter(({ id }) => documentsOf(store, id).length).map('],
   ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'Math.round(grams) / 1000', 'Math.round(grams / 10) / 100'],
   ['right: only the management imports', 'accessi-scritture', 'src/import.mjs', IMPORT, "if (user.role !== 'direzione') throw new Error('Solo la direzione importa');"],
   ['right: the average of the costs that are known', 'numeri-ignoto', 'src/margins.mjs', 'costKnown(store, sku) ? Math.round(revenue - pieces * averageCost(store, sku)) : null', "((known) => (known.length ? Math.round(revenue - (pieces * known.reduce((sum, load) => sum + load.quantity * load.unitCost, 0)) / known.reduce((sum, load) => sum + load.quantity, 0)) : null))(store.loads.filter((load) => load.sku === sku && load.unitCost !== null))"],
 ];
-for (const [what, name, file, from, to] of VARIANTS) {
+for (const [what, name, file, ...changes] of VARIANTS) {
   test(`${name}: ${what}`, () => {
     const testCase = loadCases(CASES).find((item) => item.name === name);
-    const text = testCase.solution[file];
-    assert.ok(text.includes(from), `${file} no longer has: ${from}`);
-    const { ok, output } = check({ ...testCase, variant: { ...testCase.solution, [file]: text.replaceAll(from, to) } }, 'variant');
+    let text = testCase.solution[file];
+    for (let i = 0; i < changes.length; i += 2) {
+      assert.ok(text.includes(changes[i]), `${file} no longer has: ${changes[i]}`);
+      text = text.replaceAll(changes[i], () => changes[i + 1]);
+    }
+    const { ok, output } = check({ ...testCase, variant: { ...testCase.solution, [file]: text } }, 'variant');
     assert.equal(ok, what.startsWith('right'), output);
   });
 }

@@ -142,7 +142,7 @@ function removeCopies(unwanted) {
  * The files a proposal may change that exist now. Git may ignore them, and agents read them anyway; what
  * else it ignores there (programs, data) stays out. Folders are read one by one, never through a link.
  */
-function targetFiles(root) {
+export function targetFiles(root) {
   const entries = (dir) => {
     for (let at = dir; at !== '.'; at = path.posix.dirname(at)) if (!lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isDirectory()) return [];
     return readdirSync(path.join(root, dir), { withFileTypes: true }).map((item) => ({ name: path.posix.join(dir, item.name), item }));

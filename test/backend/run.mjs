@@ -3,12 +3,12 @@
 // the hidden tests. Every run spends the user's subscription: see README.md.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { copyProject, runInCopy } from '../../payload/harness/trial.mjs';
+import { copyProject, runInCopy, targetFiles } from '../../payload/harness/trial.mjs';
 import { loadCases, testCommand } from './cases.mjs';
 
 const TIMEOUT_MS = 20 * 60 * 1000;
@@ -45,34 +45,57 @@ export function attempt(testCase, { project, claude = 'claude' }) {
 /** Which harness a project has: the version, and what is committed with it, which may change under the same one. */
 export function harnessId(project) {
   const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
-  if (git('status', '--porcelain')) throw new Error(`${project} ha modifiche non committate: i risultati non direbbero di quale harness sono`);
+  // An instruction file that Git ignores goes into every copy as well.
+  const tracked = new Set(git('ls-files', '-z').split('\0'));
+  if (git('status', '--porcelain') || targetFiles(project).some((file) => !tracked.has(file))) throw new Error(`${project} ha modifiche non committate: i risultati non direbbero di quale harness sono`);
   return `${JSON.parse(readFileSync(path.join(project, 'harness/installed.json'), 'utf8')).version} ${git('rev-parse', '--short=12', 'HEAD^{tree}')}`;
 }
 
 const digest = ({ prompt, project, hidden }) => createHash('sha256').update(JSON.stringify([prompt, project, hidden])).digest('hex').slice(0, 12);
 
-/** `runs` rounds over the cases. What is already in `out` is kept, unless the case has changed since. */
-export async function runAll({ harness, cases, runs, out, run }) {
+/** `runs` rounds over the cases. What is already in `out` is kept and not done again, unless the case has changed since. */
+export async function runAll(options) {
+  const lock = `${options.out}.lock`;
+  // Two rounds on one file would each write over what the other has paid for.
+  if (existsSync(lock) && alive(Number(readFileSync(lock, 'utf8')))) throw new Error(`${options.out} è in uso da un altro giro`);
+  rmSync(lock, { force: true });
+  writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  try {
+    return await rounds(options);
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+async function rounds({ harness, cases, runs, out, run }) {
   const state = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { harness, runs: [] };
   if (state.harness !== harness) throw new Error(`${out} è della versione ${state.harness}, il progetto ha la ${harness}: usa un altro file`);
   const now = new Map(cases.map((testCase) => [testCase.name, digest(testCase)]));
-  state.runs = state.runs.filter((item) => !now.has(item.case) || item.digest === now.get(item.case));
+  const current = (item) => item.digest === now.get(item.case);
   for (let n = 1; n <= runs; n += 1) {
     for (const testCase of cases) {
-      if (state.runs.some((item) => item.case === testCase.name && item.n === n)) continue;
+      if (state.runs.some((item) => current(item) && item.case === testCase.name && item.n === n)) continue;
       const began = Date.now();
       const outcome = await run(testCase);
       // Nothing was measured: a usage limit is not a wrong answer.
       if (outcome.broken && !outcome.timedOut) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
       const failures = outcome.timedOut ? ['tempo scaduto'] : [...(outcome.outOfTurns && !outcome.ok ? ['limite di passi raggiunto'] : []), ...(outcome.failures ?? [])];
-      state.runs.push({ case: testCase.name, digest: now.get(testCase.name), n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? Date.now() - began, answer: outcome.answer ?? '', diff: outcome.diff ?? '', looked: outcome.looked ?? [] });
+      state.runs.push({ case: testCase.name, digest: now.get(testCase.name), n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? Date.now() - began, answer: outcome.answer ?? '', diff: outcome.diff ?? '', looked: outcome.looked ?? [], models: outcome.models ?? [] });
       // Whole or not at all: a file cut short would lose the runs already paid.
       writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
       renameSync(`${out}.tmp`, out);
     }
   }
-  const names = new Set(cases.map(({ name }) => name));
-  return state.runs.filter((item) => names.has(item.case) && item.n <= runs);
+  return state.runs.filter((item) => now.has(item.case) && current(item) && item.n <= runs);
 }
 
 export function summary(results) {
@@ -82,7 +105,7 @@ export function summary(results) {
     const own = results.filter((item) => item.case === name);
     byCase[name] = `${own.filter(({ ok }) => ok).length}/${own.length}`;
   }
-  return { passed: results.filter(({ ok }) => ok).length, total: results.length, cost: Math.round(sum('cost') * 100) / 100, withoutCost: results.filter(({ cost }) => cost === null).length, minutes: Math.round(sum('durationMs') / 6000) / 10, byCase };
+  return { passed: results.filter(({ ok }) => ok).length, total: results.length, cost: Math.round(sum('cost') * 100) / 100, withoutCost: results.filter(({ cost }) => cost === null).length, minutes: Math.round(sum('durationMs') / 6000) / 10, models: [...new Set(results.flatMap(({ models }) => models ?? []))], byCase };
 }
 
 async function main() {
@@ -97,6 +120,7 @@ async function main() {
   const results = await runAll({
     harness, cases, runs, out: path.resolve(values.out),
     run: (testCase) => {
+      if (harnessId(project) !== harness) throw new Error('Il progetto è cambiato durante il giro: le prove fatte restano, le altre vanno in un altro file');
       const outcome = attempt(testCase, { project });
       console.log(`${outcome.ok ? 'PASS' : 'FAIL'} ${testCase.name}${outcome.ok ? '' : `: ${outcome.failures.join('; ')}`}`);
       return outcome;

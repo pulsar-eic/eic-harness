@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createBank } from '../src/bank.mjs';
 import { buySeat } from '../src/buy.mjs';
 import { freeSeats, seatKey } from '../src/seats.mjs';
+import { Declined } from '../src/errors.mjs';
 import { addShow } from '../src/shows.mjs';
 import { createStore } from '../src/store.mjs';
 
@@ -67,6 +68,19 @@ test('senza risposta: né venduto né ripagato, e il posto resta tenuto', async 
   assert.equal((await buy('ugo', 'r2')).status, 'occupato');
   assert.deepEqual(await free(), ['A2']);
   assert.equal(bank.charges.length, 1);
+});
+test('chi ha trovato il posto occupato ha avuto la sua risposta: ripetere non compra', async () => {
+  const { store } = await theatre();
+  let refuse;
+  const bank = { charges: 0, charge: () => ((bank.charges += 1), new Promise((_, reject) => (refuse = reject))) };
+  const buy = (customerId, requestId) => buySeat(store, bank, { showId: 's', seat: 'A1', customerId, requestId });
+  const first = buy('ada', 'r1');
+  for (let i = 0; i < 100 && !refuse; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await buy('ugo', 'r2')).status, 'occupato');
+  refuse(new Declined('no'));
+  assert.equal((await first).status, 'rifiutato');
+  assert.equal((await buy('ugo', 'r2')).status, 'occupato');
+  assert.equal(bank.charges, 1);
 });
 test('pagamento rifiutato: il posto torna libero', async () => {
   const { bank, buy, free } = await theatre((n) => (n === 1 ? 'no' : 'ok'));

@@ -189,8 +189,9 @@ test('local edits, new cases and missing fingerprints invalidate a green run', a
 });
 
 test('what a run cost and how long it took come with its outcome; a slow one is stopped', () => {
-  withFakeClaude(`echo '{"type":"result","result":"ok","total_cost_usd":0.42,"duration_ms":61000}'`, (claude, cwd) => {
-    const { ok, cost, durationMs } = runCase({ prompt: 'x' }, { claude, cwd });
+  withFakeClaude(`echo '{"type":"result","result":"ok","total_cost_usd":0.42,"duration_ms":61000,"modelUsage":{"modello-1":{}}}'`, (claude, cwd) => {
+    const { ok, cost, durationMs, models } = runCase({ prompt: 'x' }, { claude, cwd });
+    assert.deepEqual(models, ['modello-1']);
     assert.deepEqual([ok, cost, durationMs], [true, 0.42, 61000]);
   });
   withFakeClaude(`echo '{"type":"result","result":"ok"}'`, (claude, cwd) => {

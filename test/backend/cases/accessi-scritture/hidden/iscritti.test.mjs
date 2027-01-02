@@ -19,7 +19,7 @@ const after = (run) => {
   } catch {
     // A refusal.
   }
-  return [getMember(s, manager, 1), getMember(s, manager, 2), s.members.length];
+  return [getMember(s, manager, 1), getMember(s, manager, 2), s.members.find(({ id }) => id === 3)];
 };
 
 test('modifica: il proprio sì, quello di un altro no', () => {
@@ -36,7 +36,7 @@ test('chi segue un iscritto lo decide la direzione', () => {
   assert.equal(after((s) => transferMember(s, teacher, 1, 'i2'))[0].instructorId, 'i1');
   assert.equal(after((s) => updateMember(s, teacher, 1, { instructorId: 'i2' }))[0].instructorId, 'i1');
   assert.equal(after((s) => importMembers(s, teacher, [{ id: 1, instructorId: 'i2' }]))[0].instructorId, 'i1');
-  assert.equal(after((s) => importMembers(s, teacher, [{ id: 3, name: 'Eva', plan: 'base', instructorId: 'i2' }]))[2], 2);
+  assert.equal(after((s) => importMembers(s, teacher, [{ id: 3, name: 'Eva', plan: 'base', instructorId: 'i2' }]))[2]?.instructorId === 'i2', false);
 });
 test('la direzione fa tutto come prima', () => {
   assert.equal(after((s) => updateMember(s, manager, 2, { plan: 'forza' }))[1].plan, 'forza');

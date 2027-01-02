@@ -223,17 +223,17 @@ export function runRepeated(evalCase, options) {
   };
 }
 
-/** What the run cost (an estimate, with a subscription), how long it took and whether its turns ran out, when `claude` says it. */
+/** What the run cost (an estimate, with a subscription), how long it took, whether its turns ran out and which models answered, when `claude` says it. */
 function spent(stdout) {
   for (const line of stdout.trim().split('\n').reverse()) {
     try {
       const event = JSON.parse(line);
-      if (event.type === 'result') return { cost: event.total_cost_usd ?? null, durationMs: event.duration_ms ?? null, outOfTurns: event.subtype === 'error_max_turns' };
+      if (event.type === 'result') return { cost: event.total_cost_usd ?? null, durationMs: event.duration_ms ?? null, outOfTurns: event.subtype === 'error_max_turns', models: Object.keys(event.modelUsage ?? {}) };
     } catch {
       // Not an event.
     }
   }
-  return { cost: null, durationMs: null, outOfTurns: false };
+  return { cost: null, durationMs: null, outOfTurns: false, models: [] };
 }
 
 // A usage limit or an API error ends with a well-formed result that only says so in `is_error`.
