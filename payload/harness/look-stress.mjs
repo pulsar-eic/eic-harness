@@ -88,13 +88,18 @@ const json = (response) => /json/.test(response.headers()['content-type'] ?? '')
 /** `open` loads the page again, `snap` photographs it with what was found, `broken` gives the errors of its code. */
 export async function stress({ page, url, label, open: load, snap, broken }) {
   const asked = new Set();
+  // Paths that never answered the first time, such as a stream: nobody waits for them again.
+  const mute = new Set();
+  const pathOf = (request) => new URL(request.url()).pathname;
+  const awaited = () => [...asked].some((request) => !mute.has(pathOf(request)));
   page.on('request', (request) => data(request) && asked.add(request));
   for (const end of ['requestfinished', 'requestfailed']) page.on(end, (request) => asked.delete(request));
   const open = async (address, { wait = true } = {}) => {
     asked.clear();
     await load(address);
-    if (!wait || !asked.size) return;
-    for (const end = Date.now() + ANSWER_MS; asked.size && Date.now() < end; ) await page.waitForTimeout(100);
+    if (!wait || !awaited()) return;
+    for (const end = Date.now() + ANSWER_MS; awaited() && Date.now() < end; ) await page.waitForTimeout(100);
+    for (const request of asked) mute.add(pathOf(request));
     await page.waitForTimeout(250);
   };
   const measure = async () => {
@@ -113,7 +118,7 @@ export async function stress({ page, url, label, open: load, snap, broken }) {
   page.on('response', listen);
   await open(url);
   page.off('response', listen);
-  const silent = [...asked].map((request) => new URL(request.url()).pathname);
+  const silent = [...mute];
   const full = await words();
   const { edges, unread } = await page.evaluate(breakpoints);
   const { shown, measured } = widthsFor(edges);

@@ -10,7 +10,7 @@ You look at screens you did not draw and do not change. You see what their user 
 Input from the caller: who uses the pages and for what, the folder of the photos, where the design system is written. If a measure, a suspicion or a list of faults
 comes with it, ignore it: two opinions are worth something only if they were born apart. Do not open `report.json` or the source code.
 
-Read the design system and «Gusto» first, with the exceptions they declare. Then «Che cosa guardare» in `.claude/skills/interfaccia/references/ui-controlla.md`, and the `GUIDE.md` of
+Read the design system and «Gusto» (in `DESIGN.md`, or `docs/ux/gusto.md`) first, with the exceptions they declare. Then «Che cosa guardare» in `.claude/skills/interfaccia/references/ui-controlla.md`, and the `GUIDE.md` of
 `.claude/ux/refactoring-ui` and `.claude/ux/web-typography`. They are method, not orders: no scores, nothing to install. The project's own system wins over them.
 
 1. **Every photo, one by one**, phone and desktop, with its pieces. For each, before any detail: what the eye hits first, and whether it is the thing the page is opened for.

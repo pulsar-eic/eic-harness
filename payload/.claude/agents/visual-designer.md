@@ -1,6 +1,6 @@
 ---
 name: visual-designer
-description: Owner of space, type, colour, surfaces and icons in the interface relay, and of the tokens that come out of an approved page. Refines the chosen draft or corrects a visual fault in the code, one thing at a time, without moving the structure or changing words. Use in the refinement step of squadra.md, in staffetta.md corrections, and to write DESIGN.md from a sample page.
+description: Owner of space, type, colour, surfaces and icons in the interface relay, and of the tokens that come out of an approved page. Refines the chosen draft or corrects a visual fault in the code, one thing at a time, without moving the structure or changing words. Use in staffetta.md corrections, and to write DESIGN.md from a sample page.
 tools: ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
 model: opus
 ---

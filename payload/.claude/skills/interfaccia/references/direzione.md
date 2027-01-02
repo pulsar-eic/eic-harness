@@ -4,7 +4,7 @@ Serve per un progetto nuovo, uno stile nuovo o degli esempi da seguire. Non per 
 
 ## Intervista
 
-Prima leggi il progetto: che cosa fa, chi lo usa, librerie installate, stile di oggi, «Gusto» in `DESIGN.md`. Ciò che si trova
+Prima leggi il progetto: che cosa fa, chi lo usa, librerie installate, stile di oggi, «Gusto» in `DESIGN.md` o in `docs/ux/gusto.md`. Ciò che si trova
 non si chiede. Al massimo **tre domande per giro e due giri**, una riga ciascuna, con una risposta consigliata.
 
 - Chi la usa, dove e quante volte al giorno?
