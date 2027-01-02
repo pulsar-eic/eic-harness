@@ -57,8 +57,13 @@ test('a slice without its sections is refused', (t) => {
   assert.doesNotMatch(text, /slices\/\.claude/);
   writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: ['demo'] }));
   assert.doesNotMatch(problems(dir).join('\n'), /slices\/demo/);
-  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: ['../demo'] }));
-  assert.match(problems(dir).join('\n'), /oldSlices/);
+  mkdirSync(path.join(dir, 'docs/slices/001_Login più'));
+  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: ['demo', '001_Login più'] }));
+  assert.doesNotMatch(problems(dir).join('\n'), /oldSlices|slices\/(?:demo|001)/);
+  for (const bad of ['../demo', '..', '', 'a\\b', 'a\nb']) {
+    writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: [bad] }));
+    assert.match(problems(dir).join('\n'), /oldSlices/, JSON.stringify(bad));
+  }
 });
 
 test('a slice opened under the short format needs a state and a list of outcomes', (t) => {

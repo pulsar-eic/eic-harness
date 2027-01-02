@@ -94,12 +94,14 @@ function feed(cwd, input, ...args) {
 function staysIn(dir, name) {
   const file = path.resolve(dir, name);
   const below = (from, to) => to.startsWith(from + path.sep);
-  if (path.isAbsolute(name) || !below(path.resolve(dir), file) || below(path.resolve(dir, '.git'), file)) return false;
+  // Many disks write .GIT where .git is.
+  const inGit = (from, to) => path.relative(from, to).split(path.sep).some((part) => part.toLowerCase() === '.git');
+  if (path.isAbsolute(name) || !below(path.resolve(dir), file) || inGit(path.resolve(dir), file)) return false;
   let there = file;
   while (!lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
   try {
     const [home, real] = [realpathSync(dir), realpathSync(there)];
-    return (real === home || below(home, real)) && real !== path.join(home, '.git') && !below(path.join(home, '.git'), real);
+    return (real === home || below(home, real)) && !inGit(home, real);
   } catch {
     // A link to nothing: writing would create what it points to.
     return false;

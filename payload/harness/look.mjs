@@ -100,7 +100,7 @@ export function readSteps(file) {
 
 /** Every address the steps name, before a browser opens: the first page alone says nothing of the others. */
 export function onlyHere(steps, base) {
-  for (const [i, { goto }] of steps.entries()) if (goto && !isLocal(new URL(goto, base))) throw new Error(`passo ${i + 1}: ${goto} è ${AWAY}`);
+  for (const [i, { goto }] of steps.entries()) if (goto && !isLocal(new URL(goto, base))) throw new Error(`passo ${i + 1}: ${new URL(goto, base).host || 'l’indirizzo'} è ${AWAY}`);
 }
 
 /** What the user asked for this project, in a form a program can check. */
@@ -241,7 +241,12 @@ async function keepHere(context) {
   let away = null;
   await context.route('**/*', (route) => {
     const request = route.request();
-    if (!request.isNavigationRequest() || request.frame().parentFrame() || isLocal(new URL(request.url()))) return route.fallback();
+    if (!request.isNavigationRequest() || isLocal(new URL(request.url()))) return route.fallback();
+    try {
+      if (request.frame().parentFrame()) return route.fallback();
+    } catch {
+      // A new tab has no frame yet: it is a page, not a part of one.
+    }
     away = new URL(request.url()).host;
     return route.abort('blockedbyclient');
   });
@@ -252,7 +257,23 @@ async function keepHere(context) {
   };
 }
 
-async function act(page, step, base, notes) {
+/** Finds the element, looks where the page is now, then acts on that very element: while a step waits for its field a page of others may arrive. */
+async function onElement(page, selector, stillHere, use) {
+  const end = Date.now() + 10_000;
+  for (;;) {
+    const timeout = Math.max(1, end - Date.now());
+    const element = await page.locator(selector).first().elementHandle({ timeout });
+    stillHere(page);
+    try {
+      return await use(element, { timeout });
+    } catch (error) {
+      // Drawn again in the meantime: look for it again.
+      if (Date.now() >= end || !/not attached|detached|context was destroyed|Cannot find context/i.test(error.message)) throw error;
+    }
+  }
+}
+
+async function act(page, step, base, notes, stillHere) {
   const [does, value] = Object.entries(step)[0];
   const wait = { timeout: 10_000 };
   if (does === 'goto') await page.goto(new URL(value, base).href);
@@ -260,17 +281,20 @@ async function act(page, step, base, notes) {
   else if (does === 'go') {
     await GO[value](page);
     await settled(page);
-  } else if (does === 'select') await page.locator(value[0]).first().selectOption(value[1], wait);
+  } else if (does === 'select') await onElement(page, value[0], stillHere, (element, left) => element.selectOption(value[1], left));
   else if (does === 'fill') {
     const [target, text] = value;
     const secret = /^env:(\w+)$/.exec(text)?.[1];
     if (secret && process.env[secret] === undefined) throw new Error(`manca la variabile ${secret}`);
-    await page.locator(target).first().fill(secret ? process.env[secret] : text, wait);
+    await onElement(page, target, stillHere, (element, left) => element.fill(secret ? process.env[secret] : text, left));
   } else {
     const from = page.url();
     await page.evaluate(watchReaction);
-    if (does === 'click') await page.locator(value).first().click(wait);
-    else await page.keyboard.press(value);
+    if (does === 'click') await onElement(page, value, stillHere, (element, left) => element.click(left));
+    else {
+      stillHere(page);
+      await page.keyboard.press(value);
+    }
     // A page that has been replaced has reacted: its watcher is gone with it.
     await page.waitForFunction(() => !window.__lookReaction || window.__lookReaction.ms !== null, null, { timeout: 1500 }).catch(() => {});
     const ms = await page.evaluate(() => window.__lookReaction?.ms ?? null).catch(() => null);
@@ -282,8 +306,13 @@ async function act(page, step, base, notes) {
 
 const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const slug = (text) => text.toLowerCase().replace(/\.html?$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'inizio';
-/** What tells a page from another: the same path with another question is another page. */
-export const labelOf = (url) => (url.protocol === 'file:' ? path.basename(url.pathname) : url.pathname + url.search + url.hash);
+/** What tells a page from another: the same path with another question is another page. The question itself
+ * may hold a token or an email, and labels stay in the log: only its fingerprint is written. */
+export const labelOf = (url) => {
+  if (url.protocol === 'file:') return path.basename(url.pathname);
+  const rest = url.search + url.hash;
+  return rest ? `${url.pathname}~${createHash('sha256').update(rest).digest('hex').slice(0, 8)}` : url.pathname;
+};
 /** `name`, or `name-2`… when a photo has it already: a second one would write over the first. */
 export function oneName(used, name) {
   let free = name;
@@ -357,7 +386,7 @@ async function shoot(root, options, dir) {
           await onPhoto(step.photo, notes.splice(0));
           continue;
         }
-        await act(page, step, base, notes).catch(async (error) => {
+        await act(page, step, base, notes, stillHere).catch(async (error) => {
           const file = path.join(root, FOLDER, `fermo-${width}.png`);
           const seen = await page.screenshot({ path: file, timeout: 5000 }).then(() => `. Dove si è fermato: ${file}`, () => '');
           throw new Error(`passo ${i + 1} a ${width}px (${Object.keys(step)[0]}): ${error.message.split('\n')[0]}${seen}`);

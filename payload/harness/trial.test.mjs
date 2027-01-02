@@ -288,7 +288,7 @@ test('a case cannot write outside its copy, by a path or through a link', (t) =>
   const claude = path.join(home, 'claude');
   writeFileSync(claude, '#!/bin/sh\necho \'{"type":"result","subtype":"success","is_error":false,"result":"fatto"}\'\n', { mode: 0o755 });
   const run = (more) => runInCopy({ prompt: 'x', expect: {}, ...more }, { dir, reset() {} }, { claude });
-  for (const name of ['../scritto.txt', 'a/../../scritto.txt', path.join(home, 'scritto.txt'), 'porta/scritto.txt', 'porta/sotto/scritto.txt', 'pende', '.git/hooks/x'])
+  for (const name of ['../scritto.txt', 'a/../../scritto.txt', path.join(home, 'scritto.txt'), 'porta/scritto.txt', 'porta/sotto/scritto.txt', 'pende', '.git/hooks/x', '.GIT/config'])
     for (const more of [{ files: { [name]: 'x' } }, { check: { files: { [name]: 'x' }, run: ['true'] } }]) {
       const outcome = run(more);
       assert.deepEqual([outcome.ok, outcome.broken], [false, true], name);

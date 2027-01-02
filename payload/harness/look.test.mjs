@@ -63,7 +63,11 @@ test('the steps of a journey stay on this machine, and two pages never share a p
   const base = new URL('http://localhost:3000/a');
   assert.doesNotThrow(() => onlyHere([{ goto: '/b' }, { goto: 'http://127.0.0.1:4000/c' }, { click: 'x' }], base));
   for (const goto of ['https://example.com/login', '//example.com/login', 'http://localhost.example.com/', 'data:text/html,x', 'javascript:alert(1)']) assert.throws(() => onlyHere([{ goto }], base), /passo 1/, goto);
-  assert.deepEqual(['/o?stato=aperti', '/o', '/#/o'].map((text) => labelOf(new URL(text, base))), ['/o?stato=aperti', '/o', '/#/o']);
+  const labels = ['/o', '/o?token=abc123&email=mario@example.com', '/o?token=altro', '/o#abc123'].map((text) => labelOf(new URL(text, base)));
+  assert.equal(labels[0], '/o');
+  assert.equal(new Set(labels).size, 4);
+  // The label stays in the log of the repository: what follows the path may be a secret.
+  assert.ok(labels.slice(1).every((label) => /^\/o~[0-9a-f]{8}$/.test(label)), labels.join());
   const used = new Set();
   assert.deepEqual(['a-b', 'a-b', 'a-b-2', 'a-b'].map((name) => oneName(used, name)), ['a-b', 'a-b-2', 'a-b-2-2', 'a-b-3']);
 });
@@ -374,8 +378,9 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
     const server = createServer((request, response) => {
       const { port } = server.address();
       asked.push(`${request.headers.host === `${outside}:${port}` ? 'fuori' : 'qui'} ${request.method} ${request.url}`);
+      if (request.url === '/lento') return setTimeout(() => response.writeHead(302, { location: `http://${outside}:${port}/preso` }).end(), 2500);
       if (request.url === '/via') return response.writeHead(302, { location: `http://${outside}:${port}/preso` }).end();
-      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="it"><title>x</title><main><h1>${request.url}</h1><a href="http://${outside}:${port}/link">Esci</a><input id="p" oninput="fetch('/digitato')"></main></html>`);
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="it"><title>x</title><main><h1>${request.url}</h1><a href="http://${outside}:${port}/link">Esci</a> <a href="/lento">Accedi</a> <a href="/scheda" target="_blank">Scheda</a>${request.url === '/vuota' ? '' : `<input id="p" oninput="fetch('/digitato')">`}</main></html>`);
     });
     await new Promise((resolve) => server.listen(0, '0.0.0.0', resolve));
     t.after(() => server.close());
@@ -389,10 +394,14 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
       throw error;
     }
     assert.ok(asked.includes('qui GET /digitato'), 'on this machine it types');
+    await walk('--journey', [{ click: 'text=Scheda' }, { photo: 'scheda' }]);
+    assert.ok(asked.includes('qui GET /scheda'), 'a new tab of this machine opens');
     asked.length = 0;
     for (const option of ['--login', '--journey']) {
       await assert.rejects(walk(option, [{ click: 'text=Esci' }, type]), /fuori da questo computer/);
       await assert.rejects(walk(option, [{ goto: '/via' }, type]), /fuori da questo computer/);
+      // The page of others arrives while the step is waiting for its field.
+      await assert.rejects(walk(option, [{ goto: '/vuota' }, { click: 'text=Accedi' }, type]), /fuori da questo computer/);
       await assert.rejects(walk(option, [{ goto: '/via' }]), /fuori da questo computer/);
     }
     assert.ok(!asked.some((line) => /digitato|link/.test(line)), asked.join());

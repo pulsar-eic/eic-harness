@@ -366,6 +366,12 @@ test('RLS: what is only in a comment protects nothing; a quote or a path with da
   assert.match(write(NEW_MIGRATION, without.replace('ENABLE ROW LEVEL SECURITY;', 'ENABLE ROW LEVEL SECURITY -- poi FORCE ROW LEVEL SECURITY\n;')) ?? '', /manca FORCE/);
   assert.match(write(NEW_MIGRATION, TENANT_TABLE.replace('tenant_id uuid NOT NULL,', 'tenant_id uuid, -- NOT NULL')) ?? '', /manca tenant_id NOT NULL/);
   for (const text of ["'a -- b'", "'it''s /* x'", "E'it\\'s -- x'", '"a--b"']) assert.equal(write(NEW_MIGRATION, `SELECT ${text}; ${TENANT_TABLE}`), null, text);
+  // Between dollars a comment opens and ends there, and an apostrophe is only a letter.
+  for (const text of ['$$paths like uploads/*$$', "$nota$l'ordine$nota$"]) {
+    assert.match(write(NEW_MIGRATION, `COMMENT ON TABLE files IS ${text};\nCREATE TABLE loose (id uuid PRIMARY KEY);`) ?? '', /loose: manca/, text);
+    assert.equal(write(NEW_MIGRATION, `COMMENT ON TABLE files IS ${text};\n${TENANT_TABLE}`), null, text);
+  }
+  assert.match(write(NEW_MIGRATION, `${without}\nDO $$ BEGIN\n-- ALTER TABLE widgets FORCE ROW LEVEL SECURITY;\nEND $$;`) ?? '', /manca FORCE/);
   assert.equal(write(NEW_MIGRATION, '-- harness-allow-no-rls: elenco uguale per tutti\nCREATE TABLE loose (id uuid PRIMARY KEY);'), null);
 });
 

@@ -21,11 +21,20 @@ function withoutComments(text) {
   // Quoted text and names are copied whole: two dashes inside them start no comment.
   const quoted = /(?<![\w$])E'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"/iy;
   const comment = /--[^\n]*/y;
+  const dollars = /(?<![\w$])(\$(?:[a-z_]\w*)?\$)([\s\S]*?)\1/iy;
   const at = (pattern) => {
     pattern.lastIndex = i;
     return pattern.exec(text)?.[0];
   };
   while (i < text.length) {
+    dollars.lastIndex = i;
+    const block = dollars.exec(text);
+    if (block) {
+      // Text or the body of a DO: what opens in it ends in it.
+      code += block[1] + withoutComments(block[2]) + block[1];
+      i += block[0].length;
+      continue;
+    }
     let blank = at(comment);
     if (text.startsWith('/*', i)) {
       // PostgreSQL nests them.

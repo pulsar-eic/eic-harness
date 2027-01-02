@@ -223,5 +223,7 @@ test('the skill measures the commit of the code, before the one of the UX laws',
       return loop.indexOf(text);
     };
     assert.ok(at('commit convenzionale') < at('`harness/run risk`') && at('`harness/run risk`') < at('docs: leggi UX'), home);
+    // The last commit alone would hide what the one before it left outside the plan.
+    assert.ok(at('`harness/run risk <commit prima del ticket>`') < at('docs: leggi UX'), home);
   }
 });

@@ -127,7 +127,8 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 2. UI: `harness/run look <pagine> --name prima` prima di toccare il codice. Finito il codice, per ogni ticket: semplifica una volta;
    commit convenzionale con `(<slug> T1)` in fondo al soggetto, solo i path del ticket (`git add -- <file nuovi>`, poi `git commit -F - -- <path>`).
 3. Subito dopo il commit del codice, prima di ogni altro commit: `harness/run risk`. Misura l'ultimo commit: file fuori da `FILES.md`,
-   test rosso toccato, funzioni senza test. Correggi o motiva; dopo una correzione al codice ripetilo.
+   test rosso toccato, funzioni senza test. Correggi o motiva. Una correzione è un commit nuovo: dopo, `harness/run risk <commit prima del ticket>`
+   misura tutto il ticket, non solo l'ultimo pezzo.
 4. UI, dopo il commit: `harness/run look <pagine> --against prima --ticket "<slug> <Tn>"`. Un criterio `<nome>/P1` di `EXIT.md` si percorre con `--journey` e finisce
    con `{"photo":"<nome>-p1"}`. Apri le foto, poi `interface-reviewer`, al massimo tre giri; salva la sua tabella delle venti leggi UX in
    `docs/ux/leggi/<slug>-<Tn>.md` e committala (`docs: leggi UX (<slug> Tn)`). Dopo una correzione al codice ripeti le foto; il revisore riguarda le leggi toccate e aggiorna

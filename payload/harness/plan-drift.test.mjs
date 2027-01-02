@@ -106,7 +106,7 @@ test('file names with accents are compared as they are written', (t) => {
   commit('fix: x (demo T1)', { 'test/più.test.mjs': '2', 'altro/perché.md': '1' });
   assert.match(drift().stdout, /rewrites the red test[\s\S]*test\/più\.test\.mjs[\s\S]*1 file outside[\s\S]*altro\/perché\.md/);
   // T-2 is another way to write T2, and a squash merge adds its number.
-  for (const [red, fix] of [['(demo T-2)', '(demo T-2)'], ['(demo T-3)', '(demo T3)'], ['(demo T4) (#12)', '(demo T4)']]) {
+  for (const [red, fix] of [['(demo T-2)', '(demo T-2)'], ['(demo T-3)', '(demo T3)'], ['(demo T4) (#12)', '(demo T4)'], ['(demo V2-14)', '(demo V2-14)']]) {
     commit(`test: rosso ${red}`, { 'test/più.test.mjs': red });
     commit(`fix: x ${fix}`, { 'test/più.test.mjs': `${fix} cambiato` });
     assert.match(drift().stdout, /rewrites the red test/, red);
@@ -114,4 +114,28 @@ test('file names with accents are compared as they are written', (t) => {
   commit('test: altro (demo T44)', { 'test/più.test.mjs': '44' });
   commit('fix: x (demo T5)', { 'test/più.test.mjs': '5' });
   assert.equal(drift().status, 0, 'the red test of another ticket');
+});
+
+test('a correction in a new commit is measured with the whole ticket, and putting a test back is no fault', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'drift-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  const commit = (subject, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+      writeFileSync(path.join(cwd, name), text);
+    }
+    git('add', '-A');
+    git('commit', '-qm', subject, '-m', 'Rischio: nessuno');
+    return git('rev-parse', 'HEAD');
+  };
+  const drift = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./plan-drift.mjs', import.meta.url)), ...args], { cwd, encoding: 'utf8' });
+  git('init', '-qb', 'main');
+  const base = commit('plan', { 'docs/slices/demo/FILES.md': '- `a.mjs`\n- `test/a.test.mjs`', 'altro.mjs': '1' });
+  commit('test: rosso (demo T1)', { 'test/a.test.mjs': 'rosso' });
+  commit('fix: x (demo T1)', { 'a.mjs': '1', 'test/a.test.mjs': 'addolcito', 'altro.mjs': '2' });
+  commit('fix: y (demo T1)', { 'a.mjs': '2' });
+  assert.match(drift(base).stdout, /rewrites the red test[\s\S]*a\.test\.mjs[\s\S]*1 file outside[\s\S]*altro\.mjs/);
+  commit('fix: z (demo T1)', { 'test/a.test.mjs': 'rosso', 'altro.mjs': '1' });
+  assert.deepEqual([drift(base).status, drift(base).stdout], [0, '']);
 });
