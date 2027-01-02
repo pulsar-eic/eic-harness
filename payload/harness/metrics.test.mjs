@@ -294,6 +294,8 @@ test('the cause is one of the five words, on its own line', () => {
   assert.equal(causeOf('Rischio: x\nCausa: Numeri\n'), 'numeri');
   assert.equal(causeOf('Causa: accessi, la ricerca'), 'accessi');
   assert.equal(causeOf('Causa: boh'), null);
+  // The list pasted as it is says nothing.
+  assert.equal(causeOf('Causa: accessi | numeri | stati | insieme | altro'), null);
   assert.equal(causeOf('la causa: numeri'), null);
 });
 

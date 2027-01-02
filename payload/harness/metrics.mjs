@@ -103,7 +103,7 @@ export function guardBlocks(text, sinceMs) {
 
 // What a correction was about, as its commit says it: `Causa: accessi`.
 export const CAUSES = ['accessi', 'numeri', 'stati', 'insieme', 'altro'];
-const CAUSE = new RegExp(`^Causa:[ \\t]*(${CAUSES.join('|')})\\b`, 'im');
+const CAUSE = new RegExp(`^Causa:[ \\t]*(${CAUSES.join('|')})\\b(?!.*\\|)`, 'im');
 export const causeOf = (body) => CAUSE.exec(body)?.[1].toLowerCase() ?? null;
 
 /** The `Tipo:` line of `ticket` in TICKETS.md, or nothing. */
