@@ -43,11 +43,11 @@ export function parseRecovered(text) {
 }
 
 /** Commits a review ran on since `since`. One that failed counts too: an outage must not hold the work. */
-export function reviewedCommits(git, text, since = 0) {
+export function reviewedCommits(git, text, since = 0, done = /\d+/) {
   const reviewed = new Set();
   for (const line of text.split('\n')) {
-    const [, ts, range] = /^(\S+) ([0-9a-f]+\.\.[0-9a-f]+) exit \d+$/.exec(line) ?? [];
-    if (!range || Date.parse(ts) < since) continue;
+    const [, ts, range, exit] = /^(\S+) ([0-9a-f]+\.\.[0-9a-f]+) exit (\d+)$/.exec(line) ?? [];
+    if (!range || !done.test(exit) || Date.parse(ts) < since) continue;
     try {
       for (const sha of git('rev-list', range).split('\n')) reviewed.add(sha);
     } catch {
@@ -89,14 +89,14 @@ function main(argv) {
     if (exit === 0) {
       // Paths of the temporary copy say nothing once it is gone.
       const text = [realpathSync(cwd), cwd].reduce((all, dir) => all.replaceAll(`${dir}/`, ''), run.stdout);
-      const ids = recordFound(root, reviewItems(text).map((item) => ({ source: 'codex', head, text: item })));
-      if (ids.length) console.log(`Rilievi salvati: ${ids.join(', ')}. Dopo la correzione: harness/run errors fix <id> <sha>`);
+      const ids = recordFound(root, reviewItems(text).map((item) => ({ source: 'codex', base, head, text: item })));
+      if (ids.length) console.log(`Rilievi salvati: ${ids.join(', ')}. Dopo la correzione: harness/run errors fix <id> <sha>. Se il codice lo smentisce: harness/run errors dismiss <id> '<motivo>'`);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
   appendRecord(
-    path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'])), RECOVERED_LOG),
+    path.join(path.resolve(root, git(['rev-parse', '--path-format=absolute', '--git-common-dir'])), RECOVERED_LOG),
     recoveredEntry({ ts: new Date().toISOString(), base, head, exit }),
   );
   if (exit !== 0) console.error(`harness:review: ${codex} exit ${exit}: review ancora ASSENTE`);

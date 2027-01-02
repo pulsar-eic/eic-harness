@@ -153,7 +153,7 @@ test('sensitive changes survive a later docs commit; no self-certification or st
         type: 'result',
         subtype: 'success',
         is_error: false,
-        result: 'PASS T1 ' + head + ' | 3 passed',
+        result: 'CRITERION C1 OK | x\nCRITERION T1.1 OK | x\nPASS T1 ' + head + ' | 3 passed',
       },
     ];
   };

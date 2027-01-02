@@ -158,6 +158,18 @@ function hasBuildScript(root) {
   };
 }
 
+/**
+ * The projects that hold the files of a tsconfig: itself, or the ones it points to when it has no file
+ * of its own, as the templates of Vite do. There `tsc -p tsconfig.json` is green whatever the code says.
+ */
+function projectsOf(dir) {
+  const file = path.join(dir, 'tsconfig.json');
+  const text = existsSync(file) ? readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '') : '';
+  const references = /"references"\s*:\s*\[([\s\S]*?)\]/.exec(text)?.[1] ?? '';
+  const paths = Array.from(references.matchAll(/"path"\s*:\s*"([^"]+)"/g), ([, name]) => name);
+  return paths.length && /"files"\s*:\s*\[\s*\]/.test(text) ? paths : ['tsconfig.json'];
+}
+
 const TSC_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+/;
 
 /** The tsc error lines (with their indented continuations) that point at one of `touched`. */
@@ -167,7 +179,8 @@ export function errorsOnTouched(output, target, touched) {
   for (const line of String(output).split(/\r?\n/)) {
     const match = TSC_ERROR.exec(line);
     if (match) {
-      keeping = touched.has(path.posix.join(target, match[1].split(path.sep).join('/')));
+      // A referenced project nobody built, or a component that plain tsc cannot read: not errors of this file.
+      keeping = !/error TS6305:|error TS2307: .*\.(?:vue|svelte|astro)'/.test(line) && touched.has(path.posix.join(target, match[1].split(path.sep).join('/')));
       if (keeping) kept.push(line);
     } else if (keeping && /^\s/.test(line)) {
       kept.push(line);
@@ -201,13 +214,15 @@ export function typecheckGate({ touched, root, run = defaultRun, exists = exists
     }
   }
   for (const pkg of plan.builds) {
-    const build = run('pnpm', ['--filter', `./${pkg}`, 'build'], { cwd: root, timeout: BUILD_TIMEOUT_MS });
+    const build = exists(path.join(root, 'pnpm-lock.yaml'))
+      ? run('pnpm', ['--filter', `./${pkg}`, 'build'], { cwd: root, timeout: BUILD_TIMEOUT_MS })
+      : run('npm', ['run', 'build'], { cwd: path.join(root, pkg), timeout: BUILD_TIMEOUT_MS });
     const failure = failedToRun(build) ?? (build.status !== 0 ? `exit ${build.status}` : null);
     if (failure) return { logs: [...logs, { decision: 'error', reason: `build ${pkg}: ${failure}` }] };
   }
   const touchedSet = new Set(rel);
-  for (const target of plan.targets) {
-    const tsc = run('npx', ['--no-install', 'tsc', '--noEmit', '-p', 'tsconfig.json'], {
+  for (const [target, project] of plan.targets.flatMap((dir) => projectsOf(path.join(root, dir)).map((name) => [dir, name]))) {
+    const tsc = run('npx', ['--no-install', 'tsc', '--noEmit', '-p', project], {
       cwd: path.join(root, target),
       timeout: TSC_TIMEOUT_MS,
     });
@@ -311,7 +326,8 @@ function isSavedOutput(file, transcriptPath) {
   const sessionDir = path.join(path.dirname(transcriptPath), path.basename(transcriptPath, '.jsonl'));
   return (
     resolved.startsWith(path.join(sessionDir, 'tool-results') + path.sep) ||
-    /^\/tmp\/claude-[^/]+\/.*\/tasks\//.test(resolved)
+    // macOS writes the same folder as /private/tmp.
+    /^(?:\/private)?\/tmp\/claude-[^/]+\/.*\/tasks\//.test(resolved)
   );
 }
 
@@ -411,7 +427,7 @@ export function appendLog(gitDir, gate, decision, reason, now) {
 }
 
 function defaultGitDir(cwd) {
-  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' });
   return result.status === 0 ? path.resolve(cwd, result.stdout.trim()) : null;
 }
 

@@ -144,7 +144,7 @@ function gather(common) {
 
 function main(args) {
   const git = (...argv) => execFileSync('git', argv, { encoding: 'utf8' }).trim();
-  const common = path.resolve(git('rev-parse', '--git-common-dir'));
+  const common = path.resolve(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
   const log = path.join(common, LOG);
   if (args[0] === '--hook') {
     const entry = record(JSON.parse(readFileSync(0, 'utf8')));

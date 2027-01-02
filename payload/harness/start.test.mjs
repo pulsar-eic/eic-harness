@@ -82,7 +82,7 @@ if(env.HARNESS_VERIFY_CHILD){
  for(const e of [
  {type:'assistant',message:{model:'claude-'+model+'-fixture',content:[{type:'tool_use',name:'Bash',id:'1',input:{command:'node --test example.test.mjs'}}]}},
  {type:'user',message:{content:[{type:'tool_result',tool_use_id:'1',content:output}]}},
- {type:'result',subtype:'success',is_error:false,result:'PASS '+ticket+' '+git('rev-parse','HEAD')+' | # pass 1'}
+ {type:'result',subtype:'success',is_error:false,result:'CRITERION C1 OK | x\\nPASS '+ticket+' '+git('rev-parse','HEAD')+' | # pass 1'}
  ]) console.log(JSON.stringify(e));
  process.exit(0);
 }
@@ -101,6 +101,7 @@ if(!git('log','--format=%s').includes('(demo '+ticket+')')){
 if(env.MODE==='review'&&ticket==='T1'){
  if(!args.at(-1).includes('REVIEWING'))process.exit(7);
 }else exec(process.execPath,[env.VERIFY,'demo',ticket]);
+if(env.MODE==='rilievo')fs.appendFileSync('.git/harness-errors.jsonl',JSON.stringify({kind:'found',id:'00000000000000aa',source:'codex',head:git('rev-parse','HEAD'),text:'- [P1] any tenant can cancel'})+'\\n');
 if(env.MODE!=='interrupted')exec(process.execPath,[env.CHECKPOINT,'COMPLETED',ticket]);
 `,
   );
@@ -148,8 +149,17 @@ test('two tickets via Claude CLI fixture, real tests, verifier and independent l
   const r = run('7', '--all');
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T1 T2 ');
+  assert.match(r.stdout, /Review Codex ASSENTE per T1:[\s\S]*Review Codex ASSENTE per T2:/);
   assert.match(run('--status').stdout, /2\/2/);
   assert.notEqual(run('demo').status, 0);
+});
+test('an open finding of the review does not let the coordinator go on', (t) => {
+  const { cwd, run, env } = fixture(t);
+  env.MODE = 'rilievo';
+  const r = run('--all');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /T1 non è concluso, rilievi Codex aperti: 00000000000000aa/);
+  assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T1 ');
 });
 test('text PASS cannot advance and a missing completion after verification stops the loop', (t) => {
   const { cwd, run, env } = fixture(t);

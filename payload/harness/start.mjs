@@ -7,6 +7,7 @@ import { retryHint } from './retry.mjs';
 import { exitWarning, nextTicket } from './next-ticket.mjs';
 import { currentCheckpoint, checkpoint } from './checkpoint.mjs';
 import { busy, lock } from './run-lock.mjs';
+import { endNotes } from './work.mjs';
 
 function inspect(cwd, arg) {
   const state = snapshot(cwd, arg);
@@ -86,6 +87,7 @@ function main(args) {
   if (interactive && !process.stdin.isTTY) throw new Error('Usa --interactive da un terminale.');
   if (process.env.HARNESS_VERIFY_CHILD || process.env.HARNESS_RUN_TICKET)
     throw new Error('Avvio ricorsivo vietato');
+  const since = new Date().toISOString();
   const release = lock(cwd, 'start');
   if (!release) {
     console.error('Coordinatore attivo. Nessun secondo avvio.');
@@ -129,6 +131,7 @@ function main(args) {
         );
       if (JSON.stringify(after.tickets) !== JSON.stringify(state.tickets))
         throw new Error('Piano ticket cambiato. Ricontrolla Wayfinder.');
+      for (const note of endNotes({ root: cwd, slug, tickets: [ticket], since })) console.log(note);
       if (!all || after.passed.length === after.tickets.length) return 0;
       state = after;
     }

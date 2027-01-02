@@ -146,7 +146,7 @@ export function check(cwd, slug, run) {
   if (git('rev-parse', 'HEAD') !== head || readFileSync(file, 'utf8') !== intent || dirty().length)
     throw new Error('HEAD, file della slice o intent cambiati durante il confronto. Nessun esito registrato.');
   const result = { ...judge(report, points), points: points.length };
-  const dir = path.resolve(root, git('rev-parse', '--git-common-dir'));
+  const dir = path.resolve(root, git('rev-parse', '--path-format=absolute', '--git-common-dir'));
   appendRecord(
     path.join(dir, INTENT_LOG),
     `${JSON.stringify({ ts: new Date().toISOString(), slug, head, intent: digest(intent), ...result })}\n`,

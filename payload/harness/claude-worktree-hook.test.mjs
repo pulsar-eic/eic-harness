@@ -37,7 +37,8 @@ test('create prints only the worktree path after setup; remove keeps the branch'
   const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
   try {
     git('init', '-q', '-b', 'main');
-    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'i');
+    const commit = () => git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'i');
+    commit();
     mkdirSync(path.join(repo, 'harness'));
     const stub = path.join(repo, 'harness/worktree.sh');
     writeFileSync(stub, '#!/bin/sh\necho "setup $2"\ntouch "$2/.setup-done"\n');
@@ -45,6 +46,17 @@ test('create prints only the worktree path after setup; remove keeps the branch'
     const target = path.join(repo, '.claude/worktrees/feat');
     const call = (mode, input) =>
       spawnSync('node', [hook, mode], { input: JSON.stringify(input), encoding: 'utf8' });
+
+    // The harness is installed but not committed: a worktree would be born without it.
+    const early = call('create', { cwd: repo, name: 'feat' });
+    assert.equal(early.status, 1);
+    assert.match(early.stderr, /non contiene l'harness/);
+    assert.equal(existsSync(target), false);
+    assert.notEqual(git('rev-parse', '--verify', '--quiet', 'refs/heads/worktree-feat').status, 0);
+    writeFileSync(path.join(repo, 'harness/project.mjs'), '');
+    writeFileSync(path.join(repo, '.gitignore'), '.env\n');
+    git('add', '.');
+    commit();
 
     // The input Claude Code really sends: no path, only the name.
     const created = call('create', { cwd: repo, hook_event_name: 'WorktreeCreate', name: 'feat' });
@@ -59,6 +71,12 @@ test('create prints only the worktree path after setup; remove keeps the branch'
     assert.equal(again.stdout, `${target}\n`);
 
     rmSync(path.join(target, '.setup-done'));
+    writeFileSync(path.join(target, '.env'), 'A=1');
+    const kept = call('remove', { cwd: target, worktree_path: target });
+    assert.equal(kept.status, 1);
+    assert.match(kept.stderr, /\.env/);
+    assert.ok(existsSync(path.join(target, '.env')));
+    rmSync(path.join(target, '.env'));
     const removed = call('remove', { cwd: target, worktree_path: target });
     assert.equal(removed.status, 0, removed.stderr);
     assert.equal(existsSync(target), false);

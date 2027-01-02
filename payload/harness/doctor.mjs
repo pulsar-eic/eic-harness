@@ -193,7 +193,7 @@ function graphifyCommit(root) {
 function main() {
   const git = (args) => spawnSync('git', args, { encoding: 'utf8' });
   const top = git(['rev-parse', '--show-toplevel']);
-  const common = git(['rev-parse', '--git-common-dir']);
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
   // Without a working git every later check would be a misleading red.
   if (top.status !== 0 || common.status !== 0) {
     const why = `${top.stderr || common.stderr}`.trim().split('\n').at(-1) || 'git rev-parse fallito';

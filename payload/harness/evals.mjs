@@ -322,7 +322,7 @@ async function main(argv) {
       return 1;
     }
     writeFileSync(
-      path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'])), EVALS_STAMP),
+      path.join(path.resolve(root, git(['rev-parse', '--path-format=absolute', '--git-common-dir'])), EVALS_STAMP),
       `${JSON.stringify({ digest, ts: new Date().toISOString(), commit: git(['rev-parse', 'HEAD']), passed, total: cases.length })}\n`,
     );
   }

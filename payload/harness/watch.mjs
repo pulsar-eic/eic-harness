@@ -86,7 +86,7 @@ export function verdict({ values, bands, written, pending }) {
 export function evalsState(root) {
   const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   const stampFile = path.join(
-    path.resolve(root, git(['rev-parse', '--git-common-dir']).stdout.trim()),
+    path.resolve(root, git(['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim()),
     EVALS_STAMP,
   );
   let stamp = null;

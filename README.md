@@ -150,7 +150,8 @@ Un progetto installato prima della 4.2 lo aggiorna una volta chi l'ha installato
 
 - **Uniti:** `.claude/settings.json`, `.mcp.json`, `.codex/config.toml`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`. I tuoi valori vincono sempre.
 - **Diversi dai nostri:** l'installatore si ferma prima di scrivere e li elenca. Con `--force` li sostituisce e ne tiene una copia in `.git/harness-install/backup/`.
-- **Con `uninstall`:** toglie solo le nostre voci, conserva ciò che hai scritto tu e rimette al loro posto le copie di `--force`.
+- **Con `uninstall`:** toglie solo le nostre voci, conserva ciò che hai scritto tu e rimette al loro posto i file che c'erano prima, anche quelli già uguali ai nostri.
+- **Con un pacchetto più vecchio del progetto:** si ferma prima di scrivere, salvo `--force`.
 - **Mai:** commit, push o modifiche ai rami.
 
 Fuori dal progetto scrive in `~/.local/share/eic-harness`, aggiunge `~/.local/bin/graphify` se il comando

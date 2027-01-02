@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { brokenNow, criteriaPrompt, knownCriteria, merged, parseCriteria, unreadable } from './criteria.mjs';
+import { brokenNow, criteriaPrompt, knownCriteria, merged, parseCriteria, unreadable, ticketCriteria } from './criteria.mjs';
 import { readErrors } from './errors.mjs';
 import { passedTickets } from './verified.mjs';
 import { evaluateRun, verify } from './verify.mjs';
@@ -182,7 +182,7 @@ test('a verdict written after a torn line is not lost with it', (t) => {
   const { commit, log, plain } = slice(t);
   const head = commit('1');
   appendFileSync(log, '{"ts":"2026","he');
-  assert.equal(plain(`PASS T1 ${head} | # pass 3`).verdict, 'PASS');
+  assert.equal(plain(`CRITERION T1.1 OK | somma\nPASS T1 ${head} | # pass 3`).verdict, 'PASS');
   assert.deepEqual([...passedTickets(readFileSync(log, 'utf8'))], [['demo T1', head]]);
 });
 
@@ -190,4 +190,93 @@ test('a sentence about the criteria does not void a PASS, an unread refusal does
   const own = 'CRITERION C1 OK | somma\n';
   for (const said of ['No CRITERION is KO.', 'The CRITERION C1 KO of before is fixed']) assert.equal(judge(own + said).verdict, 'PASS', said);
   assert.equal(judge(`${own}Purtroppo CRITERION C2 KO per il totale`).verdict, 'NOT CHECKED');
+});
+
+test('the criteria of a ticket are the ones EXIT.md names for it', () => {
+  const exit = ['Written against: x', '- T1.1 — somma', '* `T1.2`: vuoto', '- [ ] **T1.3** altro', '| T1.4 | tabella |', '4. T1.5 numerato', '### T1.6 titolo', 'T1.7 (fuori): non in questo lavoro', '- T10.1 di un altro', 'parla di T1.9 nel testo', '```', 'T1.8 esempio', '```', '- ordini/P1 (T1): arriva', '- ordini/P2 (T2): altro', 'Non verificabile T1.3: serve un telefono vero', 'Non verificabile T1.4: no'].join('\n');
+  const { ids, gaps } = ticketCriteria(exit, 'T1');
+  assert.deepEqual(ids, ['T1.1', 'T1.2', 'T1.3', 'T1.4', 'T1.5', 'T1.6', 'ordini/P1']);
+  assert.deepEqual([...gaps], [['T1.3', 'serve un telefono vero']], 'a reason of two letters is none');
+});
+
+test('a PASS needs a proof for every criterion, or a plan that says which one has none', (t) => {
+  const { cwd, git, commit, plain, sensitive } = slice(t);
+  const exit = (text) => {
+    writeFileSync(path.join(cwd, 'docs/slices/demo/EXIT.md'), text);
+    git('add', '-A');
+    git('commit', '-qm', 'docs: criteri');
+    return git('rev-parse', 'HEAD');
+  };
+  commit('1');
+  let head = exit('- T1.1 somma\n- T1.2 rimborso una volta sola');
+  const line = (id, status) => `CRITERION ${id} ${status} | x\n`;
+  const pass = () => `PASS T1 ${head} | # pass 3`;
+  const reason = ({ verdict, evidence }) => `${verdict} ${evidence.checks.at(-1).reason ?? ''}`;
+  assert.match(reason(plain(line('T1.1', 'GAP') + line('T1.2', 'GAP') + pass())), /^NOT CHECKED Criteri senza prova: T1\.1, T1\.2\./);
+  assert.match(reason(plain(line('T1.1', 'OK') + pass())), /^NOT CHECKED Criteri senza prova: T1\.2\./);
+  assert.match(reason(plain(pass())), /senza prova: T1\.1, T1\.2/);
+  assert.equal(plain(line('T1.1', 'OK') + line('T1.2', 'OK') + line('T9.9', 'GAP') + pass()).verdict, 'PASS', 'what EXIT.md no longer names asks for nothing');
+  // Two agents: what one cannot reach the other may prove.
+  assert.equal(sensitive(line('T1.1', 'OK') + line('T1.2', 'GAP') + pass(), line('T1.1', 'GAP') + line('T1.2', 'OK') + pass()).verdict, 'PASS');
+  const half = sensitive(line('T1.1', 'OK') + line('T1.2', 'GAP') + pass(), line('T1.1', 'OK') + line('T1.2', 'GAP') + pass());
+  assert.match(reason(half), /senza prova: T1\.2/);
+  const again = sensitive('', line('T1.2', 'OK') + pass());
+  assert.deepEqual([again.verdict, again.evidence.checks[0].reused], ['PASS', true], 'only the second agent runs again');
+  head = exit('- T1.1 somma\n- T1.2 rimborso una volta sola\nNon verificabile T1.2: serve la banca vera');
+  const declared = plain(line('T1.1', 'OK') + line('T1.2', 'GAP') + pass());
+  assert.deepEqual([declared.verdict, declared.evidence.gaps], ['PASS', [{ id: 'T1.2', reason: 'serve la banca vera' }]]);
+  head = exit('La somma è giusta');
+  assert.match(reason(plain(pass())), /^NOT CHECKED Criteri senza prova: nessuno elencato/);
+  assert.match(reason(plain(line('C1', 'OK') + line('C2', 'GAP') + pass())), /senza prova: C2/);
+  assert.equal(plain(line('C1', 'OK') + pass()).verdict, 'PASS');
+});
+
+test('the verifier is told the names, and that a gap is not a proof', () => {
+  const text = criteriaPrompt(new Map(), { ids: ['T1.1'], gaps: new Map([['T1.2', 'serve la banca vera']]) });
+  assert.match(text, /\["T1\.1"\]/);
+  assert.match(text, /Never write OK for something you did not observe/);
+});
+
+test('ids are read in the ways people write them, and a file name is not one', () => {
+  const ids = (text, ticket = 'T1') => ticketCriteria(text, ticket).ids;
+  for (const line of ['T1.1, T1.2 e T1.3: somma', '- T1.1–T1.3: somma', '* T1.1-T1.3 somma', '- T1.1-3: somma', '| T1 | T1.1, T1.2, T1.3 | x |', 'T1 — T1.1 somma\nT1 — T1.2 vuoto\n- il resto regge (T1.3)', '> (T1.1) a\n+ [T1.2] b\n- [x] **T1.3**: c'])
+    assert.deepEqual(ids(line), ['T1.1', 'T1.2', 'T1.3'], line);
+  assert.deepEqual(ids('- T1.1 somma\nT1.1-prima.png e dopo\n- `T1.spec.ts` passa\nT1/note.md\nT1.2.png\n- T1.3 (fuori): no'), ['T1.1']);
+  assert.deepEqual(ids('- T1b.1 a\n- T1.1 b', 'T1b'), ['T1b.1']);
+});
+
+test('a line «Non verificabile» is read for several ids, or said not to be', () => {
+  const read = (text) => ticketCriteria(text, 'T1');
+  for (const line of ['Non verificabile T1.2, T1.3: serve la banca vera', '- [ ] **Non verificabili T1.2 e T1.3**: serve la banca vera', 'Non verificabile T1.2-T1.3 — serve la banca vera'])
+    assert.deepEqual([...read(line).gaps], [['T1.2', 'serve la banca vera'], ['T1.3', 'serve la banca vera']], line);
+  assert.deepEqual([...read('Non verificabile ordini/P1 (T1): serve la banca vera').gaps.keys()], ['ordini/P1']);
+  assert.deepEqual(read('Non verificabile T1.2: SMS').unread, ['Non verificabile T1.2: SMS']);
+});
+
+test('every gap counts, also of a criterion without an id; one taken out of the plan does not', (t) => {
+  const { cwd, git, commit, plain } = slice(t);
+  commit('1');
+  let head;
+  const exit = (text) => {
+    writeFileSync(path.join(cwd, 'docs/slices/demo/EXIT.md'), text);
+    git('add', '-A');
+    git('commit', '-qm', 'docs: criteri');
+    head = git('rev-parse', 'HEAD');
+  };
+  const run = (lines) => {
+    const { verdict, evidence } = plain(`${lines.map((line) => `CRITERION ${line}\n`).join('')}PASS T1 ${head} | # pass 3`);
+    return `${verdict} ${evidence.checks.at(-1).reason ?? ''}`;
+  };
+  exit('- T1.1 somma\n- T2.1 di un altro\n\n## Regressioni\n- I rimborsi vecchi restano');
+  assert.match(run(['T1.1 OK | somma', 'C2 GAP | rimborsi: nessun test']), /^NOT CHECKED Criteri senza prova: C2\./);
+  assert.match(run(['T1.1 OK | somma', 'C2 OK | rimborsi', 'T2.1 GAP | di un altro']), /^PASS/);
+  exit('- T1.1 somma');
+  assert.match(run(['T1.1 OK | somma', 'C2 GAP | tolto: non è più nel piano']), /^PASS/);
+  assert.match(run(['T1.1 OK | somma', 'C7 GAP | tolto: mai visto prima']), /senza prova: C7/, 'only what an earlier run named can be gone');
+  exit('- T1.1 somma\n- T1.2 rimborso\nNon verificabile T1.2: SMS');
+  assert.match(run(['T1.1 OK | somma', 'T1.2 GAP | rimborso']), /senza prova: T1\.2[\s\S]*non si legge: «Non verificabile T1\.2: SMS»/);
+});
+
+test('a criterion of a path with a long name can be answered', () => {
+  assert.equal(judge('CRITERION ordini-ricorrenti-dei-clienti-abbonati-web/P1 OK | arriva').verdict, 'PASS');
 });

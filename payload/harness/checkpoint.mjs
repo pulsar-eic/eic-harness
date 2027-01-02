@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, renameSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { findingsOn } from './errors.mjs';
 import { history, ticketCommits } from './next-ticket.mjs';
 import { RECOVERED_LOG, reviewedCommits } from './review.mjs';
 import { TICKET_PATTERN } from './verified.mjs';
@@ -83,6 +84,11 @@ export function checkpoint(cwd, phase, ticket) {
   if ((phase && !phases.includes(phase)) || (ticket != null && !TICKET_PATTERN.test(ticket)))
     throw new Error('Fase o ticket non valido');
   const { file, head, branch, previous } = info;
+  if (phase === 'COMPLETED' && ticket) {
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 }).trim();
+    const open = findingsOn(cwd, (ticketCommits(history(git), branch.slice('wt/'.length)).get(ticket) ?? []).map(({ sha }) => sha));
+    if (open.length) throw new Error(`${ticket} non è concluso, rilievi Codex aperti: ${open.map(({ id }) => id).join(', ')}. Correggili (harness/run errors fix <id> <sha>) o scartali con il fatto che li smentisce (harness/run errors dismiss <id> '<motivo>').`);
+  }
   const data = {
     head,
     // Where the phase was declared: the hook moves `head`, not this.
