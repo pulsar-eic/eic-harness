@@ -161,7 +161,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
       evalCase.allowedTools ?? 'Read,Grep,Glob',
       ...args,
     ],
-    { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 << 20 },
+    { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 256 << 20 },
   );
   if (result.error) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`] };
   // A run stopped by --max-turns still ends with a result event: judge what it did.

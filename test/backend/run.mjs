@@ -38,7 +38,12 @@ export function attempt(testCase, { project, claude = 'claude' }) {
     const looked = (outcome.calls ?? []).filter((call) => /^(?:Read|Grep|Glob|Bash):/.test(call)).map((call) => call.replaceAll(`${copy.dir}/`, ''));
     return { ...outcome, looked, diff: git('diff', '--cached', base, '--', '.', ':(exclude)hidden') };
   } finally {
-    copy.drop();
+    try {
+      copy.drop();
+    } catch (error) {
+      // Something the agent started still writes there: the answer is worth more than the folder.
+      console.error(`Copia non rimossa: ${copy.dir} (${error.code})`);
+    }
   }
 }
 
@@ -54,12 +59,30 @@ export function harnessId(project) {
 const digest = ({ prompt, project, hidden }) => createHash('sha256').update(JSON.stringify([prompt, project, hidden])).digest('hex').slice(0, 12);
 
 /** `runs` rounds over the cases. What is already in `out` is kept and not done again, unless the case has changed since. */
-export async function runAll(options) {
+export async function runAll(given) {
+  const options = { ...given, out: existsSync(given.out) ? realpathSync(given.out) : given.out };
   const lock = `${options.out}.lock`;
   // Two rounds on one file would each write over what the other has paid for.
-  if (existsSync(lock) && alive(Number(readFileSync(lock, 'utf8')))) throw new Error(`${options.out} è in uso da un altro giro`);
-  rmSync(lock, { force: true });
-  writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  const busy = () => new Error(`${options.out} è in uso da un altro giro. Se non è vero, cancella ${lock}`);
+  const aside = `${lock}.${process.pid}`;
+  if (existsSync(lock)) {
+    if (alive(Number(readFileSync(lock, 'utf8')))) throw busy();
+    try {
+      // Moved, not deleted: of two rounds that find the same dead lock, one takes it and the other stops.
+      renameSync(lock, aside);
+    } catch {
+      throw busy();
+    }
+    const taken = alive(Number(readFileSync(aside, 'utf8')));
+    if (taken) renameSync(aside, lock);
+    else rmSync(aside);
+    if (taken) throw busy();
+  }
+  try {
+    writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  } catch {
+    throw busy();
+  }
   try {
     return await rounds(options);
   } finally {
@@ -80,6 +103,11 @@ async function rounds({ harness, cases, runs, out, run }) {
   const state = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { harness, runs: [] };
   if (state.harness !== harness) throw new Error(`${out} è della versione ${state.harness}, il progetto ha la ${harness}: usa un altro file`);
   const now = new Map(cases.map((testCase) => [testCase.name, digest(testCase)]));
+  // Whole or not at all: a file cut short would lose the runs already paid.
+  const save = () => {
+    writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
+    renameSync(`${out}.tmp`, out);
+  };
   const current = (item) => item.digest === now.get(item.case);
   for (let n = 1; n <= runs; n += 1) {
     for (const testCase of cases) {
@@ -87,12 +115,16 @@ async function rounds({ harness, cases, runs, out, run }) {
       const began = Date.now();
       const outcome = await run(testCase);
       // Nothing was measured: a usage limit is not a wrong answer.
-      if (outcome.broken && !outcome.timedOut) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
+      if (outcome.broken && !outcome.timedOut) {
+        if (outcome.cost) {
+          (state.unjudged ??= []).push({ case: testCase.name, digest: now.get(testCase.name), n, failures: outcome.failures, cost: outcome.cost, answer: outcome.answer ?? '', diff: outcome.diff ?? '' });
+          save();
+        }
+        throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
+      }
       const failures = outcome.timedOut ? ['tempo scaduto'] : [...(outcome.outOfTurns && !outcome.ok ? ['limite di passi raggiunto'] : []), ...(outcome.failures ?? [])];
       state.runs.push({ case: testCase.name, digest: now.get(testCase.name), n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? Date.now() - began, answer: outcome.answer ?? '', diff: outcome.diff ?? '', looked: outcome.looked ?? [], models: outcome.models ?? [] });
-      // Whole or not at all: a file cut short would lose the runs already paid.
-      writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
-      renameSync(`${out}.tmp`, out);
+      save();
     }
   }
   return state.runs.filter((item) => now.has(item.case) && current(item) && item.n <= runs);

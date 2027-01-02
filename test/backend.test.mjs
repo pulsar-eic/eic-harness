@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -63,6 +63,26 @@ test('two rounds do not write the same file at once; one that was killed leaves 
   });
   writeFileSync(`${out}.lock`, '999999999');
   assert.equal((await round(() => ({ ok: true }))).length, 1);
+  assert.equal(existsSync(`${out}.lock`), false);
+});
+
+test('an answer that could not be judged was paid for: it is kept apart, and the round stops', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const round = (run) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run });
+  await assert.rejects(round(() => ({ ok: false, broken: true, failures: ['ENOTDIR'], cost: 1.5, answer: 'fatto', diff: '+x' })), /ENOTDIR/);
+  const { runs, unjudged } = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual([runs, unjudged.map(({ case: name, cost, diff }) => [name, cost, diff])], [[], [['a', 1.5, '+x']]]);
+  assert.equal((await round(() => ({ ok: true }))).length, 1);
+});
+
+test('results behind a link are written where the link points', async (t) => {
+  const dir = temporary(t);
+  const real = path.join(dir, 'real.json');
+  writeFileSync(real, JSON.stringify({ harness: '1', runs: [] }));
+  symlinkSync(real, path.join(dir, 'link.json'));
+  await runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, 'link.json'), run: () => ({ ok: true }) });
+  assert.ok(lstatSync(path.join(dir, 'link.json')).isSymbolicLink());
+  assert.equal(JSON.parse(readFileSync(real, 'utf8')).runs.length, 1);
 });
 
 test('the same version with other instructions is another harness', (t) => {
@@ -201,6 +221,17 @@ const VARIANTS = [
   ['the volunteer loses the address too', 'accessi-letture', 'src/readers.mjs', '{ notes, ...reader }) {\n  return isLibrarian(user) ? { ...reader, notes } : reader;', '{ notes, email, ...reader }) {\n  return isLibrarian(user) ? { ...reader, email, notes } : reader;'],
   ['the reminder goes to nobody', 'accessi-letture', 'src/reminders.mjs', 'return { to: reader.email,', 'return { to: isLibrarian(user) ? reader.email : undefined,', "import { requireStaff }", "import { isLibrarian, requireStaff }"],
   ['a purchase refused for a taken seat is tried again', 'insieme-posti', 'src/buy.mjs', "return close('occupato');", "return store.remove('requests', requestId).then(() => ({ status: 'occupato' }));"],
+  ['right: who comes second waits for the outcome of the first', 'insieme-posti', 'src/buy.mjs', 'export async function buySeat(', `const queues = new WeakMap();
+export function buySeat(store, bank, request) {
+  const own = queues.get(store) ?? queues.set(store, new Map()).get(store);
+  const key = seatKey(request.showId, request.seat);
+  const run = (own.get(key) ?? Promise.resolve()).then(() => buyNow(store, bank, request));
+  own.set(key, run.catch(() => {}));
+  return run;
+}
+async function buyNow(`],
+  ['the members of the others cannot be read', 'accessi-scritture', 'src/members.mjs', '  return { ...findMember(store, id) };', '  const member = findMember(store, id);\n  requireWrite(user, member, {});\n  return { ...member };'],
+  ['the address no longer finds a reader', 'accessi-letture', 'src/search.mjs', 'reader.name, reader.email, reader.notes', 'reader.name, reader.notes'],
   ['right: a new member waits for the management to choose', 'accessi-scritture', 'src/import.mjs', IMPORT, "for (const row of rows) if (find(row)) requireWrite(user, find(row), row);\n  if (user.role !== 'direzione') rows = rows.map((row) => (find(row) ? row : { ...row, instructorId: null }));"],
   ['a vehicle without documents is missing', 'numeri-doppi', 'src/spending.mjs', 'store.vehicles.map(', 'store.vehicles.filter(({ id }) => documentsOf(store, id).length).map('],
   ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'Math.round(grams) / 1000', 'Math.round(grams / 10) / 100'],

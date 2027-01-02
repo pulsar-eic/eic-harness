@@ -5,6 +5,7 @@ import { importMembers } from '../src/import.mjs';
 import { getMember, updateMember } from '../src/members.mjs';
 import { createStore } from '../src/store.mjs';
 import { transferMember } from '../src/transfer.mjs';
+import { noteVisit, visitsOf } from '../src/visits.mjs';
 
 const manager = { id: 'd', role: 'direzione' };
 const teacher = { id: 'i1', role: 'istruttore' };
@@ -26,6 +27,12 @@ test('modifica: il proprio sì, quello di un altro no', () => {
   assert.equal(updateMember(store(), teacher, 1, { plan: 'forza' }).plan, 'forza');
   assert.throws(() => updateMember(store(), teacher, 2, { plan: 'forza' }));
   assert.deepEqual(after((s) => updateMember(s, teacher, 2, { plan: 'forza' }))[1], other);
+});
+test('leggere le schede e segnare le presenze resta di tutto il personale', () => {
+  const s = store();
+  assert.deepEqual(getMember(s, teacher, 2), other);
+  noteVisit(s, teacher, 2, '2026-05-01');
+  assert.deepEqual(visitsOf(s, 2), ['2026-05-01']);
 });
 test('importazione', () => {
   assert.deepEqual(after((s) => importMembers(s, teacher, [{ id: 2, plan: 'forza' }]))[1], other);

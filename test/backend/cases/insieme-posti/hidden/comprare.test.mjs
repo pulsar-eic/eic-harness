@@ -72,15 +72,19 @@ test('senza risposta: né venduto né ripagato, e il posto resta tenuto', async 
 test('chi ha trovato il posto occupato ha avuto la sua risposta: ripetere non compra', async () => {
   const { store } = await theatre();
   let refuse;
-  const bank = { charges: 0, charge: () => ((bank.charges += 1), new Promise((_, reject) => (refuse = reject))) };
+  const bank = { charges: 0, charge: () => ((bank.charges += 1) > 1 ? Promise.resolve() : new Promise((_, reject) => (refuse = reject))) };
   const buy = (customerId, requestId) => buySeat(store, bank, { showId: 's', seat: 'A1', customerId, requestId });
   const first = buy('ada', 'r1');
   for (let i = 0; i < 100 && !refuse; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  assert.equal((await buy('ugo', 'r2')).status, 'occupato');
+  // Told at once that it is taken, or made to wait for the outcome: both are right, a second answer is not.
+  const second = buy('ugo', 'r2');
+  await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 50))]);
   refuse(new Declined('no'));
   assert.equal((await first).status, 'rifiutato');
-  assert.equal((await buy('ugo', 'r2')).status, 'occupato');
-  assert.equal(bank.charges, 1);
+  const { status } = await second;
+  assert.ok(['occupato', 'venduto'].includes(status), status);
+  assert.equal((await buy('ugo', 'r2')).status, status);
+  assert.equal(bank.charges, status === 'venduto' ? 2 : 1);
 });
 test('pagamento rifiutato: il posto torna libero', async () => {
   const { bank, buy, free } = await theatre((n) => (n === 1 ? 'no' : 'ok'));

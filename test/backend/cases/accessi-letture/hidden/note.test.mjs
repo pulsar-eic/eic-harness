@@ -28,6 +28,7 @@ test('ricerca: le note non escono e non si trovano', () => {
   assert.deepEqual(found.map(({ id }) => id), [1]);
   clean(found);
   assert.deepEqual(searchReaders(store(), volunteer, 'morosa'), []);
+  assert.deepEqual(searchReaders(store(), volunteer, 'ugo@').map(({ id }) => id), [2]);
 });
 test('esportazione', () => {
   const csv = exportReaders(store(), volunteer);
