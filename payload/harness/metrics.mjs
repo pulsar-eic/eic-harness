@@ -8,7 +8,9 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { readErrors } from './errors.mjs';
 import { RECOVERED_LOG, parseRecovered } from './review.mjs';
+import { VERIFIER_LOG } from './verified.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // "... (login-form T1)" or "... (billing-v2 V2-14)" at the end of the subject, or before the
@@ -97,6 +99,67 @@ export function guardBlocks(text, sinceMs) {
     reasons.set(rule, (reasons.get(rule) ?? 0) + 1);
   }
   return { total, reasons: [...reasons].sort((a, b) => b[1] - a[1]) };
+}
+
+// What a correction was about, as its commit says it: `Causa: accessi`.
+export const CAUSES = ['accessi', 'numeri', 'stati', 'insieme', 'altro'];
+const CAUSE = new RegExp(`^Causa:[ \\t]*(${CAUSES.join('|')})\\b(?!.*\\|)`, 'im');
+export const causeOf = (body) => CAUSE.exec(body)?.[1].toLowerCase() ?? null;
+
+/** The `Tipo:` line of `ticket` in TICKETS.md, or nothing. */
+export function typesIn(ticketsMd, ticket) {
+  const section = ticketsMd.split(/^(?=## )/m).find((text) => /^## T-?(\d+[a-z]?)\b/.exec(text)?.[1] === ticket.replace(/^T-?/, ''));
+  return /^Tipo:(.*)$/m.exec(section ?? '')?.[1].trim() ?? '';
+}
+
+/** Whether the fixes of a ticket of these types say their cause. */
+export const asksCause = (types) => /\b(?:dati|api)\b/i.test(types.replace(/\([^)]*\)/g, ''));
+
+/** The receipts of the verifier, oldest first. */
+export function parseReceipts(text) {
+  return text.split('\n').flatMap((line) => {
+    try {
+      const entry = JSON.parse(line);
+      return entry?.key && entry.verdict ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Tickets corrected after their first PASS. The remedy of a review is a normal step of the loop; any
+// other fix is something that the PASS and the review did not see. `history`: newest first. The first
+// PASS may be older than the window: after a fix there is always a new one, and it must not hide the fix.
+export function afterPass({ history, receipts, reviewFixes, sinceMs }) {
+  const at = new Map(history.map(({ hash }, i) => [hash, i]));
+  const first = new Map();
+  const recent = new Set();
+  for (const { key, verdict, head, ts } of receipts) {
+    if (verdict !== 'PASS' || !at.has(head)) continue;
+    if (!first.has(key)) first.set(key, at.get(head));
+    if (Date.parse(ts) >= sinceMs) recent.add(key);
+  }
+  // Ticket -> whether every fix after its PASS is a remedy of the review.
+  const fixed = new Map();
+  history.forEach(({ hash, date, kind, subject }, i) => {
+    const key = kind === 'fix' && Date.parse(date) >= sinceMs ? ticketOf(subject)?.key : null;
+    if (first.has(key) && i < first.get(key)) fixed.set(key, (fixed.get(key) ?? true) && reviewFixes.has(hash));
+  });
+  const review = [...fixed.values()].filter(Boolean).length;
+  return { passed: new Set([...recent, ...fixed.keys()]).size, review, later: fixed.size - review };
+}
+
+/** How many verifications ended without a result, and which rule stopped them. */
+export function verdictShare(receipts, sinceMs) {
+  const recent = receipts.filter(({ ts }) => Date.parse(ts) >= sinceMs);
+  const stopped = recent.filter(({ verdict }) => verdict === 'NOT CHECKED');
+  const reasons = new Map();
+  for (const { evidence } of stopped) {
+    const checks = Array.isArray(evidence?.checks) ? evidence.checks : [];
+    const reason = String(checks.find((check) => check?.verdict === 'NOT CHECKED')?.reason ?? 'senza motivo').split(':')[0];
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  return { total: recent.length, notChecked: stopped.length, reasons: [...reasons].sort((a, b) => b[1] - a[1]) };
 }
 
 export const RULES_FILE = 'docs/harness/RULES.md';
@@ -213,6 +276,9 @@ export function report({
   mapCommits = () => [],
   rules = [],
   firings = [],
+  corrected = { passed: 0, review: 0, later: 0 },
+  verdicts = { total: 0, notChecked: 0, reasons: [] },
+  causes = [],
   nowMs = Date.now(),
 }) {
   const { tickets, onePass, code, untagged, values } = measure({ commits, history, absent, blocks, rules, nowMs });
@@ -229,6 +295,15 @@ export function report({
     if (t.commits > 1) lines.push(`  ${t.key}: ${t.commits} commit`);
   }
   lines.push(`Commit di codice senza ticket: ${untagged}/${code.length} (${pct(untagged, code.length)})`);
+  const share = (part, whole) => (whole ? `${part}/${whole} (${pct(part, whole)})` : '-');
+  lines.push(
+    `Corretti dopo il PASS: ${share(corrected.later, corrected.passed)}${corrected.review ? ` · altri ${corrected.review} solo per la review` : ''}`,
+    `Verifiche senza esito: ${share(verdicts.notChecked, verdicts.total)}`,
+    ...verdicts.reasons.slice(0, 5).map(([reason, count]) => `  ${count} ${reason}`),
+  );
+  const named = CAUSES.map((cause) => [cause, causes.filter((item) => item === cause).length]).filter(([, count]) => count);
+  const unnamed = causes.filter((cause) => !cause).length;
+  lines.push(`Cause dei fix: ${[named.map(([cause, count]) => `${cause} ${count}`).join(', '), unnamed ? `senza causa ${unnamed}` : ''].filter(Boolean).join(' · ') || '-'}`);
   const slugs = [...new Set(tickets.map((t) => t.slug).filter(Boolean))];
   const lead = slugs
     .map((slug) => {
@@ -298,8 +373,33 @@ export function collect(cwd, window) {
   ).map((file) => ({ slug: file.split('/')[2] }));
   const mapCommits = (slug) =>
     lines('--format=%aI', 'HEAD', ...cut, '--', `docs/slices/${slug}/MAP.md`);
+  const receipts = parseReceipts(read(VERIFIER_LOG));
+  // A correction is recorded with the name its author gave it, often a short one.
+  const reviewFixes = new Set(
+    readErrors(root)
+      .filter(({ source, fix }) => source === 'codex' && fix)
+      .map(({ fix }) => spawnSync('git', ['rev-parse', '-q', '--verify', '--end-of-options', `${fix}^{commit}`], { cwd: root, encoding: 'utf8' }).stdout.trim())
+      .filter(Boolean),
+  );
+  const tickets = new Map();
+  const typesOf = ({ slug, key }) => {
+    const file = path.join(root, 'docs/slices', slug, 'TICKETS.md');
+    if (!tickets.has(slug)) tickets.set(slug, existsSync(file) ? readFileSync(file, 'utf8') : '');
+    return typesIn(tickets.get(slug), key.slice(slug.length + 1));
+  };
+  const causes = log(`--since=${sinceIso}`, '--format=%s%x1f%b%x1e')
+    .split('\x1e')
+    .map((entry) => entry.trimStart().split('\x1f'))
+    .filter(([subject]) => {
+      const ticket = KIND.exec(subject)?.[1] === 'fix' && ticketOf(subject);
+      return ticket?.slug && asksCause(typesOf(ticket));
+    })
+    .map(([, body]) => causeOf(body));
   return {
     root,
+    corrected: afterPass({ history, receipts, reviewFixes, sinceMs }),
+    verdicts: verdictShare(receipts, sinceMs),
+    causes,
     commits,
     history,
     sinceIso,

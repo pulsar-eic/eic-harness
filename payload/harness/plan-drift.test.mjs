@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { missingRisk, outsidePlan, plannedPaths, redTestsTouched } from './plan-drift.mjs';
+import { missingCause, missingRisk, outsidePlan, plannedPaths, redTestsTouched } from './plan-drift.mjs';
 
 test('a code commit of a ticket needs a "Rischio:" line; docs and tests do not', () => {
   assert.equal(missingRisk('feat(api): x (s T1)', 'corpo\n'), true);
@@ -138,4 +138,34 @@ test('a correction in a new commit is measured with the whole ticket, and puttin
   assert.match(drift(base).stdout, /rewrites the red test[\s\S]*a\.test\.mjs[\s\S]*1 file outside[\s\S]*altro\.mjs/);
   commit('fix: z (demo T1)', { 'test/a.test.mjs': 'rosso', 'altro.mjs': '1' });
   assert.deepEqual([drift(base).status, drift(base).stdout], [0, '']);
+});
+
+test('a fix of a dati or api ticket is asked for its cause; the others are not', () => {
+  assert.equal(missingCause('fix(api): x (s T1)', 'Rischio: y', 'dati, web'), true);
+  assert.equal(missingCause('fix(api): x (s T1)', 'Causa: accessi', 'dati'), false);
+  assert.equal(missingCause('fix(web): x (s T1)', '', 'web'), false);
+  assert.equal(missingCause('fix(web): x (s T1)', '', 'web (niente dati)'), false);
+  assert.equal(missingCause('feat(api): x (s T1)', '', 'api'), false);
+});
+
+test('a fix without its cause is told, and nothing stops', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'drift-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd });
+  const drift = () => spawnSync(process.execPath, [fileURLToPath(new URL('./plan-drift.mjs', import.meta.url))], { cwd, encoding: 'utf8' });
+  const slice = path.join(cwd, 'docs/slices/demo');
+  mkdirSync(slice, { recursive: true });
+  writeFileSync(path.join(slice, 'FILES.md'), '- `a.mjs`');
+  writeFileSync(path.join(slice, 'TICKETS.md'), '## T1 — uno\nTipo: web\n\n## T2 — due\nTipo: dati\n');
+  git('init', '-qb', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'plan');
+  const fix = (ticket, body) => {
+    git('commit', '-q', '--allow-empty', '-m', `fix: x (demo ${ticket})`, '-m', body);
+    const { status, stderr } = drift();
+    return [status, stderr.includes('manca «Causa: accessi | numeri | stati | insieme | altro»')];
+  };
+  assert.deepEqual(fix('T2', 'Rischio: y'), [0, true]);
+  assert.deepEqual(fix('T2', 'Rischio: y\nCausa: stati'), [0, false]);
+  assert.deepEqual(fix('T1', 'Rischio: y'), [0, false]);
 });

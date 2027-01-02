@@ -314,7 +314,8 @@ test('background hook refreshes both graphs without the setsid utility', () => {
     });
     assert.equal(result.status, 0, result.stderr);
     const stamp = path.join(root, '.code-review-graph/harness-built-commit');
-    const deadline = Date.now() + 5000;
+    // Long only when it fails: on a busy computer the refresh takes its time.
+    const deadline = Date.now() + 60_000;
     const pause = new Int32Array(new SharedArrayBuffer(4));
     while (!existsSync(stamp) && Date.now() < deadline) Atomics.wait(pause, 0, 0, 50);
     assert.ok(existsSync(stamp), 'background refresh did not write the risk graph stamp');

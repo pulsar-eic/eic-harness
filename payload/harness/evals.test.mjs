@@ -187,3 +187,31 @@ test('local edits, new cases and missing fingerprints invalidate a green run', a
     assert.equal(currentEvals(stamp, configDigest(cwd), 1), false);
   });
 });
+
+test('what a run cost and how long it took come with its outcome; a slow one is stopped', () => {
+  withFakeClaude(`echo '{"type":"result","result":"ok","total_cost_usd":0.42,"duration_ms":61000,"modelUsage":{"modello-1":{}}}'`, (claude, cwd) => {
+    const { ok, cost, durationMs, models } = runCase({ prompt: 'x' }, { claude, cwd });
+    assert.deepEqual(models, ['modello-1']);
+    assert.deepEqual([ok, cost, durationMs], [true, 0.42, 61000]);
+  });
+  withFakeClaude(`echo '{"type":"result","result":"ok"}'`, (claude, cwd) => {
+    const { cost, durationMs } = runCase({ prompt: 'x' }, { claude, cwd });
+    assert.deepEqual([cost, durationMs], [null, null]);
+  });
+  withFakeClaude('exec sleep 5', (claude, cwd) => {
+    const { ok, broken, timedOut, failures } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 200 });
+    assert.deepEqual([ok, broken, timedOut], [false, true, true]);
+    assert.match(failures[0], /ETIMEDOUT/);
+  });
+  // It finished and never left: what it cost is known.
+  withFakeClaude(`echo '{"type":"result","result":"fatto","total_cost_usd":1.5}'; exec sleep 5`, (claude, cwd) => {
+    const { timedOut, cost, answer } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 1500 });
+    assert.deepEqual([timedOut, cost, answer], [true, 1.5, 'fatto']);
+  });
+});
+
+test('a run stopped by the limit of turns says so', () => {
+  const ended = (subtype) => `echo '{"type":"result","subtype":"${subtype}","result":""}'`;
+  withFakeClaude(ended('error_max_turns'), (claude, cwd) => assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).outOfTurns, true));
+  withFakeClaude(ended('success'), (claude, cwd) => assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).outOfTurns, false));
+});

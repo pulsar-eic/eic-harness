@@ -220,10 +220,10 @@ export function newText(toolName, toolInput, current) {
   );
 }
 
-export function checkRls(relativePath, hunks, text, tenantColumn) {
+export function checkRls(relativePath, hunks, text, tenantColumn, tenantPolicy) {
   if (!tenantColumn || !MIGRATION_FILE.test(relativePath)) return null;
   const added = hunks.join('\n');
-  const problems = rlsProblems(text, tenantColumn).filter((problem) =>
+  const problems = rlsProblems(text, tenantColumn, tenantPolicy).filter((problem) =>
     new RegExp(String.raw`CREATE\s+(?:UNLOGGED\s+)?TABLE[^(]*\b${problem.split(':')[0]}\b`, 'i').test(added),
   );
   if (!problems.length) return null;
@@ -296,7 +296,7 @@ export function guardChange(target, { root, worktrees = [] }) {
 }
 
 // `before`: the text of the file now, when `text` is all of it after the change.
-function checkChange(relativePath, hunks, { isTracked, text, before, tenantColumn }) {
+function checkChange(relativePath, hunks, { isTracked, text, before, tenantColumn, tenantPolicy }) {
   const migration = checkMigrationEdit(relativePath, isTracked);
   if (migration) return migration;
   for (const hunk of hunks) {
@@ -314,7 +314,7 @@ function checkChange(relativePath, hunks, { isTracked, text, before, tenantColum
     }
   }
   if (MIGRATION_FILE.test(relativePath) && hunks.length) {
-    return checkRls(relativePath, hunks, text(), tenantColumn);
+    return checkRls(relativePath, hunks, text(), tenantColumn, tenantPolicy);
   }
   return null;
 }
@@ -601,6 +601,7 @@ export function evaluate(
     worktrees = () => [],
     crossWorktree = false,
     tenantColumn = null,
+    tenantPolicy = null,
   },
 ) {
   const toolName = payload.tool_name;
@@ -627,7 +628,7 @@ export function evaluate(
         const text = () => (write.append ? `${readCurrent(relativePath)}\n` : '') + write.added;
         const problem = write.rename
           ? checkMigrationRename(relativePath, releasedMigration)
-          : checkChange(relativePath, hunks, { isTracked, text, before: write.partial ? null : () => readCurrent(relativePath), tenantColumn });
+          : checkChange(relativePath, hunks, { isTracked, text, before: write.partial ? null : () => readCurrent(relativePath), tenantColumn, tenantPolicy });
         if (problem) return `${problem} (scrittura via Bash)`;
       }
     }
@@ -646,6 +647,7 @@ export function evaluate(
     text: () => newText(toolName, toolInput, readCurrent(relativePath)),
     before: () => readCurrent(relativePath),
     tenantColumn,
+    tenantPolicy,
   });
 }
 
@@ -773,9 +775,11 @@ function main() {
     ? preflight(payload.tool_input?.command ?? '', payload.cwd || root)
     : {};
   if (check.command) payload.tool_input = { ...payload.tool_input, command: check.command };
+  const { tenantColumn, tenantPolicy } = projectConfig(root);
   const reason = check.error ?? evaluate(payload, {
     root,
-    tenantColumn: projectConfig(root).tenantColumn,
+    tenantColumn,
+    tenantPolicy,
     isTracked: trackedIn(root),
     releasedMigration: releasedIn(root),
     // Aliases already in the repository's config: `git ci` where alias.ci = "commit -n".

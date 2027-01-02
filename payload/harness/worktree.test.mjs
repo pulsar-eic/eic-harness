@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -139,4 +139,41 @@ test('clean: an ignored example of .env does not keep a worktree; thousands of .
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(example), false);
   assert.match(run.stdout, /TENUTO.*many/);
+});
+
+test('setup names the guides that the worktree did not get, and is silent when it has them all', (t) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'wt-guides-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const main = path.join(base, 'repo');
+  const put = (file, text) => {
+    mkdirSync(path.dirname(path.join(main, file)), { recursive: true });
+    writeFileSync(path.join(main, file), text, { mode: 0o755 });
+  };
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: main }).status, 0, args.join(' '));
+  copyFileSync(script, (put('harness/worktree.sh', ''), path.join(main, 'harness/worktree.sh')));
+  put('harness/project.mjs', 'export const plainCommand = () => true;\nexport const projectConfig = () => ({ setupCommands: [] });\n');
+  put('scripts/graphify', '#!/bin/sh\n');
+  put('.claude/skills/interfaccia/SKILL.md', 'x');
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  const create = (name) => {
+    const made = spawnSync(path.join(main, 'harness/worktree.sh'), ['new', name], { cwd: main, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    return made;
+  };
+  assert.doesNotMatch(create('intero').stderr, /guide/);
+  put('.claude/skills/interfaccia/references/due parole.md', 'x');
+  assert.match(create('nuove').stderr, /guide.*\(1\): .*references\/due parole\.md[\s\S]*Committale/);
+  // A skill that is a link, or a clone of its own: Git says nothing of what is inside.
+  put('altrove/SKILL.md', 'x');
+  symlinkSync(path.join(main, 'altrove'), path.join(main, '.claude/skills/collegata'));
+  put('.claude/skills/clonata/SKILL.md', 'x');
+  spawnSync('git', ['init', '-q'], { cwd: path.join(main, '.claude/skills/clonata') });
+  assert.match(create('collegate').stderr, /guide.*\(3\)/);
+  rmSync(path.join(main, '.claude/skills/collegata'));
+  rmSync(path.join(main, '.claude/skills/clonata'), { recursive: true });
+  put('.gitignore', '.claude/skills/\n');
+  put('.claude/skills/interfaccia/references/ux.md', 'x');
+  assert.match(create('ignorate').stderr, /guide.*\(2\)[\s\S]*\.gitignore/);
 });

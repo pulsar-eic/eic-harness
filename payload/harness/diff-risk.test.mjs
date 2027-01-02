@@ -18,7 +18,7 @@ function withRepo(run) {
     git('config', 'user.email', 'test@example.invalid');
     git('config', 'user.name', 'test');
     mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });
-    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'review.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs', 'skill-route.mjs', 'project.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) {
+    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'models.mjs', 'review.mjs', 'verified.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs', 'skill-route.mjs', 'project.mjs', 'rls-condition.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) {
       copyFileSync(path.join(path.dirname(script), file), path.join(root, 'harness', file));
     }
     const stub = (file, body) => {

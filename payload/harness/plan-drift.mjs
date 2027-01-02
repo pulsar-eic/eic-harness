@@ -9,7 +9,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { ticketOf } from './metrics.mjs';
+import { asksCause, CAUSES, causeOf, ticketOf, typesIn } from './metrics.mjs';
 import { isTest } from './skill-route.mjs';
 
 // "Da leggere, non modificare", "Fuori scope": listed to be read, not changed.
@@ -77,9 +77,11 @@ export function missingRisk(subject, body) {
 }
 
 /** Whether the section of `ticket` in TICKETS.md has the type `riordino`. */
-export function tidies(ticketsMd, ticket) {
-  const section = ticketsMd.split(/^(?=## )/m).find((text) => /^## T-?(\d+[a-z]?)\b/.exec(text)?.[1] === ticket.replace(/^T-?/, ''));
-  return /\briordino\b/i.test(/^Tipo:(.*)$/m.exec(section ?? '')?.[1] ?? '');
+export const tidies = (ticketsMd, ticket) => /\briordino\b/i.test(typesIn(ticketsMd, ticket));
+
+// Where the corrections come from is counted by harness/run metrics: a notice, never a stop.
+export function missingCause(subject, body, types) {
+  return /^fix[(:!]/.test(subject) && asksCause(types) && !causeOf(body);
 }
 
 /** `Gia' fissati da: test/prezzo.test.js`: the tests that held the results before this ticket. */
@@ -115,7 +117,9 @@ function main(argv) {
     status = 1;
   }
   const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
-  const tidying = existsSync(ticketsMd) && tidies(readFileSync(ticketsMd, 'utf8'), ticket.key.slice(slug.length + 1));
+  const [tickets, id] = [existsSync(ticketsMd) ? readFileSync(ticketsMd, 'utf8') : '', ticket.key.slice(slug.length + 1)];
+  const tidying = tidies(tickets, id);
+  if (missingCause(subject, body, typesIn(tickets, id))) console.error(`plan-drift: nel corpo del fix di ${ticket.key} manca «Causa: ${CAUSES.join(' | ')}»`);
   if (/^fix[(:!]/.test(subject) || (tidying && !/^test[(:!]/.test(subject))) {
     const own = (line) => ticketOf(line.slice(41))?.key === ticket.key;
     const isRed = (line) => /^test[(:!]/.test(line.slice(41));

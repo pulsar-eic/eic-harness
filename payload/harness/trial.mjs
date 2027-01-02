@@ -142,7 +142,7 @@ function removeCopies(unwanted) {
  * The files a proposal may change that exist now. Git may ignore them, and agents read them anyway; what
  * else it ignores there (programs, data) stays out. Folders are read one by one, never through a link.
  */
-function targetFiles(root) {
+export function targetFiles(root) {
   const entries = (dir) => {
     for (let at = dir; at !== '.'; at = path.posix.dirname(at)) if (!lstatSync(path.join(root, at), { throwIfNoEntry: false })?.isDirectory()) return [];
     return readdirSync(path.join(root, dir), { withFileTypes: true }).map((item) => ({ name: path.posix.join(dir, item.name), item }));
@@ -197,9 +197,10 @@ export function copyProject(root, files = {}) {
   }
 }
 
+// NODE_TEST_CONTEXT makes a `node --test` inside another one skip its files and say that all is well.
 function quietEnv() {
   const env = { ...process.env, HARNESS_CODEX_STOP_GATE: '0', HARNESS_WORK_GATE: '0', HARNESS_GRAPH_REFRESH: '0' };
-  for (const name of ['CLAUDE_PROJECT_DIR', 'HARNESS_RUN_TICKET', 'HARNESS_RUN_SLUG', 'HARNESS_VERIFY_CHILD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[name];
+  for (const name of ['CLAUDE_PROJECT_DIR', 'HARNESS_RUN_TICKET', 'HARNESS_RUN_SLUG', 'HARNESS_VERIFY_CHILD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete env[name];
   return env;
 }
 
@@ -285,17 +286,48 @@ function guardCases({ root, target, before, after, cases, claude }) {
   }
 }
 
+const workers = new Set();
 const inWorker = (data) =>
   new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: data });
+    workers.add(worker);
     worker.once('message', resolve);
     worker.once('error', reject);
+    worker.once('exit', () => workers.delete(worker));
   });
+
+/** Every process started from this one, also by its children. */
+function descendants() {
+  const rows = (spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '').trim().split('\n').map((row) => row.trim().split(/\s+/).map(Number));
+  const found = [process.pid];
+  for (const parent of found) found.push(...rows.filter(([pid, from]) => from === parent && !found.includes(pid)).map(([pid]) => pid));
+  return found.slice(1);
+}
+
+/** A worker that waits for a program ends only after it: both are stopped, and nobody writes any more. */
+async function stopWorkers() {
+  let over = false;
+  const ended = Promise.all([...workers].map((worker) => worker.terminate())).then(() => (over = true));
+  for (const until = Date.now() + 5000; !over && Date.now() < until; ) {
+    for (const pid of descendants()) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // It has just ended.
+      }
+    }
+    await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 100))]);
+  }
+}
 
 /** The workers wait for the agent and cannot clean up when someone stops the trial: this thread can. */
 async function stoppable(work) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  const stop = (signal) => {
+  let stopping = false;
+  const stop = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    await stopWorkers();
     removeCopies((pid) => pid === process.pid);
     signals.forEach((name) => process.off(name, stop));
     process.kill(process.pid, signal);

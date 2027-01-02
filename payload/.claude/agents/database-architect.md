@@ -31,7 +31,8 @@ If the graph has no answer, say so in your report.
 2. Constraints live in the database: keys, uniqueness, not null, checks.
 3. Indexes follow real queries; verify them with the query plan on synthetic data.
 4. With `tenantColumn` set, each new business table has the column not null, a composite index that
-   starts with it, row level security with a policy, and a negative test between two customers.
+   starts with it, row level security with a policy that compares it with the
+   customer of the session (`tenantPolicy`, when set), and a negative test between two customers.
 5. A destructive change needs the user's yes, a backup and a way back.
 
 ## When done

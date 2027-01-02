@@ -3,6 +3,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { namesSession } from './rls-condition.mjs';
+
 export const CONFIG_FILE = 'harness.config.json';
 export const DESIGN_STATUS = ['undecided', 'existing', 'created', 'none'];
 export const DEFAULTS = {
@@ -19,6 +21,8 @@ export const DEFAULTS = {
   traits: [],
   rules: [],
   tenantColumn: null,
+  // The expression every policy compares it with; null accepts any function or query.
+  tenantPolicy: null,
   sensitivePaths: [],
   // Slices planned before this harness: kept as they are, without the sections it asks of a new one.
   oldSlices: [],
@@ -90,6 +94,10 @@ export function configProblems(root) {
   need(
     config.tenantColumn === null || /^[a-z_][a-z0-9_]*$/.test(config.tenantColumn),
     'tenantColumn deve essere null o il nome di una colonna',
+  );
+  need(
+    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && !config.tenantPolicy.replace(/'[^']*'/g, '').includes('=') && namesSession(config.tenantPolicy, config.tenantColumn)),
+    'tenantPolicy deve essere null o, con tenantColumn, la sola espressione SQL del cliente, senza la colonna e senza «=»: per esempio app.current_tenant_id()',
   );
   const { status, source, tokens } = config.designSystem;
   need(DESIGN_STATUS.includes(status), `designSystem.status deve essere ${DESIGN_STATUS.join(', ')}`);

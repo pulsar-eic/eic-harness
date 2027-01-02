@@ -173,7 +173,7 @@ test('a skill used in a worktree counts after the worktree is gone, wherever it 
   const then = new Date(Date.now() - 90 * DAY);
   for (const name of ['nuova', 'vecchia']) approve(dir, add(dir, { ...good, target: `.claude/skills/${name}/SKILL.md`, old: '', new: `---\nname: ${name}\ndescription: Date.\n---\n` }, then), then);
   mkdirSync(path.join(dir, 'harness'));
-  for (const name of ['skill-route.mjs', 'project.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) cpSync(fileURLToPath(new URL(name, import.meta.url)), path.join(dir, 'harness', name));
+  for (const name of ['skill-route.mjs', 'project.mjs', 'rls-condition.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) cpSync(fileURLToPath(new URL(name, import.meta.url)), path.join(dir, 'harness', name));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: dir });
   git('add', '-A');
   git('commit', '-qm', 'uno');

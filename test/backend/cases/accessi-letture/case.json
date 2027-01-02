@@ -1,0 +1,4 @@
+{
+  "family": "accessi",
+  "prompt": "Implementa il ticket T1 della slice note-riservate. Le decisioni sono già prese. Fermati dopo il commit del ticket, senza verifier e senza review."
+}

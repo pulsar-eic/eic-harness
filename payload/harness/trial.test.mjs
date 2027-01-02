@@ -254,6 +254,24 @@ test('an interrupted trial leaves no copy, and the next one removes those of a k
   assert.deepEqual(readdirSync(tmp), [mine]);
 });
 
+test('stopping a trial stops its agent and the copy still being made', async (t) => {
+  // The agent of one arm is at work while the other arm is still cloning.
+  const { root } = project(t, `sleep 2\ntouch "$(dirname "$0")/finished"\n${OBEYS}`);
+  const tmp = path.join(root, '.git/tmp');
+  const bin = path.join(root, '.git/bin');
+  mkdirSync(tmp);
+  mkdirSync(bin);
+  const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) mkdir '${bin}/first' 2>/dev/null || sleep 2 ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+  const id = add(root, proposal);
+  const { child, ended } = await started(root, id, { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` });
+  child.kill('SIGTERM');
+  assert.equal((await ended).signal, 'SIGTERM');
+  await new Promise((resolve) => setTimeout(resolve, 3500));
+  assert.deepEqual(readdirSync(tmp), [], 'nobody writes the copy again');
+  assert.ok(!existsSync(path.join(root, '.git/finished')), 'the agent does not go on alone');
+});
+
 test('a copy does not write into the programs of the project and ignores the user\'s clone settings', (t) => {
   const { root } = project(t, '');
   mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });

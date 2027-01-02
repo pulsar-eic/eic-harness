@@ -142,7 +142,8 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 6. Una review Codex secondo `REVIEW.md` per lavoro Claude, prima del ticket
    successivo: `harness/run review --commit <sha>` (può durare minuti: timeout
    lungo o background). Mai autoreview. Una sola remediation, in un commit nuovo
-   `fix: … (<slug> T1)`, mai `--amend`, e di nuovo `harness/run verify`; poi
+   `fix: … (<slug> T1)`, mai `--amend`, e di nuovo `harness/run verify`. Il `fix` di un ticket `dati` o `api` dice nel corpo anche
+   `Causa: accessi | numeri | stati | insieme | altro`: `harness/run metrics` le conta. Poi
    `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto e
    `harness/run errors lesson <id>` per ogni errore corretto, anche del verifier. Salva solo il contesto durevole in Engram.
 7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket

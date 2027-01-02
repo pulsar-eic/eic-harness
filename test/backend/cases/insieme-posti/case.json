@@ -1,0 +1,4 @@
+{
+  "family": "insieme",
+  "prompt": "Implementa il ticket T1 della slice comprare-un-posto. Le decisioni sono già prese. Fermati dopo il commit del ticket, senza verifier e senza review."
+}

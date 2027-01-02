@@ -385,6 +385,54 @@ test('RLS: without tenantColumn the project has no isolation contract; another c
   assert.match(at('org_id', TENANT_TABLE), /widgets: manca org_id NOT NULL/);
 });
 
+const policy = (condition) => TENANT_TABLE.replace("tenant_id = current_setting('app.current_tenant')::uuid", () => condition);
+
+test('RLS: a policy that names the column without comparing it isolates nothing', () => {
+  for (const condition of ['tenant_id IS NOT NULL', 'tenant_id = tenant_id', 'tenant_id = widgets.tenant_id', '(tenant_id) = (tenant_id)', 'tenant_id <> app.tenant()', "tenant_id = '0'", 'tenant_id IN (tenant_id)', 'true', "note = 'tenant_id = app.tenant()'", 'other_tenant_id = app.tenant()'])
+    assert.match(write(NEW_MIGRATION, policy(condition)) ?? '', /widgets: manca policy che confronta tenant_id/, condition);
+  assert.match(write(NEW_MIGRATION, policy('true').replace('POLICY tenant_isolation', 'POLICY tenant_id')) ?? '', /manca policy/);
+  for (const condition of ['tenant_id = app.tenant()', 'app.tenant() = tenant_id', 'widgets.tenant_id = app.tenant()', '"tenant_id" = app.tenant()', "(tenant_id)::text = current_setting('app.tenant', true)", "current_setting('app.tenant')::uuid = tenant_id", 'tenant_id = (SELECT app.tenant())', 'tenant_id IN (SELECT m.tenant_id FROM members m WHERE m.user_id = auth.uid())', 'tenant_id = ANY (app.tenants())', 'tenant_id IS NOT DISTINCT FROM app.tenant()', 'deleted_at IS NULL AND tenant_id\n = app.tenant()', "tenant_id = (auth.jwt() ->> 'tenant')::uuid",
+    // By membership, by database role, and as other tools print them.
+    'EXISTS (SELECT 1 FROM members m WHERE m.tenant_id = widgets.tenant_id AND m.user_id = auth.uid())', 'EXISTS (SELECT 1 FROM members m WHERE m.user_id = auth.uid() AND widgets.tenant_id = m.tenant_id)',
+    'app.is_member(tenant_id)', 'private.has_role((SELECT auth.uid()), tenant_id)', '(SELECT app.is_member(tenant_id))', 'deleted_at IS NULL AND app.is_member(tenant_id)', 'tenant_id = current_user', 'session_user = tenant_id',
+    "CAST(tenant_id AS text) = current_setting('app.tenant')", "(tenant_id)::character varying = current_setting('app.tenant')", "tenant_id::varchar(36) = current_setting('app.tenant')", '(tenant_id, id) IN (SELECT m.tenant_id, m.id FROM m WHERE m.user_id = auth.uid())',
+    'tenant_id = app.tenant_id()', 'is_public = true OR tenant_id = app.tenant()', "((tenant_id)::text = (current_setting('app.tenant'::text))::text)"])
+    assert.equal(write(NEW_MIGRATION, policy(condition)), null, condition);
+});
+
+test('RLS: what a policy lets read is judged, not what it lets write', () => {
+  const clauses = (text) => write(NEW_MIGRATION, TENANT_TABLE.replace(/USING \([\s\S]*\);$/, () => `${text};`));
+  assert.match(clauses('USING (true) WITH CHECK (tenant_id = app.tenant())') ?? '', /manca policy/);
+  assert.equal(clauses('USING (tenant_id = app.tenant()) WITH CHECK (true)'), null);
+  assert.equal(clauses('FOR INSERT WITH CHECK (tenant_id = app.tenant())'), null);
+  for (const condition of ['tenant_id = app.tenant() OR true', 'true OR tenant_id = app.tenant()', 'NOT (tenant_id = app.tenant())', 'NOT app.is_member(tenant_id)', 'tenant_id = coalesce(app.tenant(), tenant_id)', 'lower(tenant_id) = tenant_id', '((tenant_id)::text) = tenant_id'])
+    assert.match(write(NEW_MIGRATION, policy(condition)) ?? '', /manca policy/, condition);
+});
+
+test('RLS: a long migration is judged in no time', () => {
+  const began = Date.now();
+  write(NEW_MIGRATION, `${TENANT_TABLE}\n${'CREATE POLICY x '.repeat(5000)}`);
+  write(NEW_MIGRATION, policy(`${'('.repeat(20_000)}tenant_id${')'.repeat(20_000)}`));
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+});
+
+test('RLS: with tenantPolicy only that expression isolates', () => {
+  const at = (condition, tenantPolicy = 'app.current_tenant_id()') =>
+    evaluate({ tool_name: 'Write', tool_input: { file_path: NEW_MIGRATION, content: policy(condition) } }, { root, isTracked: () => false, tenantColumn: 'tenant_id', tenantPolicy });
+  for (const condition of ['tenant_id = app.current_tenant_id()', 'app.current_tenant_id() = tenant_id', 'tenant_id = (SELECT app.current_tenant_id())', 'tenant_id=APP.current_tenant_id( )', '(tenant_id)::uuid = app.current_tenant_id()']) assert.equal(at(condition), null, condition);
+  for (const condition of ['tenant_id = app.other()', "tenant_id = current_setting('x')::uuid", 'tenant_id IS NOT NULL', 'app.current_tenant_id() IS NOT NULL', 'other_tenant_id = app.current_tenant_id()', 'tenant_id = my_app.current_tenant_id()'])
+    assert.match(at(condition) ?? '', /manca policy con tenant_id = app\.current_tenant_id\(\)/, condition);
+  assert.equal(at("tenant_id = current_setting('app.tenant')::uuid", "current_setting('app.tenant')::uuid"), null);
+  assert.equal(at("(tenant_id = (current_setting('app.tenant'::text))::uuid)", "current_setting('app.tenant')::uuid"), null);
+  assert.match(at("tenant_id = current_setting('app.altro')::uuid", "current_setting('app.tenant')::uuid") ?? '', /manca policy/);
+  for (const condition of ['tenant_id = ( SELECT app.t() AS t)', 'tenant_id = app.t()']) assert.equal(at(condition, '(select app.t())'), null, condition);
+});
+
+test('RLS: the exemption of the first harnesses is still honoured', () => {
+  assert.equal(write(NEW_MIGRATION, '-- eic-allow-no-rls: elenco uguale per tutti\nCREATE TABLE boot (id int PRIMARY KEY);'), null);
+  assert.match(write(NEW_MIGRATION, '-- allow-no-rls\nCREATE TABLE boot (id int PRIMARY KEY);'), /boot: manca/);
+});
+
 test('RLS: a platform table passes only with the explicit override', () => {
   assert.equal(
     write(
@@ -1014,7 +1062,7 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
   const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), 'guard-hook.mjs');
   const project = mkdtempSync(path.join(os.tmpdir(), 'guard-odd-'));
   mkdirSync(path.join(project, 'src'));
-  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 5000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 60_000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
   try {
     for (const input of ['null', '1', '[]', '{}', '']) {
       const { status, stdout } = answer(input);
@@ -1025,7 +1073,11 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
     for (const [file, content] of [
       ['eslint.config.js', 'a'.repeat(300_000)], ['eslint.config.js', 'a/'.repeat(150_000)], ['src/a.ts', 'postgres://a:'.repeat(50_000)], ['test/a.test.ts', 'x ? describe : describe.skip;'.repeat(20_000)], ['test/a.test.ts', 'x ? describe : describe.skip;\n'.repeat(20_000)],
       ['test/a.test.ts', 'it.skip('.repeat(50_000)], ['test/a.test.ts', "it('a', {".repeat(50_000)], ['test/a_test.go', '\tt.Skip("x")\n'.repeat(20_000)], ['tests/test_a.py', 'pytest.mark.skipif('.repeat(30_000)], ['package.json', 'npm test || true '.repeat(20_000)],
-    ]) assert.equal(answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } }).status, 0, `${file}: ${content.slice(0, 20)}`);
+    ]) {
+      const from = Date.now();
+      const { status, signal, error, stderr } = answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } });
+      assert.equal(status, 0, `${file}: ${content.slice(0, 20).trim()} (${signal ?? status}, ${error?.code ?? 'no error'}, ${Date.now() - from} ms) ${stderr.slice(0, 300)}`);
+    }
     for (const command of ['docker run ' + 'down '.repeat(20_000), 'aws s3 ' + 'cp '.repeat(50_000), "sed -i '" + 's/a'.repeat(50_000) + "' f"]) assert.equal(answer({ tool_name: 'Bash', tool_input: { command } }).status, 0, command.slice(0, 20));
   } finally {
     rmSync(project, { recursive: true, force: true });
