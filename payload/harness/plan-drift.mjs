@@ -117,13 +117,20 @@ function main(argv) {
   const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
   const tidying = existsSync(ticketsMd) && tidies(readFileSync(ticketsMd, 'utf8'), ticket.key.slice(slug.length + 1));
   if (/^fix[(:!]/.test(subject) || (tidying && !/^test[(:!]/.test(subject))) {
-    const redFiles = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${ticket.key})`, 'HEAD^'])
+    const own = (line) => ticketOf(line.slice(41))?.key === ticket.key;
+    const isRed = (line) => /^test[(:!]/.test(line.slice(41));
+    // The test as its newest test(...) commit left it.
+    const version = new Map();
+    const redFiles = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${slug} `, 'HEAD^'])
       .split('\n')
-      .filter((line) => / test[(:!]/.test(` ${line.slice(41)}`))
+      // By the tag as it is read everywhere: `(demo T-1)` and `(demo T1) (#12)` are T1 too.
+      .filter((line) => isRed(line) && own(line))
       .flatMap((line) =>
-        git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0'),
-      )
-      .filter(Boolean);
+        git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0').filter(Boolean).map((file) => {
+          if (!version.has(file)) version.set(file, line.slice(0, 40));
+          return file;
+        }),
+      );
     const held = tidying ? heldBy(body) : [];
     redFiles.push(...held);
     const lost = held.filter((file) => !isTest(file) || !existsSync(path.join(root, file)));
@@ -132,10 +139,12 @@ function main(argv) {
       console.log('A tidying starts with a test(...) commit, green on the old code; when the tests are already there, name them in the body: "Già fissati da: <file>".');
       status = 1;
     }
-    // Only what the fix commit itself changed: a wide base also holds the test(...) commit,
-    // and its own test file is not a rewrite.
-    const fixFiles = git(root, ['diff', '--name-only', '-z', 'HEAD^', 'HEAD']).split('\0').filter(Boolean);
-    const touched = redTestsTouched(fixFiles, redFiles);
+    // Only what the fix commits changed: a wide base also holds the test(...) commit, and its own test
+    // file is not a rewrite. A test that is again what it was has been put back, not rewritten.
+    const filesOf = (...range) => git(root, ['diff', '--name-only', '--no-renames', '-z', ...range]).split('\0').filter(Boolean);
+    const fixes = git(root, ['log', '--no-merges', '--format=%H %s', `${base}..HEAD`]).split('\n').filter((line) => line && own(line) && !isRed(line)).map((line) => line.slice(0, 40));
+    const fixFiles = [...new Set([...filesOf('HEAD^', 'HEAD'), ...fixes.flatMap((sha) => filesOf(`${sha}^`, sha))])];
+    const touched = redTestsTouched(fixFiles, redFiles).filter((file) => filesOf(version.get(file) ?? base, 'HEAD').includes(file));
     if (touched.length) {
       console.log(tidying ? `plan-drift: the tidying rewrites the tests that hold the results of today in ${ticket.key}:` : `plan-drift: the fix rewrites the red test of ${ticket.key}:`);
       for (const file of touched) console.log(`  ${file}`);

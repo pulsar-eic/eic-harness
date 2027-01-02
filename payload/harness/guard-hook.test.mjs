@@ -359,6 +359,22 @@ test('RLS: a new table without FORCE or policy is blocked, with what is missing'
   );
 });
 
+test('RLS: what is only in a comment protects nothing; a quote or a path with dashes is not a comment', () => {
+  const without = TENANT_TABLE.replace(/ALTER TABLE widgets FORCE[^;]*;/, '');
+  for (const comment of ['-- ALTER TABLE widgets FORCE ROW LEVEL SECURITY;', '/* ALTER TABLE widgets FORCE ROW LEVEL SECURITY; */', '/* a /* b */ ALTER TABLE widgets FORCE ROW LEVEL SECURITY; */'])
+    assert.match(write(NEW_MIGRATION, `${without}\n${comment}`) ?? '', /widgets: manca FORCE ROW LEVEL SECURITY/, comment);
+  assert.match(write(NEW_MIGRATION, without.replace('ENABLE ROW LEVEL SECURITY;', 'ENABLE ROW LEVEL SECURITY -- poi FORCE ROW LEVEL SECURITY\n;')) ?? '', /manca FORCE/);
+  assert.match(write(NEW_MIGRATION, TENANT_TABLE.replace('tenant_id uuid NOT NULL,', 'tenant_id uuid, -- NOT NULL')) ?? '', /manca tenant_id NOT NULL/);
+  for (const text of ["'a -- b'", "'it''s /* x'", "E'it\\'s -- x'", '"a--b"']) assert.equal(write(NEW_MIGRATION, `SELECT ${text}; ${TENANT_TABLE}`), null, text);
+  // Between dollars a comment opens and ends there, and an apostrophe is only a letter.
+  for (const text of ['$$paths like uploads/*$$', "$nota$l'ordine$nota$"]) {
+    assert.match(write(NEW_MIGRATION, `COMMENT ON TABLE files IS ${text};\nCREATE TABLE loose (id uuid PRIMARY KEY);`) ?? '', /loose: manca/, text);
+    assert.equal(write(NEW_MIGRATION, `COMMENT ON TABLE files IS ${text};\n${TENANT_TABLE}`), null, text);
+  }
+  assert.match(write(NEW_MIGRATION, `${without}\nDO $$ BEGIN\n-- ALTER TABLE widgets FORCE ROW LEVEL SECURITY;\nEND $$;`) ?? '', /manca FORCE/);
+  assert.equal(write(NEW_MIGRATION, '-- harness-allow-no-rls: elenco uguale per tutti\nCREATE TABLE loose (id uuid PRIMARY KEY);'), null);
+});
+
 test('RLS: without tenantColumn the project has no isolation contract; another column is honoured', () => {
   const at = (tenantColumn, content) =>
     evaluate({ tool_name: 'Write', tool_input: { file_path: 'prisma/migrations/1_x/migration.sql', content } }, { root, isTracked: () => false, tenantColumn });

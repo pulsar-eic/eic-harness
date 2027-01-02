@@ -18,5 +18,6 @@
   "rules": [],
   "tenantColumn": null,
   "sensitivePaths": [],
+  "oldSlices": [],
   "freshRetry": 5
 }

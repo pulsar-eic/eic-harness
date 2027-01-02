@@ -20,6 +20,8 @@ export const DEFAULTS = {
   rules: [],
   tenantColumn: null,
   sensitivePaths: [],
+  // Slices planned before this harness: kept as they are, without the sections it asks of a new one.
+  oldSlices: [],
   // How many tickets may start again with a new agent after two FAIL (retry.mjs); 0 turns it off.
   freshRetry: 5,
 };
@@ -83,6 +85,7 @@ export function configProblems(root) {
   need(config.description === null || line(config.description), 'description deve essere una riga di massimo 300 caratteri');
   need(!config.configured || config.description, 'description è vuota: che cosa si costruisce e per chi');
   need(texts(config.sensitivePaths), 'sensitivePaths deve essere una lista di percorsi');
+  list('oldSlices', (item) => typeof item === 'string' && item.trim() && !/^\.{1,2}$|[\\/\p{Cc}]/u.test(item), 'ogni voce è il nome di una cartella di docs/slices');
   need(Number.isInteger(config.freshRetry) && config.freshRetry >= 0 && config.freshRetry <= 100, 'freshRetry deve essere un numero intero da 0 a 100');
   need(
     config.tenantColumn === null || /^[a-z_][a-z0-9_]*$/.test(config.tenantColumn),

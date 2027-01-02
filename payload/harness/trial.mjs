@@ -90,8 +90,27 @@ function feed(cwd, input, ...args) {
   return result.stdout.trim();
 }
 
+/** Does `name` stay in `dir`, also through the links that are there now? An agent may have left some. */
+function staysIn(dir, name) {
+  const file = path.resolve(dir, name);
+  const below = (from, to) => to.startsWith(from + path.sep);
+  // Many disks write .GIT where .git is.
+  const inGit = (from, to) => path.relative(from, to).split(path.sep).some((part) => part.toLowerCase() === '.git');
+  if (path.isAbsolute(name) || !below(path.resolve(dir), file) || inGit(path.resolve(dir), file)) return false;
+  let there = file;
+  while (!lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
+  try {
+    const [home, real] = [realpathSync(dir), realpathSync(there)];
+    return (real === home || below(home, real)) && !inGit(home, real);
+  } catch {
+    // A link to nothing: writing would create what it points to.
+    return false;
+  }
+}
+
 function put(dir, files = {}) {
   for (const [name, text] of Object.entries(files)) {
+    if (!staysIn(dir, name)) throw new Error(`percorso fuori dalla copia: ${name}`);
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     writeFileSync(path.join(dir, name), text);
   }
@@ -187,11 +206,21 @@ function quietEnv() {
 /** One run of a case in a clean copy; the hidden check arrives when the agent has finished. */
 export function runInCopy(evalCase, copy, options) {
   copy.reset();
-  put(copy.dir, evalCase.files);
+  const refused = (files) => {
+    try {
+      put(copy.dir, files);
+      return null;
+    } catch (error) {
+      return { ok: false, broken: true, failures: [error.message] };
+    }
+  };
+  const early = refused(evalCase.files);
+  if (early) return early;
   const env = quietEnv();
   const outcome = runCase(evalCase, { ...options, cwd: copy.dir, env, args: ['--strict-mcp-config', '--no-session-persistence', ...(evalCase.check ? ['--permission-mode', 'acceptEdits'] : [])] });
   if (outcome.broken || !evalCase.check) return outcome;
-  put(copy.dir, evalCase.check.files);
+  const late = refused(evalCase.check.files);
+  if (late) return { ...outcome, ...late };
   const [command, ...args] = evalCase.check.run;
   const result = spawnSync(command, args, { cwd: copy.dir, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 16 << 20 });
   // A check that cannot start says nothing about the instructions; one that never ends does.

@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { projectConfig } from './project.mjs';
 import { verifyCommands } from './stack.mjs';
+import { TEST_PATH } from './test-integrity.mjs';
 import { refused, runnerOf } from './test-runners.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -80,7 +81,7 @@ const summaryLine = new RegExp(
 );
 const badCount = /\b[1-9]\d*\s+(?:failed|failures?|errors?|skipped|todo|cancelled|flaky|did not run|pending|xfailed|interrupted)\b/i;
 const negative =
-  /^(?:(?:Error: )?No (?:test files|tests) (?:were |are )?(?:found|collected)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9]|(?:#|ℹ)\s+pass\s+0\b)/i;
+  /^(?:(?:Error: )?No (?:test files|tests) (?:were |are )?(?:found|collected)|ran 0 tests?(?=\.?$| (?:in|across) \d)|(?:#|ℹ)\s+(?:fail|cancelled|skipped|todo)\s+[1-9]\d*|(?:#|ℹ)\s+pass\s+0\b)/i;
 // Written by the runners in this case only: «fail: retry policy» is a message of the code under test.
 const redLine = /^(?:FAIL|not ok)\b/;
 const nothingRan = /\b0 (?:passed|tests?\b)/i;
@@ -92,11 +93,26 @@ const refuses = (line, index, lines) =>
   (/^Error:/i.test(line) && !lines.slice(index + 1).some((later) => summaryLine.test(later) || /^(?:#|ℹ) pass/.test(later)));
 const clean = (output) => stripVTControlCharacters(output).split(/\r?\n/).map((line) => line.trim());
 
+/**
+ * The words of the runner in the line that decided, and the test file it names. The rest was written by the
+ * code under test, or is the title of a test: it may hold names and passwords, and the receipt stays on disk.
+ */
+function runnerWords(line) {
+  const known = negative.exec(line)?.[0];
+  if (known) return known;
+  if (summaryLine.test(line)) return line.replace(/\s*\((?![\d.:]+\s?m?s?\))[^()]*\)/g, '');
+  const point = /^not ok(?: \d+)?/.exec(line)?.[0];
+  if (point) return point;
+  const file = line.split(/\s+/).find((word) => /^[\w@./-]+$/.test(word) && TEST_PATH.test(word));
+  const head = [/^(?:FAIL|Error:)/i.exec(line)?.[0], file].filter(Boolean).join(' ');
+  return line === head ? head : `${head} [testo omesso]`;
+}
+
 /** Why a run was turned down: the line that decided, without what could be somebody's data. */
 export function rejectedLine(output, command = '') {
   const line = runnerOf(command, config.testRunners) ? null : clean(output).find(refuses);
   return line
-    ? line.replace(/\S+@\S+/g, '[email]').replace(/\d{6,}/g, '[numero]').slice(0, 160)
+    ? runnerWords(line).slice(0, 160)
     : 'riepilogo assente, tagliato o incompleto';
 }
 const positive =

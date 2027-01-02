@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -213,4 +213,17 @@ test('graph not at HEAD after refresh: refuses instead of reporting a stale map'
     assert.match(result.stderr, /not HEAD/);
     assert.equal(result.stdout, '');
   });
+});
+
+test('the skill measures the commit of the code, before the one of the UX laws', () => {
+  for (const home of ['.claude', '.agents']) {
+    const loop = readFileSync(path.join(path.dirname(script), '..', home, 'skills/implementa/SKILL.md'), 'utf8').split('## 5. Loop')[1];
+    const at = (text) => {
+      assert.ok(loop.includes(text), text);
+      return loop.indexOf(text);
+    };
+    assert.ok(at('commit convenzionale') < at('`harness/run risk`') && at('`harness/run risk`') < at('docs: leggi UX'), home);
+    // The last commit alone would hide what the one before it left outside the plan.
+    assert.ok(at('`harness/run risk <commit prima del ticket>`') < at('docs: leggi UX'), home);
+  }
 });
