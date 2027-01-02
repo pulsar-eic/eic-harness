@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -165,6 +165,14 @@ test('setup names the guides that the worktree did not get, and is silent when i
   assert.doesNotMatch(create('intero').stderr, /guide/);
   put('.claude/skills/interfaccia/references/due parole.md', 'x');
   assert.match(create('nuove').stderr, /guide.*\(1\): .*references\/due parole\.md[\s\S]*Committale/);
+  // A skill that is a link, or a clone of its own: Git says nothing of what is inside.
+  put('altrove/SKILL.md', 'x');
+  symlinkSync(path.join(main, 'altrove'), path.join(main, '.claude/skills/collegata'));
+  put('.claude/skills/clonata/SKILL.md', 'x');
+  spawnSync('git', ['init', '-q'], { cwd: path.join(main, '.claude/skills/clonata') });
+  assert.match(create('collegate').stderr, /guide.*\(3\)/);
+  rmSync(path.join(main, '.claude/skills/collegata'));
+  rmSync(path.join(main, '.claude/skills/clonata'), { recursive: true });
   put('.gitignore', '.claude/skills/\n');
   put('.claude/skills/interfaccia/references/ux.md', 'x');
   assert.match(create('ignorate').stderr, /guide.*\(2\)[\s\S]*\.gitignore/);

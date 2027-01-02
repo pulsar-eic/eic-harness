@@ -48,8 +48,8 @@ missing_guides() {
   local dir="$1" file missing=()
   while IFS= read -r -d '' file; do
     [[ -e "$main/$file" && ! -e "$dir/$file" ]] && missing+=("$file")
-  done < <(git -C "$main" ls-files -z --cached --others -- HARNESS.md CLAUDE.md AGENTS.md REVIEW.md \
-    ':(glob).claude/skills/**/*.md' ':(glob).claude/agents/**/*.md' ':(glob).claude/rules/**/*.md' ':(glob).agents/skills/**/*.md')
+  done < <(cd "$main" && find -L HARNESS.md CLAUDE.md AGENTS.md REVIEW.md .claude/skills .claude/agents .claude/rules .agents/skills \
+    -name node_modules -prune -o -type f -name '*.md' -print0 2>/dev/null)
   ((${#missing[@]})) || return 0
   echo "ATTENZIONE: guide del checkout principale che nel worktree non ci sono (${#missing[@]}): $(printf '%s\n' "${missing[@]:0:3}" | paste -sd ';' -)" >&2
   echo "Committale nel ramo di partenza (se Git le ignora, togli prima la riga da .gitignore), poi ricrea il worktree." >&2
