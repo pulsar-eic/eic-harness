@@ -3,6 +3,9 @@ import { test } from 'node:test';
 
 import { rlsProblems } from './rls-scan.mjs';
 
+// Work done, not time passed: a busy computer must not make an installation look broken.
+const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+
 const migration = (rest) => `CREATE TABLE invoices (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
@@ -143,9 +146,9 @@ test('the name of a policy is not its table', () => {
 test('a migration of six hundred tables is read in a moment', () => {
   const columns = Array.from({ length: 28 }, (_, i) => `  campo_${i} text NOT NULL DEFAULT '',\n`).join('');
   const sql = Array.from({ length: 600 }, (_, i) => `CREATE TABLE t${i} (\n  id uuid,\n  tenant_id uuid NOT NULL,\n${columns}  n int\n);\nALTER TABLE t${i} ENABLE ROW LEVEL SECURITY;\nALTER TABLE t${i} FORCE ROW LEVEL SECURITY;\nCREATE INDEX i${i} ON t${i} (tenant_id, id);\nCREATE POLICY p${i} ON t${i} USING (tenant_id = app.t());\n`).join('');
-  const from = Date.now();
+  const from = cpu();
   assert.deepEqual(rlsProblems(sql, 'tenant_id'), []);
-  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+  assert.ok(cpu() - from < 1500, `${cpu() - from} ms`);
 });
 
 test('the shape of a subquery decides what it lets through', () => {
@@ -202,7 +205,7 @@ test('a policy written by EXECUTE is read too, with its doubled quotes', () => {
 });
 
 test('a hostile condition is judged in no time', () => {
-  const began = Date.now();
+  const began = cpu();
   for (const condition of ['('.repeat(50_000), `${'f(tenant_id, '.repeat(16_000)}1${')'.repeat(16_000)}`, `${'NOT ('.repeat(20_000)}a`, 'a = b OR '.repeat(50_000), `${'CASE WHEN '.repeat(5000)}a`, `${'(SELECT '.repeat(20_000)}a`, `${'(a) = ('.repeat(20_000)}a`, `${'coalesce('.repeat(20_000)}a`, `${'exists(select 1 from t where '.repeat(5000)}a`, "';".repeat(20_001)])
     judge(condition);
   judge(`${'SELECT '.repeat(50_000)}false`);
@@ -210,7 +213,7 @@ test('a hostile condition is judged in no time', () => {
   for (let i = 0; i < 40; i += 1) nested = `(SELECT b FROM m WHERE m.id = project_id AND ${nested}) = true`;
   judge(nested);
   rlsProblems(migration('CREATE POLICY p ON invoices USING ('.repeat(4000)), 'tenant_id');
-  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+  assert.ok(cpu() - began < 5000, `${cpu() - began} ms`);
 });
 
 const TABLE = (name = 'invoices') => `CREATE TABLE ${name} (id uuid, tenant_id uuid NOT NULL, UNIQUE (tenant_id, id));\nALTER TABLE ${name} ENABLE ROW LEVEL SECURITY;\nALTER TABLE ${name} FORCE ROW LEVEL SECURITY;\n`;
@@ -296,9 +299,9 @@ test('a configured subquery is the same with the names that PostgreSQL adds when
 
 test('a hostile migration is read in no time', () => {
   for (const sql of ['CREATE INDEX '.repeat(70_000), Array.from({ length: 60_000 }, (_, i) => `$t${i}$ `).join(''), `CREATE TABLE a (${'tenant_id '.repeat(90_000)}`, `${TABLE('a')}`.repeat(2500), 'CREATE TABLE a ('.repeat(20_000), 'ALTER TABLE x '.repeat(60_000), 'CREATE INDEX a ON b '.repeat(45_000), '-- migrate:down\n'.repeat(50_000)]) {
-    const from = Date.now();
+    const from = cpu();
     rlsProblems(sql, 'tenant_id');
-    assert.ok(Date.now() - from < 2000, `${Date.now() - from} ms ${sql.slice(0, 30)}`);
+    assert.ok(cpu() - from < 2000, `${cpu() - from} ms ${sql.slice(0, 30)}`);
   }
 });
 
@@ -408,7 +411,7 @@ test('a query makes a table also with its options, and a renamed column keeps it
   assert.equal(problems(`${old}ALTER TABLE invoices RENAME COLUMN account_id TO tenant_id;`), '');
   assert.match(problems(`${old.replace('account_id = app.t()', 'true')}ALTER TABLE invoices RENAME COLUMN account_id TO tenant_id;`), /^invoices: manca policy/);
   assert.match(problems(`CREATE TABLE invoices (id uuid, tenant_id uuid NOT NULL);\nALTER TABLE invoices ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;\n${GOOD}CREATE INDEX ON invoices (tenant_id, id);\nDROP INDEX invoices_tenant_id_id_idx;`), /manca indice/);
-  const from = Date.now();
+  const from = cpu();
   problems(`${TABLE()}${'ALTER TABLE invoices RENAME COLUMN a TO tenant_id;\n'.repeat(15_000)}`);
-  assert.ok(Date.now() - from < 2000, `${Date.now() - from} ms`);
+  assert.ok(cpu() - from < 2000, `${cpu() - from} ms`);
 });

@@ -289,8 +289,8 @@ Your first tool call must be Bash: graphify explain <a symbol or file of the tic
       const events = run(agent, prompt, root, evidence.timeoutMs);
       let { defect, ...result } = evaluateRun(events, models[agent], ticket, head, known, agent === agents.at(-1) ? photos : []);
       // Two agents share the criteria: what is missing is known when the last one has spoken.
-      const missing = result.verdict === 'PASS' && agent === agents.at(-1) ? unproven(wanted, merged([...evidence.checks, result])) : [];
-      if (missing.length) result = { ...result, verdict: 'NOT CHECKED', reason: `Criteri senza prova: ${missing.join(', ')}. Serve un test che li dimostri; se qui non si può, con il sì dell’utente una riga in EXIT.md: «Non verificabile <id>: <motivo>»` };
+      const missing = result.verdict === 'PASS' && agent === agents.at(-1) ? unproven(wanted, merged([...evidence.checks, result]), known) : [];
+      if (missing.length) result = { ...result, verdict: 'NOT CHECKED', reason: `Criteri senza prova: ${missing.join(', ')}. Serve un test che li dimostri; se qui non si può, con il sì dell’utente una riga in EXIT.md: «Non verificabile <id>: <motivo>»${wanted.unread.length ? `. Questa riga non si legge: «${wanted.unread.join('», «')}» (servono gli id e un motivo di almeno 10 caratteri)` : ''}` };
       const lost = brokenNow(before, result.criteria ?? []).map(({ id }) => id);
       if (defect) recordFound(root, [{ source: 'verifier', key, head, text: defect + (lost.length ? ' [prima era verificato: ' + lost.join(', ') + ']' : '') }]);
       if (result.reason) console.error(agent + ': ' + result.reason);

@@ -89,7 +89,7 @@ function main(argv) {
     if (exit === 0) {
       // Paths of the temporary copy say nothing once it is gone.
       const text = [realpathSync(cwd), cwd].reduce((all, dir) => all.replaceAll(`${dir}/`, ''), run.stdout);
-      const ids = recordFound(root, reviewItems(text).map((item) => ({ source: 'codex', head, text: item })));
+      const ids = recordFound(root, reviewItems(text).map((item) => ({ source: 'codex', base, head, text: item })));
       if (ids.length) console.log(`Rilievi salvati: ${ids.join(', ')}. Dopo la correzione: harness/run errors fix <id> <sha>. Se il codice lo smentisce: harness/run errors dismiss <id> '<motivo>'`);
     }
   } finally {

@@ -117,6 +117,19 @@ const HOLDS = /^\s{0,3}[-*] \[P[0-2]\]/;
 /** The findings of `harness/run review` that somebody still has to correct, or dismiss with a reason. */
 export const openFindings = (cwd) => readErrors(cwd).filter(({ source, fix, dismissed, text }) => source === 'codex' && !fix && !dismissed && HOLDS.test(text));
 
+/** The open findings about one of these commits: the one reviewed, or any commit of the range that was. */
+export function findingsOn(cwd, shas) {
+  const own = new Set(shas);
+  const range = ({ base, head }) => {
+    try {
+      return base ? git(cwd, 'rev-list', `${base}..${head}`).split('\n') : [];
+    } catch {
+      return [];
+    }
+  };
+  return own.size ? openFindings(cwd).filter((item) => own.has(item.head) || range(item).some((sha) => own.has(sha))) : [];
+}
+
 const same = (one, other) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`);
 /** The errors that name one of these files, latest first. */
 export function errorsFor(cwd, files) {

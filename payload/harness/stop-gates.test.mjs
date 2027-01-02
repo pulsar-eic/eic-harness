@@ -457,6 +457,8 @@ test('a tsconfig that only points to others checks them, not nothing', (t) => {
   assert.deepEqual(calls.splice(0), ['./tsconfig.app.json']);
   assert.notEqual(gate("src/a.ts(1,1): error TS6305: Output file 'lib/b.d.ts' has not been built").block, true, 'not an error of the code');
   assert.deepEqual(calls.splice(0), ['./tsconfig.app.json', './lib']);
+  assert.notEqual(gate("src/a.ts(2,17): error TS2307: Cannot find module './App.vue' or its corresponding type declarations.").block, true, 'tsc does not read the files of Vue');
+  calls.length = 0;
   config('{ "include": ["src"], "references": [{ "path": "./lib" }] }');
   gate('');
   assert.deepEqual(calls, ['tsconfig.json'], 'it has files of its own');

@@ -179,8 +179,8 @@ export function errorsOnTouched(output, target, touched) {
   for (const line of String(output).split(/\r?\n/)) {
     const match = TSC_ERROR.exec(line);
     if (match) {
-      // TS6305: a referenced project nobody built, not an error of this file.
-      keeping = !/error TS6305:/.test(line) && touched.has(path.posix.join(target, match[1].split(path.sep).join('/')));
+      // A referenced project nobody built, or a component that plain tsc cannot read: not errors of this file.
+      keeping = !/error TS6305:|error TS2307: .*\.(?:vue|svelte|astro)'/.test(line) && touched.has(path.posix.join(target, match[1].split(path.sep).join('/')));
       if (keeping) kept.push(line);
     } else if (keeping && /^\s/.test(line)) {
       kept.push(line);

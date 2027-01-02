@@ -16,6 +16,9 @@ import {
   unreviewedCommits,
 } from './guard-hook.mjs';
 
+// Work done, not time passed: a busy computer must not make an installation look broken.
+const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+
 const root = '/repo';
 const tracked = new Set(['apps/api/src/database/migrations/0300_old.sql']);
 const run = (payload) => evaluate(payload, { root, isTracked: (file) => tracked.has(file), tenantColumn: 'tenant_id' });
@@ -410,10 +413,10 @@ test('RLS: what a policy lets read is judged, not what it lets write', () => {
 });
 
 test('RLS: a long migration is judged in no time', () => {
-  const began = Date.now();
+  const began = cpu();
   write(NEW_MIGRATION, `${TENANT_TABLE}\n${'CREATE POLICY x '.repeat(5000)}`);
   write(NEW_MIGRATION, policy(`${'('.repeat(20_000)}tenant_id${')'.repeat(20_000)}`));
-  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+  assert.ok(cpu() - began < 5000, `${cpu() - began} ms`);
 });
 
 test('RLS: with tenantPolicy only that expression isolates', () => {
@@ -512,9 +515,9 @@ test('RLS: an Edit does not answer for a table of another schema, nor for what i
 });
 
 test('test integrity: a long line with many modifiers is read in time', () => {
-  const from = Date.now();
+  const from = cpu();
   evaluate({ tool_name: 'Write', tool_input: { file_path: path.join(root, 'test/long.test.js'), content: `const t = [${`"it.only('x')",`.repeat(40_000)}];` } }, { root, isTracked: () => false });
-  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+  assert.ok(cpu() - from < 1500, `${cpu() - from} ms`);
 });
 
 test('test integrity: focused or titled skips and swallowed gates are blocked', () => {

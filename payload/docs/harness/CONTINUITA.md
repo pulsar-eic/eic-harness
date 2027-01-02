@@ -213,7 +213,7 @@ comando lo dice e lo scrive nell'errore: guarda prima quel diff. Un `PASS` che s
 bocciato prima diventa `NOT CHECKED`.
 
 Un criterio senza prova ferma il `PASS`: vale per un `GAP` e per un criterio di `EXIT.md` che il
-verifier non nomina. Con due agenti basta che uno dei due lo provi. Il rimedio è un test che lo
+verifier non nomina, e anche per le regressioni senza id. Un criterio tolto dal piano non conta. Con due agenti basta che uno dei due lo provi. Il rimedio è un test che lo
 dimostri. Se qui non si può (serve un telefono, una banca vera), l'utente dice sì e `EXIT.md` prende
 la riga `Non verificabile T1.2: <motivo>`: il `PASS` passa, la ricevuta conserva il motivo e la fine
 del lavoro lo ripete all'utente. Un piano senza id chiede almeno un criterio provato. I `PASS` già
@@ -262,7 +262,8 @@ Ogni rilievo di Codex, compresi quelli di `harness/run review`, e ogni FAIL del
 verifier finiscono anche in `.git/harness-errors.jsonl`, comune a tutti i
 worktree, e ci restano dopo la correzione. Un PASS chiude i FAIL del suo ticket;
 `resolve` chiude il rilievo dello Stop; per gli altri usa
-`harness/run errors fix <id> <sha>`. Prima di un ticket `harness/run next` mostra
+`harness/run errors fix <id> <sha>`, o `harness/run errors dismiss <id> '<motivo>'` se il
+codice lo smentisce. Prima di un ticket `harness/run next` mostra
 gli errori già trovati nei file della slice: controlla che non tornino.
 
 Dopo due FAIL di fila `harness/run retry <slug> <Tn>` fa ripartire un agente nuovo dal
