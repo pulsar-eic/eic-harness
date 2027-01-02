@@ -5,7 +5,8 @@
       "dati",
       "api",
       "web",
-      "difetto"
+      "difetto",
+      "riordino"
     ],
     "traits": [
       "database",
@@ -24,7 +25,8 @@
       "app",
       "dati",
       "api",
-      "difetto"
+      "difetto",
+      "riordino"
     ],
     "traits": [
       "personal-data",
@@ -40,7 +42,8 @@
     "label": "sito",
     "types": [
       "web",
-      "difetto"
+      "difetto",
+      "riordino"
     ],
     "traits": [],
     "proofs": [
@@ -53,7 +56,8 @@
     "types": [
       "dati",
       "api",
-      "difetto"
+      "difetto",
+      "riordino"
     ],
     "traits": [
       "api"
@@ -68,7 +72,8 @@
       "documenti",
       "dati",
       "api",
-      "difetto"
+      "difetto",
+      "riordino"
     ],
     "traits": [
       "personal-data"

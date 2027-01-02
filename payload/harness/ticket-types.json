@@ -26,24 +26,23 @@
     "when": "a page or component",
     "agent": "frontend-engineer",
     "skills": [
-      "project-design-system",
-      "frontend-ui-engineering"
+      "interfaccia"
     ],
     "guides": [
       "browser"
     ],
-    "proof": "test del componente e pagina vera a 360 e 1440"
+    "proof": "test del componente, foto e misure a 360 e 1440 (harness/run look)"
   },
   "app": {
     "when": "a phone app: touch, camera, position, offline",
-    "agent": "ux-mobile-engineer",
+    "agent": "frontend-engineer",
     "skills": [
-      "project-design-system"
+      "interfaccia"
     ],
     "guides": [
       "browser"
     ],
-    "proof": "schermo da telefono con tocco, poi senza rete e al ritorno della rete"
+    "proof": "foto da telefono (harness/run look), prova con tocco, poi senza rete e al ritorno della rete"
   },
   "documenti": {
     "when": "OCR, reading documents, AI extraction and generation",
@@ -65,5 +64,16 @@
       "tdd"
     ],
     "proof": "test rosso che riproduce il difetto, nel primo commit"
+  },
+  "riordino": {
+    "when": "code made clearer or easier to change, with the same results",
+    "agent": "quello della zona toccata",
+    "skills": [
+      "test-driven-development"
+    ],
+    "guides": [
+      "riordino"
+    ],
+    "proof": "test che fissano i risultati di oggi in un commit `test(...)` proprio, verdi prima e dopo senza cambiarli"
   }
 }

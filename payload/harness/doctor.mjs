@@ -44,14 +44,15 @@ export function summarize(results) {
 // A failure whose output carries a sandbox mark, run where the sandbox mounted its placeholder.
 export function classify(name, { ok, output, sandboxed }) {
   if (ok) return { name, status: 'OK', detail: '' };
-  // A test run names its first failing test; anything else ends with its error.
+  // A test run names its first failing test, the inner one of a group, with its error; anything else ends with its error.
+  const [, test, why] = /^ *(not ok .*)$(?:(?!^ *(?:not )?ok )[^])*?^ *error: *(?:[|>]-?\n *)?(.*)$/m.exec(output) ?? [];
   const decisive =
-    /^not ok .*$/m.exec(output)?.[0] ?? output.trim().split('\n').filter(Boolean).at(-1) ?? 'nessun output';
+    (test && `${test}: ${why}`) ?? /^ *(not ok .*)$/m.exec(output)?.[1] ?? output.trim().split('\n').filter(Boolean).at(-1) ?? 'nessun output';
   // A read-only file system proves the sandbox by itself. The
   // settings.local.json message is a sandbox mark only where the placeholder is mounted.
   const readOnly = /EROFS|Read-only file system/.test(output);
   const env = readOnly || (sandboxed && SANDBOX_MARKS.some((mark) => mark.test(output)));
-  return { name, status: env ? 'ENV' : 'ROSSO', detail: decisive.slice(0, 140) };
+  return { name, status: env ? 'ENV' : 'ROSSO', detail: decisive.slice(0, 300) };
 }
 
 export function breakerCheck(breaker, now) {

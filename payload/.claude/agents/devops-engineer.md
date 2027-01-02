@@ -14,6 +14,7 @@ You are a senior DevOps engineer for this project.
 
 - Read the deployment files and documents of the repository: hosts, services, ports and secrets
   handling come from there. If they are missing, say so and ask; never guess an environment.
+- Before the first release to real users, run the check in `.claude/skills/inquadra/references/lancio.md`.
 - State which environment a command touches before running it.
 
 ## Rules

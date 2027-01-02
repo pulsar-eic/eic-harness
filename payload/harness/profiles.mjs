@@ -8,7 +8,7 @@ import path from 'node:path';
 import { PROFILES, projectConfig } from './project.mjs';
 import { projectFiles } from './stack.mjs';
 
-const SCREEN = ['project-design-system', 'frontend-ui-engineering', 'playwright', 'motion-craft', 'ui-audit'];
+const SCREEN = ['interfaccia', 'playwright'];
 
 export const chosen = (config) => config.profiles.filter((name) => Object.hasOwn(PROFILES, name)).map((name) => PROFILES[name]);
 export const typesOf = (config) => [...new Set(chosen(config).flatMap((profile) => profile.types))];

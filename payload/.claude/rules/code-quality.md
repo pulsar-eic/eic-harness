@@ -12,4 +12,6 @@ description: Baseline for every source file, whatever the language
 - No debug output in committed code; use the project logger, without secrets or personal data.
 - A new behaviour has a test that fails without it. A new entry point also tests invalid input and a user
   without permission.
+- Tidying changes no result. Pin what the code answers today with tests first, in their own commit; an answer that looks
+  wrong, even by a cent, stays and goes to the user as a question.
 - A new dependency, language or build tool needs the user's yes.

@@ -7,9 +7,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { intentProblems, mustFollow } from './intent.mjs';
 import { models } from './models.mjs';
-import { indexRows, ticketTypes } from './next-ticket.mjs';
+import { indexRows, parseTickets, ticketTypes } from './next-ticket.mjs';
 import { configProblems } from './project.mjs';
 import { TYPES } from './skill-route.mjs';
+import { pathProblems } from './ux-path.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HOOKS = {
@@ -27,6 +28,8 @@ const DOCS = [
   'docs/harness/CONTINUITA.md', 'docs/harness/INSTRUCTION_POLICY.md',
   'docs/harness/MEMORY_POLICY.md', 'docs/harness/SECURITY.md', 'docs/harness/RULES.md',
 ];
+// The guides the interface team reads, one or more for each agent (interfaccia/references/squadra.md).
+const GUIDES = ['ux-heuristics', 'design-everyday-things', 'lean-ux', 'refactoring-ui', 'web-typography', 'microinteractions', 'top-design', 'ios-hig-design', 'steve-jobs-design-review', 'hillclimb'];
 const SLICE_SECTIONS = {
   'MAP.md': ['Written against:', '## Cosa esiste oggi', '## Regressioni da proteggere', '## Domande aperte'],
   'EXIT.md': ['Written against:', 'Cosa può cambiare'],
@@ -58,6 +61,7 @@ export function problems(root) {
   };
 
   DOCS.forEach(read);
+  GUIDES.forEach((name) => read(`.claude/ux/${name}/GUIDE.md`));
   found.push(...configProblems(root));
   const settings = json('.claude/settings.json');
   for (const [event, scripts] of Object.entries(HOOKS)) {
@@ -97,17 +101,20 @@ export function problems(root) {
 
   const slices = file('docs/slices');
   const rows = new Map(indexRows(read('docs/slices/INDEX.md')).map((row) => [row.slug, row]));
+  const open = (name) => !/^chiusa\b/i.test(rows.get(name)?.status ?? '');
   for (const entry of existsSync(slices) ? readdirSync(slices, { withFileTypes: true }) : []) {
     if (!entry.isDirectory()) continue;
     const dir = `docs/slices/${entry.name}`;
+    const files = {};
     for (const name of ['intent.md', 'MAP.md', 'TICKETS.md', 'FILES.md', 'EXIT.md']) {
-      const text = read(`${dir}/${name}`);
+      const text = (files[name] = read(`${dir}/${name}`));
       for (const marker of text ? (SLICE_SECTIONS[name] ?? []) : []) need(text.includes(marker), `${dir}/${name}: manca «${marker}»`);
       if (name === 'intent.md' && text && mustFollow(text, rows.get(entry.name)?.created))
         found.push(...intentProblems(text).map((problem) => `${dir}/${name}: ${problem}`));
-      if (name === 'TICKETS.md' && !/^chiusa\b/i.test(rows.get(entry.name)?.status ?? ''))
+      if (name === 'TICKETS.md' && open(entry.name))
         for (const type of unknownTypes(text)) found.push(`${dir}/${name}: tipo sconosciuto «${type}», usa ${Object.keys(TYPES).join(', ')}`);
     }
+    if (open(entry.name)) found.push(...pathProblems(root, files, parseTickets(files['TICKETS.md']).map(({ id }) => id)).map((problem) => `${dir}: ${problem}`));
   }
   return [...new Set(found)];
 }

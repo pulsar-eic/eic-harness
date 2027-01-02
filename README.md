@@ -52,6 +52,47 @@ linguaggi, parti, comandi e solo le regole che servono a te. Se il progetto camb
 secondo linguaggio, l'avvio della sessione lo segnala e `harness/run instructions` la riscrive. Ciò che scrivi
 tu fuori da quella sezione non viene toccato.
 
+## Schermate
+
+Tutto ciò che l'utente vede passa da una sola skill, `interfaccia`. Si chiede a parole:
+
+- «serve una schermata per…»: prima del codice, due percorsi possibili, una bozza da provare e una prova di chi non ne sa
+  nulla. Il percorso che approvi diventa la lista di criteri che i ticket devono dimostrare, uno per uno;
+- «controlla la UX di questa pagina»: «pronta» o «non pronta», con i problemi in ordine di gravità e le foto, senza
+  modifiche. Prima gli errori che chi usa la pagina non nota;
+- «è scomoda», «si sbagliano sempre»: un problema alla volta. Misura e soglia si fissano prima; la versione nuova resta solo
+  se un giudice, che non sa quale sia, la preferisce. Togliere qualcosa è sempre una proposta: decidi tu;
+- «migliora questa schermata», «non mi piace»: la prima volta lavora la squadra intera. Uno usa la pagina come la useresti tu, uno legge requisiti e codice,
+  poi ti arrivano poche domande e la richiesta di esempi; tre disegnano senza vedersi e scegli tu. Poi uno costruisce e altri
+  controllano: ogni difetto va a chi è del mestiere, e lo verifica un altro. La pagina che approvi diventa la campione: per le altre entrano solo gli agenti che servono;
+- «controlla la UI», «sembrano programmi diversi»: revisione dell'aspetto, senza modifiche. Uno misura, un altro guarda solo le foto; un difetto conta se ha
+  una regola, un fatto e una correzione;
+- «si rompe sul tablet», «sistema i difetti trovati»: una causa alla volta, nel punto che la corregge ovunque, con le stesse foto prima e dopo;
+- «voglio qualcosa come questi esempi»: domande su stile, esempi e librerie, poi `DESIGN.md` e una pagina campione;
+- «no, meno bordi»: la correzione diventa una regola di quel progetto e vale anche la volta dopo.
+
+**Quanto deve avere effetti lo scegli tu**, guardando tre immagini della stessa pagina: *quieto*, *vivo* (luce, vetro, profondità) o *scena*
+(in più un momento costruito per quel prodotto). Il vetro sta sui comandi, mai sotto una tabella; contrasto, velocità e «riduci movimento» si misurano.
+`harness/run scene <file.json>` disegna oggetti e stanze in 3D con luce e ombre vere, sul tuo computer, senza librerie nel prodotto.
+
+Venti leggi della UX (Hick, Fitts, Jakob, Miller, Doherty…) sono una regola: ogni schermata di un ticket ha un esito con prova per ciascuna, e una
+violazione che danneggia chi usa la pagina blocca il `PASS`. Gli agenti della squadra usano le dieci guide di design di
+[Wondel.ai](https://skills.wondel.ai/skills/design/), ognuno le sue e in ordine.
+
+Per le app iPhone e iPad c'è una guida a parte, con le prove da fare sul simulatore. Per un lavoro importante prepara anche
+una breve prova con persone vere: un agente che riesce non dimostra che riesca una persona.
+
+`harness/run look <indirizzo>` fotografa la pagina da telefono e da computer e la misura: scorrimento laterale, testo
+tagliato, contrasto, pulsanti troppo piccoli, comandi da tastiera, movimento, tempo di apertura. Con `--against` confronta due versioni e
+dice che cosa non c'è più. Con `--stress` cerca da solo dove la pagina cede: larghezze di mezzo, nomi lunghi, importi grandi, attesa, vuoto, errore. Usa Chrome, Chromium o Edge già installati. Un ticket con una schermata non può avere
+`PASS` senza foto del suo codice, e il giudizio sull'aspetto è di un agente che non l'ha disegnata.
+
+## Da dove partire
+
+Per una richiesta larga l'harness sceglie prima la strada, poi misura: «voglio fare un'app», «è lenta», «il codice è un pasticcio», «la gente se
+ne va». Un riordino non cambia i risultati: i test li fissano prima, e un risultato che sembra sbagliato te lo chiede. «Siamo pronti per andare
+online?» fa undici prove sull'insieme, dalla copia dei dati ripristinata davvero ai servizi esterni spenti, e risponde «pronta» o «non pronta».
+
 ## Linguaggi
 
 | Riconosciuto da solo | Prove accettate dal verifier |
@@ -77,6 +118,9 @@ harness/run propose show <id>
 harness/run propose rollback <id>
 ```
 
+Anche le schermate imparano: se un difetto già corretto torna, `harness/run look` se ne accorge e chiede la lezione. Gli agenti la leggono
+prima del lavoro successivo, e ciò che si può misurare diventa un controllo.
+
 Guardie, permessi, verifier e test non possono essere modificati in questo modo.
 
 ## Che cosa installa
@@ -88,9 +132,9 @@ Guardie, permessi, verifier e test non possono essere modificati in questo modo.
 | Hook Git | prima del commit le regole delle guardie sul diff in stage; i due grafi tornano a HEAD dopo commit, merge e cambio ramo. I tuoi hook restano: aggiungi `harness/run commit-gate \|\| exit 1` a `pre-commit` e `harness/refresh-graphs.sh --git-hook` agli altri. Se `core.hooksPath` è fuori dal progetto non ne scrive nessuno |
 | Server MCP | Engram (memoria locale) e Context7 (documentazione) |
 | Plugin Claude | `codex@openai-codex`, `caveman@caveman` |
-| Agenti | 14, con il modello assegnato a ciascuno |
-| Skill | 10 dell'harness, senza legami con uno stack, e 16 di terzi, scaricate dagli autori al commit fissato |
-| Comandi | `harness/run`: locate (da dove partire quando la richiesta non nomina file o funzioni), stack, instructions, propose, doctor, status, next, start, risk, verify, review, metrics e altri |
+| Agenti | 22, con il modello assegnato a ciascuno |
+| Skill | 8 dell'harness, senza legami con uno stack, e 11 di terzi, scaricate dagli autori al commit fissato |
+| Comandi | `harness/run`: locate (da dove partire quando la richiesta non nomina file o funzioni), look (foto e misure di una schermata), stack, instructions, propose, doctor, status, next, start, risk, verify, review, metrics e altri |
 
 Il funzionamento quotidiano è in `HARNESS.md`, che trovi nel progetto dopo l'installazione.
 
@@ -133,6 +177,8 @@ eic-harness uninstall [cartella]                       # toglie i file e riprist
 - Le istruzioni dell'harness sono in italiano; i testi del tuo prodotto seguono la lingua che scegli.
 - `harness/run evals` non parte da solo: usa i modelli e consuma la tua quota.
 - Le skill occupano meno di 1 MB nel progetto.
+- `look` misura pagine web. Per iPhone e Android accetta le foto del simulatore, senza misure.
+- Le misure dicono se una schermata è rotta, non se è bella: quel giudizio resta tuo.
 
 ## Sicurezza
 

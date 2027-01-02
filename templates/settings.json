@@ -28,6 +28,9 @@
       "Bash(graphify explain:*)",
       "Bash(graphify affected:*)"
     ],
+    "ask": [
+      "Bash(harness/run look * --remote*)"
+    ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",

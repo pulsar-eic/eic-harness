@@ -1,6 +1,6 @@
 ---
 name: inquadra
-description: 'Turn a loose user request into a short, approved intent.md before any planning or code. Use FIRST when the user describes a change in their own words without naming exactly what to touch ("questa sezione non funziona", "non mi piace com''è fatta", "vorrei cambiare la pagina X", "sistemiamo Y"), when a request may open a new docs/slices effort, and before /ricognizione and /wayfinder. Starts with a triage that skips the brief for small, precise changes. Not for "implementa", "wayfinder N" or "slice <slug>": those are `implementa`.'
+description: 'Turn a loose user request into a short, approved intent.md before any planning or code. Use FIRST when the user describes a change in their own words without naming exactly what to touch ("questa sezione non funziona", "non mi piace com''è fatta", "vorrei cambiare la pagina X", "sistemiamo Y"), on a broad one ("voglio fare un''app", "è lenta", "il codice è un pasticcio", "siamo pronti per andare online?"), when a request may open a new docs/slices effort, and before /ricognizione and /wayfinder. Starts with a triage that skips the brief for small, precise changes. Not for "implementa", "wayfinder N" or "slice <slug>": those are `implementa`.'
 ---
 
 # Inquadra
@@ -35,6 +35,10 @@ new effort under `docs/slices/`.
 
 Undecided: run step 2, which is cheap, and decide on what it finds. Still undecided: write it.
 
+**Broad request** about the whole product (new app or site, slow, tangled code, people leaving, ready to go
+online): read `references/strade.md` first. It says what comes first and which number proves it. «È pronta?»
+goes straight to `references/lancio.md`: a check, not an effort.
+
 ## 2. Initial checks (read-only, about ten commands)
 
 The goal is to identify the surface, not to map it: the full inventory is ricognizione's job,
@@ -51,7 +55,9 @@ and doing it here writes it twice.
    sources: it is the fastest way from «questa sezione» to a file.
 5. `graphify explain "<entry symbol>"` on the page or controller found; one
    `graphify affected "<symbol>" --depth 1` if a change of behaviour is likely.
-6. UI: the design system named in `harness.config.json`, for the components involved.
+6. UI: the design system named in `harness.config.json`, for the components involved. A new screen or flow, a new way to do a
+   job, or a page the user does not like goes through `interfaccia`, guide `squadra.md`: its questions replace «Domande aperte» here, so the user is asked once,
+   and the path approved there gives «Esito voluto» its points. With no interface, nothing.
 
 Stop as soon as the surface, the kind of request and the existing effort (if any) are known.
 
@@ -94,6 +100,8 @@ Autore: <utente>. Data: <gg/mm/aaaa>. Origine: idea | bug | anomalia | ticket. S
 - **Nothing the user did not say goes in as theirs.** Your guess about domain, states, permissions or
   the result is an open question, with a recommended answer the user can accept in one word.
 - **Names come from code, schema and ADRs**: no synonyms the repository does not use.
+
+- **A quantity is written with its number of today**, measured, next to the one wanted: «veloce» cannot be judged.
 
 ## 4. Confirm with the user, once
 

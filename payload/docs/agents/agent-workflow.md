@@ -64,7 +64,7 @@ Migration: si/no + tabella
 Test che deve passare: <comando reale>
 Fuori scope: ...
 Bloccato da: T1, T2 | nessuno
-Tipo: dati | api | web | app | documenti | difetto
+Tipo: dati | api | web | app | documenti | difetto | riordino
 ```
 
 ## Implementazione Claude

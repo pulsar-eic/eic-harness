@@ -65,6 +65,7 @@ test('a fix may not rewrite a test file of the red commit; code and other files 
     ['apps/api/src/x/__tests__/x.spec.ts'],
   );
   assert.deepEqual(redTestsTouched(['apps/api/src/x/x.service.ts'], red), []);
+  for (const file of ['pkg/price_test.go', 'spec/price_spec.rb', 'src/PriceTest.java']) assert.deepEqual(redTestsTouched([file], [file]), [file]);
   assert.deepEqual(redTestsTouched(['apps/ai/tests/test_ocr.py'], ['apps/ai/tests/test_ocr.py']), [
     'apps/ai/tests/test_ocr.py',
   ]);

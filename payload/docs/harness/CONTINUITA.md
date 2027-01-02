@@ -37,7 +37,7 @@ suggerimento anche dopo resume, clear e compact. Per controllarlo usa
 Su main, ramo personalizzato o worktree diverso verifica manualmente il legame
 con la slice. Se hai solo un piano, parti da intent, MAP e prima lacuna.
 Un commit con tag chiude il lavoro di codice per harness/run next, salvo un `git revert` o, per un
-ticket `difetto`, il solo test rosso. Il verifier
+ticket `difetto` o `riordino`, i soli test. Il verifier
 deve coprire anche le modifiche successive dello stesso ticket. Il controllo
 usa l'ultimo verdetto e l'ascendenza Git. Un commit privo di tag, un revert,
 una review aperta o file non committati richiedono ispezione. Un candidato
@@ -112,6 +112,7 @@ prima di cambiare l'architettura.
 
 ### browser
 
+Foto, misure e percorsi: `harness/run look` (skill `interfaccia`). Per il resto
 [Microsoft Playwright CLI](https://github.com/microsoft/playwright-cli).
 Se disponibile usa playwright-cli su URL locale privato, snapshot prima
 dell'azione e dopo, poi verifica salvataggio e ricarica. Altrimenti usa
@@ -151,6 +152,16 @@ e [Addy Osmani](https://github.com/addyosmani/agent-skills).
 Usa la skill di progetto. Verifica che il test fallisca per la ragione
 attesa, applica il minimo cambiamento, controlla il verde e semplifica una
 volta. Per chiudere riporta comando, risultato e verifiche saltate.
+
+### riordino
+
+Da [Wondel.ai](https://github.com/wondelai/skills) (Feathers, Fowler). Riordinare è cambiare come è scritto il codice, non che cosa risponde.
+
+1. Prima i test che fissano i risultati di oggi, strani compresi, sulle parti che toccherai: commit `test(...)`, verdi sul codice vecchio.
+2. Un passo piccolo per volta; un test diventa rosso: torna indietro, non correggere il test.
+3. Confronta vecchio e nuovo su molti casi, se il calcolo lo permette.
+4. Un risultato che sembra sbagliato, anche di un centesimo, resta com'è: va all'utente con un esempio, prima e dopo. Se dice sì è un ticket `difetto`.
+5. Riordino e funzione nuova nella stessa richiesta: due ticket, il riordino prima.
 
 ## Scelte di integrazione
 

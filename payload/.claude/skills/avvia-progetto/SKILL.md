@@ -28,7 +28,7 @@ esempio e una risposta consigliata per ciascuna. Salta quelle già risolte al pu
    `sito`, `api`, `documenti-ai`), anche più di uno, e proponilo nella stessa domanda.
 2. **Hai già un design system?** Sono colori, caratteri, spazi e componenti decisi una volta per tutte.
    - «Sì»: chiedi dov'è (cartella, file, link) e usa quello. Non modificarlo e non sostituirlo.
-   - «No, crealo tu»: lo realizzi con la skill `project-design-system`, sezione «Creare».
+   - «No, crealo tu»: lo realizzi con la skill `interfaccia`: intervista breve, poi `DESIGN.md`.
    - «Il progetto non ha interfaccia»: nessun design system.
 3. **In che lingua sono i testi per gli utenti?** Il codice e i commenti restano in inglese, salvo
    richiesta diversa.
@@ -73,13 +73,13 @@ lascia la lista vuota e aggiorna il campo nel primo ticket che li introduce.
 
 ## 4. Chiudi
 
-1. Con «crealo tu» esegui adesso `project-design-system`, sezione «Creare».
+1. Con «crealo tu» esegui adesso `interfaccia`, guide `direzione.md` e `design-system.md`.
 2. Imposta `configured: true`, esegui `harness/run instructions` e poi `harness/run validate`. Il primo scrive
    in `CLAUDE.md` e `AGENTS.md` la sezione «Questo progetto»: non scriverla a mano.
-3. Riassumi le scelte in poche righe e chiedi se correggere qualcosa. Committa solo se l'utente lo chiede.
+3. Riassumi le scelte in poche righe e chiedi se correggere qualcosa. Repository vuoto: la prima richiesta passa da `inquadra`, guida `strade.md`. Committa solo se l'utente lo chiede.
 
 ## Cambiare una scelta dopo
 
 Si cambia una sola voce, su richiesta dell'utente, negli stessi due file; poi `harness/run instructions`.
 Serve anche quando il progetto cresce, per esempio con un secondo linguaggio: l'avvio della sessione lo segnala. Il design system si cambia con
-la skill `project-design-system`, sezione «Cambiare».
+la skill `interfaccia`, guida `design-system.md`.

@@ -29,12 +29,12 @@ test('every profile uses known ticket types and traits', () => {
 
 test('a service hides the skills of the screen, two profiles add up, no profile hides nothing', (t) => {
   const dir = root(t);
-  assert.ok(hiddenSkills(dir, having('api')).includes('project-design-system'));
+  assert.ok(hiddenSkills(dir, having('api')).includes('interfaccia'));
   assert.deepEqual(hiddenSkills(dir, having('api', 'sito')), ['pytest']);
   assert.deepEqual(hiddenSkills(dir, having()), []);
   writeFileSync(path.join(dir, 'a.py'), '');
   assert.deepEqual(hiddenSkills(dir, having('sito')), []);
-  assert.deepEqual(typesOf(having('sito', 'api')), ['web', 'difetto', 'dati', 'api']);
+  assert.deepEqual(typesOf(having('sito', 'api')), ['web', 'difetto', 'riordino', 'dati', 'api']);
 });
 
 test('the choice is written once, follows a change and keeps what the user set', (t) => {
@@ -44,7 +44,7 @@ test('the choice is written once, follows a change and keeps what the user set',
   const read = () => JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(applyProfiles(dir, having('api')), true);
   assert.equal(applyProfiles(dir, having('api')), false);
-  assert.equal(read().skillOverrides['ui-audit'], 'off');
+  assert.equal(read().skillOverrides['interfaccia'], 'off');
   assert.equal(read().skillOverrides.playwright, 'name-only');
   assert.equal(applyProfiles(dir, having('sito')), true);
   assert.deepEqual(read(), { model: 'opus', skillOverrides: { altra: 'off', playwright: 'name-only', pytest: 'off' } });
@@ -112,7 +112,7 @@ test('a link waiting in place of the temporary file is neither followed nor remo
 test('the instructions say the kind of project, its tickets and its proofs', (t) => {
   const dir = root(t);
   const text = render(dir, having('app-mobile'));
-  assert.match(text, /Tipo di progetto: app per telefono\. Tipi di ticket: `app`, `dati`, `api`, `difetto`\./);
+  assert.match(text, /Tipo di progetto: app per telefono\. Tipi di ticket: `app`, `dati`, `api`, `difetto`, `riordino`\./);
   assert.match(text, /senza rete/);
   assert.doesNotMatch(render(dir, having()), /Tipo di progetto/);
   writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ profiles: ['gioco'] }));

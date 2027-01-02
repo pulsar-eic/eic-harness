@@ -42,12 +42,14 @@ test('a test file raises the level only when deleted or alone', () => {
   for (const file of ['pkg/a_test.go', 'ml/test_a.py', 'src/test/java/ATest.java', 'spec/a_spec.rb']) assert.ok(isTest(file), file);
   for (const file of ['src/latest.go', 'src/contest.py']) assert.ok(!isTest(file), file);
 });
-test('every ticket type names an agent and skills that exist', () => {
+test('every ticket type names an agent, skills and guides that exist', () => {
+  const guides = readFileSync(new URL('../docs/harness/CONTINUITA.md', import.meta.url), 'utf8');
   const { groups } = JSON.parse(readFileSync(new URL('./skills.claude.json', import.meta.url)));
   for (const [type, { agent, skills, proof }] of Object.entries(TYPES)) {
     const name = agent.split(' ')[0];
-    if (type !== 'difetto') assert.ok(existsSync(new URL(`../.claude/agents/${name}.md`, import.meta.url)), name);
+    if (!['difetto', 'riordino'].includes(type)) assert.ok(existsSync(new URL(`../.claude/agents/${name}.md`, import.meta.url)), name);
     for (const skill of skills) assert.ok(Object.values(groups).flat().includes(skill), skill);
+    for (const guide of TYPES[type].guides) assert.ok(guides.includes(`\n### ${guide}\n`), guide);
     assert.ok(proof && route([type]).skills.length <= 6, type);
   }
 });

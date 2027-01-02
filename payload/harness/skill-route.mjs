@@ -68,8 +68,7 @@ export function route(scope) {
       as('dati');
       guides.add('api');
     }
-    if (item === 'motion') add('motion-craft');
-    if (item === 'audit') add('ui-audit');
+    if (['motion', 'audit'].includes(item)) add('interfaccia');
     if (item === 'bug') as('difetto');
     if (item === 'architecture') guides.add('architecture');
     if (item === 'react-perf') guides.add('react');

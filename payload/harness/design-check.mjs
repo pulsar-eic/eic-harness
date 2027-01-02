@@ -34,12 +34,20 @@ export function contrast(a, b) {
 
 const declarations = (body) => new Map([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+?)\s*(?:;|$)/g)].map((m) => [m[1], m[2]]));
 
+const plain = (body) => new Map([...body.matchAll(/(?:^|[;\s])(color|background|background-color)\s*:\s*([^;]+?)\s*(?:;|$)/g)].map((m) => [m[1], m[2]]));
+/** Six digits of a literal or of a token, or null when the value is something else. */
+const hex = (value, tokens) => {
+  const real = tokens.get(/^var\((--[\w-]+)\)$/.exec(value)?.[1]) ?? value;
+  if (/^#[0-9a-f]{6}$/i.test(real)) return real;
+  return /^#[0-9a-f]{3}$/i.test(real) ? `#${[...real.slice(1)].map((c) => c + c).join('')}` : null;
+};
+
 export function designProblems(css) {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
   // Tokens of a media query (reduced motion) are overrides, not a theme.
   const top = text.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
   // `@import …;` before a block is not part of its selector.
-  const blocks = [...top.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].split(';').at(-1).trim(), tokens: declarations(m[2]) }));
+  const blocks = [...top.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].split(';').at(-1).trim(), body: m[2], tokens: declarations(m[2]) }));
   const light = blocks.filter(({ selector }) => /(^|,)\s*:root\s*(,|$)/.test(selector));
   const dark = blocks.filter(({ selector }) => /\[data-theme=["']?dark["']?\]/.test(selector));
   const merge = (list) => new Map(list.flatMap(({ tokens }) => [...tokens]));
@@ -47,7 +55,18 @@ export function designProblems(css) {
   if (!light.length) return ['nessun blocco :root con i token'];
   const base = merge(light);
   for (const name of OTHERS) if (!base.has(name)) found.push(`manca ${name}`);
-  if (!/prefers-reduced-motion/.test(text)) found.push('manca la regola prefers-reduced-motion');
+  // The word alone proves nothing: the rule has to bring the durations down.
+  const calm = [...text.matchAll(/@media[^{]*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)[^{]*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)].map((m) => m[1]).join('\n');
+  const slow = (name) => {
+    const [, value, unit] = /^([\d.]+)(m?s)$/.exec([...calm.matchAll(new RegExp(`${name}\\s*:\\s*([^;}]+)`, 'g'))].at(-1)?.[1].trim() ?? '') ?? [];
+    return value === undefined || Number(value) * (unit === 's' ? 1000 : 1) > 1;
+  };
+  for (const name of ['--duration-fast', '--duration-base']) if (slow(name)) found.push(`prefers-reduced-motion: reduce non porta ${name} a 0.01ms`);
+  if (/\binfinite\b/.test(top)) found.push('animazione infinita: il movimento sta nei componenti e si ferma da solo');
+  for (const { selector, tokens } of blocks.map((block) => ({ ...block, tokens: plain(block.body) }))) {
+    const [front, back] = ['color', 'background-color'].map((name) => tokens.get(name) ?? (name === 'background-color' ? tokens.get('background') : undefined));
+    if (front && back && hex(front, base) && hex(back, base) && contrast(hex(front, base), hex(back, base)) < 3) found.push(`${selector}: testo e sfondo quasi uguali (${front} su ${back})`);
+  }
   for (const [theme, tokens] of [['chiaro', base], ...(dark.length ? [['scuro', merge(dark)]] : [])]) {
     for (const name of COLORS) {
       if (!tokens.has(name)) found.push(`tema ${theme}: manca ${name}`);

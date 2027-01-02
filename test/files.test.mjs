@@ -432,6 +432,28 @@ test('missing programs are planned, or named with the command to run', () => {
   assert.throws(() => prerequisites(lock, has('git', 'npm', 'python3'), 'linux'), /apt-get install -y util-linux coreutils/);
 });
 
+test('the engine of the photos is pinned, downloaded once and complete or absent', async (t) => {
+  for (const [name, { version, sha256 }] of Object.entries(lock.look)) assert.ok(/^\d+\.\d+\.\d+$/.test(version) && /^[0-9a-f]{64}$/.test(sha256), name);
+  const work = mkdtempSync(path.join(tmpdir(), 'engine-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  mkdirSync(path.join(work, 'package'));
+  writeFileSync(path.join(work, 'package/package.json'), '{}');
+  execFileSync('tar', ['-czf', path.join(work, 'p.tgz'), '-C', work, 'package']);
+  const script = `import { existsSync, readFileSync, readdirSync } from 'node:fs';
+    import { lookEngine } from ${JSON.stringify(path.join(PACKAGE_ROOT, 'lib/tools.mjs'))};
+    const packages = { a: { version: '1.0.0', sha256: 'x' }, b: { version: '2.0.0', sha256: 'y' } };
+    const store = process.env.EIC_HARNESS_HOME;
+    await lookEngine(packages, async (url) => { if (url.includes('/b/')) throw new Error('rete'); return readFileSync(process.argv[1]); }).catch(() => {});
+    const half = existsSync(store) ? readdirSync(store).length : 0;
+    let calls = 0;
+    const get = async () => { calls += 1; return readFileSync(process.argv[1]); };
+    const home = await lookEngine(packages, get);
+    await lookEngine(packages, get);
+    console.log(JSON.stringify([half, calls, existsSync(home + '/a/package.json') && existsSync(home + '/b/package.json'), readdirSync(store)]));`;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script, path.join(work, 'p.tgz')], { encoding: 'utf8', env: { ...process.env, EIC_HARNESS_HOME: path.join(work, 'store') } });
+  assert.deepEqual(JSON.parse(out), [0, 2, true, ['look-1.0.0-2.0.0']]);
+});
+
 test('the package carries no private data and no file of third-party skills', () => {
   const dirs = ['payload', 'templates', 'patches', 'lib'];
   const secret = forbidden('@gmail', '\\b(?:192\\.168|10\\.\\d+|100\\.\\d+)\\.\\d+\\.\\d+', '-----BEGIN [A-Z ]*PRIVATE KEY');

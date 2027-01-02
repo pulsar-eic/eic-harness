@@ -64,7 +64,7 @@ function revertedCommits(rows) {
 /**
  * The commits that deliver each ticket of `slug`, newest first: `Map(id -> commits)`. `T-1` is T1 and
  * the `(#12)` of a squash merge is not part of the tag. A reverted commit delivers nothing, nor does
- * the red test of a regression alone.
+ * the tests alone of a regression or of a tidying.
  */
 export function ticketCommits(rows, slug, tickets = []) {
   const undone = revertedCommits(rows);
@@ -76,7 +76,7 @@ export function ticketCommits(rows, slug, tickets = []) {
     if (id) found.set(`T${id}`, [...(found.get(`T${id}`) ?? []), row]);
   }
   for (const { id, types } of tickets)
-    if (types.includes('difetto') && found.get(id)?.every(({ subject }) => /^test[(!:]/.test(subject))) found.delete(id);
+    if (types.some((type) => type === 'difetto' || type === 'riordino') && found.get(id)?.every(({ subject }) => /^test[(!:]/.test(subject))) found.delete(id);
   return found;
 }
 

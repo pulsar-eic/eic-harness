@@ -18,7 +18,9 @@ ticket is not finished.
   specificato». Otherwise go back to the grill: a ticket never hides a decision.
 - Read «Cosa esiste oggi» and «Regressioni da proteggere». Each ticket names the item it extends or
   changes; one that rebuilds something listed there is dropped.
-- Look for the small refactor that makes the rest easy. It comes first, as its own ticket.
+- New screen or flow, or a page to redo: `docs/ux/<nome>.md` exists, says `Stato: approvato`, and `MAP.md` names it. Otherwise `interfaccia`, guide `squadra.md`, first: after the
+  tickets the path is already decided by accident.
+- Look for the small refactor that makes the rest easy. It comes first, as its own ticket, `Tipo: riordino`.
 
 ## 2. Cut vertical slices
 
@@ -26,7 +28,8 @@ ticket is not finished.
   see or a test can prove. «All the tables», then «all the endpoints» is not a split.
 - It fits one session with room for tests and corrections. Two unrelated goals, or a goal that needs
   «e anche», are two tickets.
-- It has one proof: a real command of this repository, red before and green after.
+- It has one proof: a real command of this repository, red before and green after. A `riordino` is the exception: its tests are
+  green before and after, unchanged.
 - One or two tickets are a fine result. Do not split to look thorough.
 
 **Wide change** (rename a column, change a shared type): one edit breaks hundreds of callers, so no
@@ -57,17 +60,18 @@ Migration: sì, <tabella> | no
 Test che deve passare: `<comando>` → <riga decisiva attesa>
 Fuori scope: <la cosa vicina che verrebbe voglia di fare>
 Bloccato da: T1, T2 | nessuno
-Tipo: dati | api | web | app | documenti | difetto
+Tipo: dati | api | web | app | documenti | difetto | riordino
 ```
 
 - `Tipo:` picks agent, skills and proof (`harness/ticket-types.json`; `next` prints them).
   Migration, permissions, isolation, access, money, personal data or uploaded files make it `dati`,
-  even when the ticket also has a page. A ticket that is half `dati` and half `web` is usually two.
+  even when the ticket also has a page: then `Tipo: dati, web` (or `dati, app`), so its photos and laws are asked for. The same for a `difetto` seen on a screen. A ticket that is half `dati` and half `web` is usually two.
 - Paths are required, unlike in the original skill: they become `FILES.md` and spare the next
   session a search. Open each one before writing it; a path from memory is a guess.
-- `FILES.md`: the paths of each ticket, under its name, each in backticks: `risk` ignores the others.
+- `FILES.md`: the paths of each ticket, under its name, each in backticks: `risk` ignores the others. A `web` or `app` ticket also lists `docs/ux/leggi/<slug>-<Tn>.md`.
 - `EXIT.md`: `Written against:`, «Cosa può cambiare», what a person sees when the work is done, one
   result per line with its ticket and a fixed id (`T1.1`; the verifier compares runs by it), the
+  criteria of `docs/ux/<nome>.md` as `<nome>/P1 (T2): …`, or `<nome>/P3 (fuori): <motivo>` (`validate` refuses a missing one), the
   regressions of `MAP.md` with their commands, the commands the verifier will repeat.
 
 ## 5. One summary, one yes
