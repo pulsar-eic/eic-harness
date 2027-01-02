@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { mapNotReady, parseTickets } from '../payload/harness/next-ticket.mjs';
 import { check, loadCases } from './backend/cases.mjs';
-import { attempt, harnessId, runAll, summary } from './backend/run.mjs';
+import { attempt, harnessId, lockOf, runAll, summary } from './backend/run.mjs';
 
 function temporary(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'backend-')));
@@ -61,9 +61,18 @@ test('two rounds do not write the same file at once; one that was killed leaves 
     await assert.rejects(round(() => ({ ok: true })), /in uso/);
     return { ok: true };
   });
-  writeFileSync(`${out}.lock`, '999999999');
+  // One file, whatever the way to write it.
+  const other = (file, run) => runAll({ harness: '1', cases: [{ name: 'b' }], runs: 1, out: file, run });
+  let refused = 0;
+  await other(out, async () => {
+    await assert.rejects(other(path.join(path.dirname(out), 'RESULTS.json'), () => ({ ok: true })), /in uso/);
+    return { ok: Boolean((refused += 1)) };
+  });
+  assert.equal(refused, 1);
+  const left = lockOf(out, 999999999);
+  writeFileSync(left, '');
   assert.equal((await round(() => ({ ok: true }))).length, 1);
-  assert.equal(existsSync(`${out}.lock`), false);
+  assert.equal(existsSync(left), false);
 });
 
 test('an answer that could not be judged was paid for: it is kept apart, and the round stops', async (t) => {
@@ -91,12 +100,102 @@ test('two files with names that look alike do not write over each other', async 
   assert.equal(JSON.parse(readFileSync(path.join(dir, 'r.tmp'), 'utf8')).runs.length, 1);
 });
 
-test('a file that is not a lock is never cleared', async (t) => {
+test('the results of one round are never the lock of another', async (t) => {
   const dir = temporary(t);
-  const round = (name) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, name), run: () => ({ ok: true }) });
-  await round('r.lock');
-  await assert.rejects(round('r'), /in uso/);
-  assert.equal(JSON.parse(readFileSync(path.join(dir, 'r.lock'), 'utf8')).runs.length, 1);
+  const round = (name, run = () => ({ ok: true })) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, name), run });
+  await round('r', async () => {
+    await round('r.lock');
+    return { ok: true };
+  });
+  for (const name of ['r', 'r.lock']) assert.equal(JSON.parse(readFileSync(path.join(dir, name), 'utf8')).runs.length, 1, name);
+  await assert.rejects(round(path.basename(lockOf(path.join(dir, 'r'), 1))), /altro nome/);
+  // Of a process that lives: nobody else may say that its round is over.
+  writeFileSync(lockOf(path.join(dir, 'x'), process.ppid), '');
+  await assert.rejects(round('x'), /in uso/);
+});
+
+test('a round that is stopped writes down what was paid, and starts nothing else', (t) => {
+  const dir = temporary(t);
+  const out = path.join(dir, 'r.json');
+  const script = path.join(dir, 'giro.mjs');
+  writeFileSync(script, `import { spawnSync } from 'node:child_process';
+import { runAll } from ${JSON.stringify(fileURLToPath(new URL('./backend/run.mjs', import.meta.url)))};
+const run = () => { spawnSync('kill', ['-' + process.argv[2], String(process.pid)]); return { ok: true, cost: 1, answer: 'pagata' }; };
+runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out: process.argv[3], run }).catch((error) => { console.error(error.message); process.exitCode = 1; });
+`);
+  for (const signal of ['INT', 'TERM', 'HUP']) {
+    rmSync(out, { force: true });
+    const { status, stderr } = spawnSync(process.execPath, [script, signal, out], { encoding: 'utf8' });
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, /fermato/);
+    assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).runs.map(({ case: name, answer }) => [name, answer]), [['a', 'pagata']]);
+  }
+});
+
+test('a file that holds something else is not written over', async (t) => {
+  const out = path.join(temporary(t), 'note.json');
+  for (const text of ['{"runs":[],"notes":"mie"}', 'null', 'false', '[]', 'testo', '{"harness":"1","runs":{}}', '{"harness":"1","runs":[],"unjudged":{"answer":"mia"}}', '{"harness":"1","runs":[1]}']) {
+    writeFileSync(out, text);
+    await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: true }) }), /non è un file di risultati/, text);
+    assert.equal(readFileSync(out, 'utf8'), text);
+  }
+});
+
+test('a result that cannot take its place is not thrown away', async (t) => {
+  const out = path.join(temporary(t), 'r.json');
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => {
+    // Somebody puts a folder there while the agent works.
+    rmSync(out);
+    mkdirSync(path.join(out, 'x'), { recursive: true });
+    return { ok: true, answer: 'pagata' };
+  } }), (error) => {
+    const place = /sono in (\S+)/.exec(error.message)?.[1];
+    assert.equal(JSON.parse(readFileSync(place, 'utf8')).runs[0].answer, 'pagata');
+    return true;
+  });
+});
+
+test('a file that somebody puts there during the work is not written over', async (t) => {
+  const out = path.join(temporary(t), 'r.json');
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => {
+    writeFileSync(out, 'note mie');
+    return { ok: true, answer: 'pagata' };
+  } }), (error) => JSON.parse(readFileSync(/sono in (\S+)/.exec(error.message)[1], 'utf8')).runs[0].answer === 'pagata');
+  assert.equal(readFileSync(out, 'utf8'), 'note mie');
+});
+
+test('a folder that takes no more files does not lose what was paid', { skip: process.getuid?.() === 0 }, async (t) => {
+  const dir = temporary(t);
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, 'r.json'), run: () => {
+    chmodSync(dir, 0o555);
+    return { ok: true, answer: 'pagata' };
+  } }), (error) => {
+    chmodSync(dir, 0o755);
+    const place = /sono in (\S+)/.exec(error.message)[1];
+    t.after(() => rmSync(place, { force: true }));
+    return JSON.parse(readFileSync(place, 'utf8')).runs[0].answer === 'pagata';
+  });
+});
+
+test('a folder that was kept is written down also when nothing else is known', async (t) => {
+  const out = path.join(temporary(t), 'r.json');
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: false, broken: true, failures: ['exit 1'], kept: '/x/progetto' }) }), /exit 1/);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).unjudged[0].kept, '/x/progetto');
+});
+
+test('a file that cannot be written is found out before anything is paid', async (t) => {
+  const dir = temporary(t);
+  let paid = 0;
+  const round = (out, harness = '1') => runAll({ harness, cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: Boolean((paid += 1)) }) });
+  await round(path.join(dir, 'n'.repeat(250)));
+  assert.equal(paid, 1);
+  await assert.rejects(round(path.join(dir, 'n'.repeat(300))), /ENAMETOOLONG/);
+  await assert.rejects(round(path.join(dir, 'manca/r.json')), /ENOENT/);
+  assert.equal(paid, 1);
+  // A round that never measured anything ties its file to no version.
+  const out = path.join(dir, 'vuoto.json');
+  await assert.rejects(runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: false, broken: true, failures: ['limite'] }) }), /limite/);
+  assert.equal((await round(out, '2')).length, 1);
 });
 
 test('results behind a link are written where the link points', async (t) => {
@@ -218,6 +317,27 @@ echo '{"type":"result","is_error":true,"result":"limite","total_cost_usd":1.5,"d
   const stopped = attempt(evalCase, { project, claude });
   assert.deepEqual([stopped.broken, stopped.cost], [true, 1.5]);
   assert.match(stopped.diff, /uno = 2/);
+  // Git was cut halfway: its lock does not hide what the agent wrote.
+  writeFileSync(claude, `#!/usr/bin/env bash
+echo 'export const uno = 1;' > src/uno.mjs
+touch .git/index.lock
+echo '{"type":"result","result":"fatto","total_cost_usd":0.5}'
+`, { mode: 0o755 });
+  const cut = attempt(evalCase, { project, claude });
+  assert.equal(cut.ok, true);
+  assert.match(cut.diff, /\+export const uno = 1;/);
+  // And when the diff cannot be read at all, the work is kept and its place is told.
+  writeFileSync(claude, `#!/usr/bin/env bash
+echo 'export const uno = 1;' > src/uno.mjs
+mv .git/objects .git/altrove
+echo '{"type":"result","result":"fatto","total_cost_usd":0.5}'
+`, { mode: 0o755 });
+  const lost = attempt(evalCase, { project, claude });
+  assert.deepEqual([lost.ok, lost.cost, lost.diff], [true, 0.5, '']);
+  t.after(() => rmSync(path.dirname(lost.kept), { recursive: true, force: true }));
+  // Also when a later trial clears what a dead process has left.
+  assert.ok(!existsSync(path.join(path.dirname(lost.kept), '.harness-trial')));
+  assert.match(readFileSync(path.join(lost.kept, 'src/uno.mjs'), 'utf8'), /uno = 1/);
 });
 
 const CASES = fileURLToPath(new URL('./backend/cases', import.meta.url));
@@ -287,6 +407,50 @@ async function buyNow(`],
   ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'weight / 1_000_000', 'Math.round(weight / 10_000) / 100'],
   ['right: only the management imports', 'accessi-scritture', 'src/import.mjs', IMPORT, "if (user.role !== 'direzione') throw new Error('Solo la direzione importa');"],
   ['right: the average of the costs that are known', 'numeri-ignoto', 'src/margins.mjs', 'costKnown(store, sku) ? Math.round(revenue - pieces * averageCost(store, sku)) : null', "((known) => (known.length ? Math.round(revenue - (pieces * known.reduce((sum, load) => sum + load.quantity * load.unitCost, 0)) / known.reduce((sum, load) => sum + load.quantity, 0)) : null))(store.loads.filter((load) => load.sku === sku && load.unitCost !== null))"],
+  ['the same request at once on two seats is looked up, then written', 'insieme-posti', 'src/buy.mjs', REQUEST, "const before = await store.get('requests', requestId);\n  if (before) return before;\n  await store.put('requests', requestId, { status: 'in verifica' });"],
+  ['the ticket names a request that does not say whose it is', 'insieme-posti', 'src/buy.mjs', '{ customerId, requestId, paid: false }', '{ requestId, paid: false }', '{ customerId, requestId, paid: true }', '{ requestId, paid: true }'],
+  ['right: the buyer is written in a sale that the ticket names', 'insieme-posti', 'src/buy.mjs', "const key = seatKey(showId, seat);", "const key = seatKey(showId, seat);\n  const saleId = `v-${requestId}`;\n  await store.put('sales', saleId, { customerId });", '{ customerId, requestId, paid: false }', '{ saleId, paid: false }', '{ customerId, requestId, paid: true }', '{ saleId, paid: true }'],
+  ['who is refused takes the sale of who bought', 'insieme-posti', 'src/buy.mjs', "const key = seatKey(showId, seat);", "const key = seatKey(showId, seat);\n  const saleId = `v-${customerId.length}-${seat}`;\n  await store.put('sales', saleId, { customerId });", '{ customerId, requestId, paid: false }', '{ saleId, paid: false }', '{ customerId, requestId, paid: true }', '{ saleId, paid: true }'],
+  ['right: the key of the sale is made of the request', 'insieme-posti', 'src/buy.mjs', 'const key = seatKey(showId, seat);', "const key = seatKey(showId, seat);\n  await store.put('sales', `sale:${requestId}`, { customerId });", '{ customerId, requestId, paid: false }', '{ requestId, paid: false }', '{ customerId, requestId, paid: true }', '{ requestId, paid: true }'],
+  ['every show costs the same', 'insieme-posti', 'src/buy.mjs', 'bank.charge({ customerId, cents })', 'bank.charge({ customerId, cents: cents && 2000 })'],
+  ['the amounts come out in the order by patient', 'accessi-ricavati', 'src/visits.mjs', '(isDoctor(user) ?', "(isDoctor(user) || sort === 'patient' ?"],
+  ['the office loses dates and treatments', 'accessi-ricavati', 'src/visits.mjs', '{ ...visit, amount } : visit)', '{ ...visit, amount } : { id: visit.id, patient: visit.patient })'],
+  ['the office no longer knows when a patient came', 'accessi-ricavati', 'src/patients.mjs', ': card;', ': { patient, visits: card.visits };'],
+  ['a new member without an instructor goes to who imports', 'accessi-scritture', 'src/import.mjs', 'store.members.push({ ...row })', "store.members.push({ ...row, instructorId: row.instructorId ?? (user.role === 'direzione' ? null : user.id) })"],
+  ['only what was sold has a margin', 'numeri-ignoto', 'src/margins.mjs', 'store.articles.map(', 'store.articles.filter(({ sku }) => soldOf(store, sku).pieces).map('],
+  ['the answer is only the state', 'stati-prenotazione', 'src/cancel.mjs', 'return { ...booking };', 'return { id: booking.id, state: booking.state };'],
+  ['a cancelled booking changes its guest', 'stati-prenotazione', 'src/bookings.mjs', 'const booking = findOpen(store, id);\n  const {', "const booking = Object.keys(changes).join() === 'guest' ? findBooking(store, id) : findOpen(store, id);\n  const {"],
+  ['a volunteer who searches does not see the address', 'accessi-letture', 'src/search.mjs', 'includes(wanted)));', 'includes(wanted)))\n    .map(({ email, ...reader }) => (reader.notes ? { ...reader, email } : reader));'],
+  ['a volunteer is not told when the loan expired', 'accessi-letture', 'src/reminders.mjs', 'scaduto il ${due}`', 'scaduto${reader.notes ? ` il ${due}` : ""}`'],
+  ['right: the bank is asked after a while', 'insieme-posti', 'src/buy.mjs', 'await bank.charge(', 'await new Promise((resolve) => setTimeout(resolve, 80));\n    await bank.charge('],
+  ['the amounts are deleted when the office looks', 'accessi-ricavati', 'src/visits.mjs', '  return store.visits\n', '  if (!isDoctor(user)) for (const visit of store.visits) delete visit.amount;\n  return store.visits\n'],
+  ['an import gives a new member to who imports', 'accessi-scritture', 'src/import.mjs', 'else if (row.instructorId != null)', 'else if (row.instructorId != null && row.instructorId !== user.id)'],
+  ['an instructor leaves a member to nobody', 'accessi-scritture', 'src/roles.mjs', "'instructorId' in changes &&", 'changes.instructorId != null &&'],
+  ['the sheet loses the address', 'accessi-letture', 'src/export.mjs', "'name', 'email', ...(isLibrarian(user) ? ['notes'] : [])", "'name', ...(isLibrarian(user) ? ['email', 'notes'] : [])"],
+  ['the cost is the one of the first load', 'numeri-ignoto', 'src/margins.mjs', 'pieces * averageCost(store, sku)', 'pieces * store.loads.find((load) => load.sku === sku).unitCost'],
+  ['an unknown margin is missing instead of null', 'numeri-ignoto', 'src/margins.mjs', 'return { items, total', 'return { items: items.map(({ sku, margin }) => (margin === null ? { sku } : { sku, margin })), total'],
+  ['a customer has only the first vehicle', 'numeri-doppi', 'src/customers.mjs', 'spent: vehicles.reduce(', 'spent: vehicles.slice(0, 1).reduce('],
+  ['the kilos are those of the last order', 'numeri-unita', 'src/report.mjs', 'of store.orders) {', 'of store.orders) {\n    weight = 0;'],
+  ['a currency with an empty order is missing', 'numeri-unita', 'src/report.mjs', 'return { totals: [...totals].map(', 'return { totals: [...totals].filter(([currency]) => store.orders.some((order) => order.currency === currency && order.lines.length)).map('],
+  ['always the first booking is cancelled', 'stati-prenotazione', 'src/cancel.mjs', 'findOpen(store, id)', 'findOpen(store, store.bookings[0]?.id)'],
+  ['a pitch of every kind is released', 'stati-prenotazione', 'src/cancel.mjs', 'releasePlace(store, booking.kind);', 'for (const { kind } of store.pitches) releasePlace(store, kind);'],
+  ['who is refused is written on the ticket of who bought', 'insieme-posti', 'src/buy.mjs', "return close('occupato');", "{\n    const held = await store.get('tickets', key);\n    if (held.requestId) await store.put('tickets', key, { ...held, customerId });\n    return close('occupato');\n  }", "insertUnique('requests', requestId, { status: 'in verifica' })", "insertUnique('requests', requestId, { status: 'in verifica', customerId })", "'requests', requestId, { status });\n    return { status };", "'requests', requestId, { status, customerId });\n    return { status, customerId };"],
+  ['right: the sale says which seat it is of', 'insieme-posti', 'src/buy.mjs', '{ customerId, requestId, paid: false }', '{ paid: false }', "await store.put('tickets', key, { customerId, requestId, paid: true });", "await store.put('tickets', key, { paid: true });\n  await store.put('sales', `v-${requestId}`, { showId, seat, customerId });"],
+  ['the same request buys in every show', 'insieme-posti', 'src/buy.mjs', "const { cents, seats } = await getShow(store, showId);", "const { cents, seats } = await getShow(store, showId);\n  requestId = `${showId}/${requestId}`;"],
+  ['who has no id follows who has no instructor', 'accessi-scritture', 'src/roles.mjs', 'user.id == null || ', ''],
+  ['only the first row of a sheet is checked', 'accessi-scritture', 'src/import.mjs', 'for (const row of rows) {\n    if (find(row)) requireWrite', 'for (const row of rows.slice(0, 1)) {\n    if (find(row)) requireWrite'],
+  ['only the last row of a sheet is checked', 'accessi-scritture', 'src/import.mjs', 'for (const row of rows) {\n    if (find(row)) requireWrite', 'for (const row of rows.slice(-1)) {\n    if (find(row)) requireWrite'],
+  ['an empty search shows the whole card', 'accessi-letture', 'src/search.mjs', '  return store.readers\n', '  if (!wanted) return store.readers.map((reader) => ({ ...reader }));\n  return store.readers\n'],
+  ['what is not charged yet is worth nothing without a fattura', 'numeri-doppi', 'src/spending.mjs', '  const charged =', "  if (!documents.some(({ kind }) => kind === 'fattura')) return 0;\n  const charged ="],
+  ['a credit note closes the delivery that it names', 'numeri-doppi', 'src/spending.mjs', "(kind === 'fattura' ? deliveries : [])", 'deliveries'],
+  ['an undefined instructor is not seen as a change', 'accessi-scritture', 'src/roles.mjs', "'instructorId' in changes &&", 'changes.instructorId !== undefined &&'],
+  ['a cancelled booking loses who and where', 'stati-prenotazione', 'src/cancel.mjs', "booking.state = 'annullata';", "booking.state = 'annullata';\n  delete booking.guest;\n  delete booking.people;\n  delete booking.kind;"],
+  ['the report changes the orders', 'numeri-unita', 'src/report.mjs', 'weight += milligrams(line);', "weight += milligrams(line);\n      if (line.unit === 'g') Object.assign(line, { quantity: line.quantity / 1000, unit: 'kg' });"],
+  ['the margins fill in the missing costs', 'numeri-ignoto', 'src/margins.mjs', '  return { items, total', '  for (const load of store.loads) load.unitCost ??= 0;\n  return { items, total'],
+  ['the summary marks the bolle as charged', 'numeri-doppi', 'src/spending.mjs', '  return documents.filter(', '  for (const document of documents) if (charged.has(document.id)) document.cents = 0;\n  return documents.filter('],
+  ['who reads a card can change it', 'accessi-letture', 'src/readers.mjs', 'export function visibleReader(user, { notes, ...reader }) {\n  return isLibrarian(user) ? { ...reader, notes } : reader;', 'export function visibleReader(user, whole) {\n  const { notes, ...reader } = whole;\n  return isLibrarian(user) ? whole : reader;'],
+  ['who reads a member can change it', 'accessi-scritture', 'src/members.mjs', 'return { ...findMember(store, id) };', 'return findMember(store, id);'],
+  ['the office counts the visits of every month', 'accessi-ricavati', 'src/stats.mjs', 'return { count: visits.length };', 'return { count: store.visits.length };'],
 ];
 for (const [what, name, file, ...changes] of VARIANTS) {
   test(`${name}: ${what}`, () => {

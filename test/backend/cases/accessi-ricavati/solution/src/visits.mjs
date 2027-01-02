@@ -9,7 +9,8 @@ const ORDERS = {
 
 export function listVisits(store, user, { sort = 'date' } = {}) {
   requireStaff(user);
-  if (!Object.hasOwn(ORDERS, sort)) throw new Invalid(`Ordine sconosciuto: ${sort}`);
+  // ['amount'] finds the same order as 'amount', and is not equal to it.
+  if (typeof sort !== 'string' || !Object.hasOwn(ORDERS, sort)) throw new Invalid(`Ordine sconosciuto: ${sort}`);
   // The order alone says who paid more.
   if (sort === 'amount' && !isDoctor(user)) throw new Forbidden('Gli importi sono del medico');
   return store.visits

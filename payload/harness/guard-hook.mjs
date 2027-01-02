@@ -28,7 +28,7 @@ import { danger, gitLoss, onDisk, realPath } from './danger.mjs';
 import { coveredBy, ticketOf } from './metrics.mjs';
 import { RECOVERED_LOG, parseRecovered } from './review.mjs';
 import { projectConfig } from './project.mjs';
-import { rlsProblems } from './rls-scan.mjs';
+import { rlsFindings, tablesIn } from './rls-scan.mjs';
 import { newItems, testIntegrityProblem } from './test-integrity.mjs';
 import { VERIFIER_LOG, passedTickets } from './verified.mjs';
 
@@ -215,17 +215,28 @@ export function newText(toolName, toolInput, current) {
   if (toolName === 'Write') return String(toolInput.content ?? '');
   const edits = toolName === 'MultiEdit' ? (toolInput.edits ?? []) : [toolInput];
   return edits.reduce(
-    (text, edit) => text.replace(lf(edit.old_string), () => lf(edit.new_string)),
+    (text, edit) => text[edit.replace_all && edit.old_string ? 'replaceAll' : 'replace'](lf(edit.old_string), () => lf(edit.new_string)),
     lf(current),
   );
 }
 
-export function checkRls(relativePath, hunks, text, tenantColumn, tenantPolicy) {
-  if (!tenantColumn || !MIGRATION_FILE.test(relativePath)) return null;
-  const added = hunks.join('\n');
-  const problems = rlsProblems(text, tenantColumn, tenantPolicy).filter((problem) =>
-    new RegExp(String.raw`CREATE\s+(?:UNLOGGED\s+)?TABLE[^(]*\b${problem.split(':')[0]}\b`, 'i').test(added),
-  );
+/** `before`: the migration as it was, when `text` is all of it after the change. */
+export function checkRls(relativePath, hunks, text, tenantColumn, tenantPolicy, before = '') {
+  // Only null turns the rule off: any other wrong value is told.
+  if ((tenantColumn ?? null) === null || !MIGRATION_FILE.test(relativePath)) return null;
+  const found = rlsFindings(text, tenantColumn, tenantPolicy);
+  const wrong = found.find(({ tables }) => tables === null);
+  if (wrong) return wrong.message;
+  // A table answers when the change creates it, says something of its protection or takes some away.
+  const touched = found.length ? tablesIn(hunks.join('\n')) : null;
+  const old = found.length && before ? rlsFindings(before, tenantColumn, tenantPolicy) : [];
+  const answers = ({ tables, own, missing }) => {
+    const held = old.filter((item) => item.own.some((table) => own.includes(table))).flatMap((item) => item.missing);
+    const worse = missing.some((item) => !held.includes(item));
+    // Half the work done is not stopped: the commit looks at the whole.
+    return before ? worse || (missing.length >= held.length && tables.some((table) => touched.has(table))) : tables.some((table) => touched.has(table));
+  };
+  const problems = found.filter(answers).map(({ message }) => message);
   if (!problems.length) return null;
   return (
     `tabella nuova senza isolamento tra clienti in ${relativePath}: ${problems.join('; ')}. ` +
@@ -314,7 +325,7 @@ function checkChange(relativePath, hunks, { isTracked, text, before, tenantColum
     }
   }
   if (MIGRATION_FILE.test(relativePath) && hunks.length) {
-    return checkRls(relativePath, hunks, text(), tenantColumn, tenantPolicy);
+    return checkRls(relativePath, hunks, text(), tenantColumn, tenantPolicy, before ? lf(before()) : '');
   }
   return null;
 }

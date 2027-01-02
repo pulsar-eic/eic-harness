@@ -10,10 +10,17 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { asksCause, CAUSES, causeOf, ticketOf, typesIn } from './metrics.mjs';
-import { isTest } from './skill-route.mjs';
+import { isTest as routedTest } from './skill-route.mjs';
+import { DOCUMENT, TEST_PATH } from './test-integrity.mjs';
+
+// What the results are is held by a test that runs, not by a page that tells them.
+const isTest = (file) => !DOCUMENT.test(file) && (routedTest(file) || TEST_PATH.test(file));
 
 // "Da leggere, non modificare", "Fuori scope": listed to be read, not changed.
 const READ_ONLY_SECTION = /leggere|non modificare|fuori/i;
+
+// Files of the root that have no extension; any other word in backticks is a name of the code.
+const PLAIN_FILE = /^(?:[A-Z]\w*file|justfile|gradlew|mvnw|LICENSE|NOTICE|CODEOWNERS|README|VERSION)$/;
 
 const TICKET_TITLE = /^\W*T-?\d+[a-z]?\b/;
 
@@ -34,7 +41,7 @@ export function plannedPaths(filesMd) {
     if (readOnly) continue;
     for (const [, token] of line.matchAll(/`([^`\s]+)`/g)) {
       const candidate = token.replace(/:[\d~,-].*$/, '');
-      if (candidate.includes('/') || /\.\w+$/.test(candidate)) planned.push(candidate);
+      if (candidate.includes('/') || /\.\w+$/.test(candidate) || PLAIN_FILE.test(candidate)) planned.push(candidate);
     }
   }
   return planned;
@@ -73,7 +80,7 @@ export function redTestsTouched(changed, redCommitFiles) {
 // The plan is interrogated before the code (playbook, plan mode play): a code commit of a ticket
 // says in its body what it could break, as a "Rischio:" line. Docs, tests and chores do not.
 export function missingRisk(subject, body) {
-  return /^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && !/^Rischio:\s*\S/m.test(body);
+  return /^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && !/^Rischio:[ \t]*\S/m.test(body);
 }
 
 /** Whether the section of `ticket` in TICKETS.md has the type `riordino`. */
@@ -85,7 +92,7 @@ export function missingCause(subject, body, types) {
 }
 
 /** `Gia' fissati da: test/prezzo.test.js`: the tests that held the results before this ticket. */
-export const heldBy = (body) => [...body.matchAll(/^Gi(?:à|a') fissati da:\s*(.+)$/gm)].flatMap(([, list]) => list.split(/[\s,`]+/)).filter(Boolean);
+export const heldBy = (body) => [...body.matchAll(/^Gi(?:à|a') fissati da:\s*(.+)$/gm)].flatMap(([, list]) => list.split(/[\s,`]+/)).filter(Boolean).map((file) => path.posix.normalize(file));
 
 function git(root, args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -108,7 +115,7 @@ function main(argv) {
     console.error(`plan-drift: docs/slices/${slug}/FILES.md not found`);
     return 1;
   }
-  const changed = git(root, ['diff', '--name-only', '-z', `${base}`, 'HEAD']).split('\0').filter(Boolean);
+  const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', `${base}`, 'HEAD']).split('\0').filter(Boolean);
   let status = 0;
   const body = git(root, ['log', '-1', '--format=%b', 'HEAD']);
   if (missingRisk(subject, body)) {
@@ -130,15 +137,17 @@ function main(argv) {
       // By the tag as it is read everywhere: `(demo T-1)` and `(demo T1) (#12)` are T1 too.
       .filter((line) => isRed(line) && own(line))
       .flatMap((line) =>
-        git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0').filter(Boolean).map((file) => {
+        git(root, ['show', '--name-only', '--diff-filter=d', '-z', '--format=', line.slice(0, 40)]).split('\0').filter(Boolean).map((file) => {
           if (!version.has(file)) version.set(file, line.slice(0, 40));
           return file;
         }),
       );
     const held = tidying ? heldBy(body) : [];
     redFiles.push(...held);
-    const lost = held.filter((file) => !isTest(file) || !existsSync(path.join(root, file)));
-    if (lost.length || (tidying && !redFiles.some(isTest))) {
+    // A file, and one that was there before this commit: a folder or a new test held nothing.
+    const isIn = (file) => (commit) => spawnSync('git', ['cat-file', '-t', `${commit}:${file}`], { cwd: root, encoding: 'utf8' }).stdout.trim() === 'blob';
+    const lost = held.filter((file) => !isTest(file) || !isIn(file)('HEAD') || ![base, 'HEAD^'].some(isIn(file)));
+    if (lost.length || (tidying && !redFiles.some((file) => isTest(file) && isIn(file)('HEAD')))) {
       console.log(lost.length ? `plan-drift: not a test of this repository: ${lost.join(', ')}` : `plan-drift: nothing holds the results of today in ${ticket.key}.`);
       console.log('A tidying starts with a test(...) commit, green on the old code; when the tests are already there, name them in the body: "Già fissati da: <file>".');
       status = 1;

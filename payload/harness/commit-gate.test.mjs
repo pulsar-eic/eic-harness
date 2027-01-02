@@ -73,6 +73,39 @@ test('a released migration is not changed or removed; one of this branch is', (t
   assert.match(reasons(), /001\.sql/);
 });
 
+test('taking away only the condition of a skip disables the test', (t) => {
+  const { git, put, reasons } = repo(t);
+  const go = (open, close) => `func TestA(t *testing.T) {\n${open}\t\tt.Skip("x")\n${close}}\n`;
+  put('a_test.go', go('\tif testing.Short() {\n', '\t}\n'));
+  git('commit', '-qm', 'go');
+  put('a_test.go', go('', ''));
+  assert.match(reasons(), /a_test\.go: t\.Skip/);
+});
+
+test('a merge may bring the released migration as it is, and only so', (t) => {
+  const { root, git, put, reasons } = repo(t);
+  git('switch', '-qc', 'wt/x');
+  put('src/a.ts', 'export const a = 2;\n');
+  git('commit', '-qm', 'ours');
+  git('switch', '-q', 'main');
+  // Before its release a migration may change.
+  put('db/migrations/001.sql', 'create table a (id bigint);\n');
+  put('db/migrations/002.sql', 'create table b (id int);\n');
+  put('src/a.ts', 'export const a = 3;\n');
+  git('commit', '-qm', 'theirs');
+  git('switch', '-q', 'wt/x');
+  assert.notEqual(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'merge', 'main'], { cwd: root }).status, 0);
+  put('src/a.ts', 'export const a = 4;\n');
+  assert.equal(reasons(), '');
+  put('db/migrations/001.sql', 'create table a (id text);\n');
+  assert.match(reasons(), /001\.sql e' una migration/);
+  put('db/migrations/001.sql', 'create table a (id bigint);\n');
+  // Released while this branch was away: here it is a new file, and it is not to be changed all the same.
+  assert.equal(reasons(), '');
+  put('db/migrations/002.sql', 'create table b (id text);\n');
+  assert.match(reasons(), /002\.sql e' una migration/);
+});
+
 test('files of the package pass while they are as installed', (t) => {
   const { put, reasons } = repo(t);
   const text = `const k = '${aws}';\n`;
@@ -138,4 +171,62 @@ test('a merge answers for what it adds itself, not for what either side already 
   assert.match(reasons(), /rel\.test\.ts: it\.only/);
   assert.match(reasons(), /src\/a\.ts: chiave AWS/);
   assert.doesNotMatch(reasons(), /k\.ts/);
+});
+
+test('a migration not released yet is judged whole, also when its protection was only taken away', (t) => {
+  const { git, put, reasons } = repo(t);
+  put('harness.config.json', JSON.stringify({ tenantColumn: 'tenant_id' }));
+  git('commit', '-qm', 'config');
+  git('switch', '-qc', 'lavoro');
+  const table = 'create table b (id int, tenant_id uuid not null, unique (tenant_id, id));\nalter table b enable row level security;\nalter table b force row level security;\n';
+  put('db/migrations/002.sql', `${table}create policy p on b using (tenant_id = app.t());\n`);
+  assert.equal(reasons(), '');
+  git('commit', '-qm', 'tabella');
+  put('db/migrations/002.sql', table);
+  assert.match(reasons(), /b: manca policy/);
+  put('db/migrations/002.sql', `${table}create policy p on b using (true);\n`);
+  assert.match(reasons(), /b: manca policy/);
+  git('rm', '-qf', 'db/migrations/002.sql');
+  assert.equal(reasons(), '');
+});
+
+test('a migration already released, a file that Git calls binary and one too long to read', (t) => {
+  const { git, put, reasons } = repo(t);
+  put('harness.config.json', JSON.stringify({ tenantColumn: 'tenant_id' }));
+  git('commit', '-qm', 'config');
+  git('switch', '-qc', 'lavoro');
+  git('switch', '-q', 'main');
+  put('db/migrations/009.sql', 'create table old (id int);\n');
+  git('commit', '-qm', 'di prima', '--no-verify');
+  git('switch', '-q', 'lavoro');
+  git('checkout', 'main', '--', 'db/migrations/009.sql');
+  assert.equal(reasons(), '');
+  put('.gitattributes', '*.sql -diff\n*.test.ts -diff\n');
+  put('db/migrations/010.sql', 'create table loose (id int);\n');
+  put('b.test.ts', "it.only('x', () => {});\n");
+  assert.match(reasons(), /loose: manca/);
+  assert.match(reasons(), /b\.test\.ts/);
+  put('db/migrations/010.sql', `create table loose (id int);\n${'-- riempie\n'.repeat(6_200_000)}`);
+  assert.match(reasons(), /010\.sql: non si riesce a leggerlo/);
+});
+
+test('a test file too long to read does not hide what else is wrong, nor stops the commit', (t) => {
+  const { put, reasons } = repo(t);
+  put('tests/fixtures/grande.bin', Buffer.alloc(66 << 20));
+  assert.equal(reasons(), '');
+  put('db/migrations/001.sql', 'create table a (id text);\n');
+  assert.match(reasons(), /001\.sql e' una migration/);
+});
+
+test('a diff too long to read at once is read file by file', (t) => {
+  const { root, git, put } = repo(t);
+  const reasons = () => stagedProblems(root, { limit: 20_000 }).map(({ reason }) => reason).join('\n');
+  put('grande.test.ts', `${'// riempie\n'.repeat(7_000_000)}`);
+  git('commit', '-qm', 'grande');
+  put('grande.test.ts', "it.only('x', () => {});\n");
+  put('lungo.txt', 'testo\n'.repeat(20_000));
+  put('chiavi.ts', `const k = '${aws}';\n`);
+  put('db/migrations/001.sql', 'create table a (id text);\n');
+  const found = reasons();
+  for (const what of [/grande\.test\.ts/, /chiavi\.ts/, /001\.sql e' una migration/]) assert.match(found, what);
 });

@@ -64,19 +64,44 @@ export function stagedHunks(diff) {
 }
 
 /** What the staged changes break, one line each. A merge answers only for what neither side had. */
-export function stagedProblems(root) {
+export function stagedProblems(root, { limit = 256 << 20 } = {}) {
   const git = (...args) => {
-    const result = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 256 << 20 });
+    const result = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: limit });
     if (result.status !== 0) throw new Error(result.error?.message ?? result.stderr.trim().split('\n').at(-1));
     return result.stdout;
   };
   const ok = (...args) => spawnSync('git', args, { cwd: root }).status === 0;
-  const show = (spec) => {
+  const show = (spec, needed = false) => {
     const result = spawnSync('git', ['show', spec], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+    // Too long is not empty.
+    if (result.error) throw result.error;
+    if (needed && result.status !== 0) throw new Error(result.stderr.trim().split('\n').at(-1));
     return result.status === 0 ? result.stdout : '';
   };
   const sides = ok('rev-parse', '-q', '--verify', 'HEAD') ? ['HEAD', ...mergeHeads(root, git)] : [];
-  const hunksFrom = (side) => stagedHunks(git('diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '-U1', '--src-prefix=', '--dst-prefix=', ...side));
+  const { tenantColumn, tenantPolicy } = projectConfig(root);
+  const isolated = (file) => (tenantColumn ?? null) !== null && MIGRATION.test(file);
+  const hunksFrom = (side) => {
+    const names = git('diff', '--cached', '--no-renames', '--diff-filter=d', '--name-only', '-z', ...side).split('\0').filter(Boolean);
+    let files;
+    try {
+      files = hunksOf(side);
+    } catch {
+      // Too long to be read at once: one at a time, so that a long file hides only itself.
+      files = new Map();
+      for (const file of names) {
+        try {
+          for (const [name, hunks] of hunksOf([...side, '--', `:(literal)${file}`])) files.set(name, hunks);
+        } catch (error) {
+          console.error(`commit-gate: modifiche di ${file} non lette (${error.message})`);
+        }
+      }
+    }
+    // No hunks where Git is told that the file is binary: what is judged whole is judged all the same.
+    for (const file of names) if (!files.has(file) && (judgesWhole(file) || isolated(file))) files.set(file, []);
+    return files;
+  };
+  const hunksOf = (side) => stagedHunks(git('diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '-U1', '--src-prefix=', '--dst-prefix=', ...side));
   const [staged, ...fromOthers] = sides.length ? sides.map((side) => hunksFrom([side])) : [hunksFrom([])];
   // A moved file is compared with itself under its old name.
   const moved = sides.map((side) => {
@@ -84,7 +109,6 @@ export function stagedProblems(root) {
     return new Map(names.flatMap((_, i) => (i % 3 === 0 && names[i + 2] ? [[names[i + 2], names[i + 1]]] : [])));
   });
   const names = git('diff', '--cached', '--no-renames', '--name-status', '-z').split('\0');
-  const { tenantColumn, tenantPolicy } = projectConfig(root);
   const released = ok('rev-parse', '-q', '--verify', 'refs/heads/main') ? 'main' : 'HEAD';
   let installed = {};
   try {
@@ -96,9 +120,12 @@ export function stagedProblems(root) {
   const pristine = (file) => installed[file] && createHash('sha256').update(spawnSync('git', ['show', `:${file}`], { cwd: root, maxBuffer: 64 << 20 }).stdout).digest('hex') === installed[file];
 
   const found = [];
+  const inMain = new Set();
   for (let i = 0; i + 1 < names.length; i += 2) {
-    const [status, file] = [names[i], names[i + 1]];
-    if (status !== 'A' && MIGRATION.test(file) && ok('cat-file', '-e', `${released}:${file}`)) {
+    const file = names[i + 1];
+    if (!MIGRATION.test(file) || !ok('cat-file', '-e', `${released}:${file}`)) continue;
+    if (ok('diff', '--cached', '--quiet', released, '--', `:(literal)${file}`)) inMain.add(file);
+    else {
       found.push({ file, reason: `${file} e' una migration gia' in ${released}: non si modifica ne' si cancella. Crea una nuova migration in avanti.` });
     }
   }
@@ -111,15 +138,35 @@ export function stagedProblems(root) {
     return null;
   };
   for (const [file, hunks] of staged) {
-    if (!hunks.length || fromOthers.some((other) => !other.get(file)?.length)) continue;
+    // Nothing added: a whole file is judged all the same, a skip may have lost its condition and a table its policy.
+    const changed = (own) => (judgesWhole(file) || isolated(file) ? Boolean(own) : own?.length > 0);
+    if (!changed(hunks) || fromOthers.some((other) => !changed(other.get(file)))) continue;
     let reason = fromOthers.every((other) => secret(file, other.get(file))) ? secret(file, hunks) : null;
+    // A folder of another repository and a fixture of many megabytes hold no test to judge.
+    const read = (spec, needed) => {
+      try {
+        return show(spec, needed);
+      } catch (error) {
+        console.error(`commit-gate: ${spec} non letto (${error.code ?? error.message})`);
+        return '';
+      }
+    };
     if (!reason && judgesWhole(file)) {
-      const now = show(`:${file}`);
+      const text = read(`:${file}`, true);
+      const now = text.includes('\0') ? '' : text;
       // The old text is read only when the new one has something to answer for.
       const problem = (before) => checkConfigEdit(file, now, before) ?? testIntegrityProblem(file, now, before);
-      if (problem('')) reason = problem(sides.map((side, i) => show(`${side}:${moved[i].get(file) ?? file}`)));
+      if (problem('')) reason = problem(sides.map((side, i) => read(`${side}:${moved[i].get(file) ?? file}`)));
     }
-    if (!reason && tenantColumn && MIGRATION.test(file)) reason = checkRls(file, hunks, git('show', `:${file}`), tenantColumn, tenantPolicy);
+    if (!reason && isolated(file) && !inMain.has(file)) {
+      // Not released yet: all of it is judged, also when a line of the protection was only taken away.
+      try {
+        const sql = show(`:${file}`, true);
+        reason = checkRls(file, [sql], sql, tenantColumn, tenantPolicy);
+      } catch (error) {
+        reason = `${file}: non si riesce a leggerlo (${error.code ?? error.message}), e una migration non letta non si puo' giudicare. Dividila.`;
+      }
+    }
     if (reason && !pristine(file)) found.push({ file, reason });
   }
   return found;

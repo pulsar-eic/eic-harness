@@ -76,6 +76,14 @@ test('the instructions describe this project and follow it, without touching the
   const again = placed(text, render(dir));
   assert.equal(again.split(MARKS[0]).length, 2);
   assert.match(again, /pytest/);
+  // A block without its end, or two blocks: where does the text of the user begin?
+  for (const damaged of [text.replace(MARKS[1], ''), `${text}\n${render(dir)}`, `${MARKS[1]}\nmie note\n${MARKS[0]}`]) assert.throws(() => placed(damaged, render(dir)), /HARNESS:PROJECT/);
+  // The block of today is there, twice or with a mark too many: that file is to be put right as well.
+  for (const damaged of [`${again}\n${render(dir)}`, `${again}\n${MARKS[0]}`]) {
+    for (const name of FILES) writeFileSync(path.join(dir, name), again);
+    writeFileSync(path.join(dir, 'CLAUDE.md'), damaged);
+    assert.deepEqual(outdated(dir), ['CLAUDE.md']);
+  }
   save({ ...config, configured: false });
   assert.deepEqual(outdated(dir), []);
 });

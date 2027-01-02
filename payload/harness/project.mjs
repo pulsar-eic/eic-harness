@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { namesSession } from './rls-condition.mjs';
+import { isColumnName, namesSession } from './rls-condition.mjs';
 
 export const CONFIG_FILE = 'harness.config.json';
 export const DESIGN_STATUS = ['undecided', 'existing', 'created', 'none'];
@@ -92,11 +92,11 @@ export function configProblems(root) {
   list('oldSlices', (item) => typeof item === 'string' && item.trim() && !/^\.{1,2}$|[\\/\p{Cc}]/u.test(item), 'ogni voce è il nome di una cartella di docs/slices');
   need(Number.isInteger(config.freshRetry) && config.freshRetry >= 0 && config.freshRetry <= 100, 'freshRetry deve essere un numero intero da 0 a 100');
   need(
-    config.tenantColumn === null || /^[a-z_][a-z0-9_]*$/.test(config.tenantColumn),
-    'tenantColumn deve essere null o il nome di una colonna',
+    config.tenantColumn === null || isColumnName(config.tenantColumn),
+    'tenantColumn deve essere null o il nome di una colonna, in minuscolo',
   );
   need(
-    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && !config.tenantPolicy.replace(/'[^']*'/g, '').includes('=') && namesSession(config.tenantPolicy, config.tenantColumn)),
+    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && namesSession(config.tenantPolicy, config.tenantColumn)),
     'tenantPolicy deve essere null o, con tenantColumn, la sola espressione SQL del cliente, senza la colonna e senza «=»: per esempio app.current_tenant_id()',
   );
   const { status, source, tokens } = config.designSystem;
