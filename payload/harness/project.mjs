@@ -3,6 +3,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { namesSession } from './rls-condition.mjs';
+
 export const CONFIG_FILE = 'harness.config.json';
 export const DESIGN_STATUS = ['undecided', 'existing', 'created', 'none'];
 export const DEFAULTS = {
@@ -94,7 +96,7 @@ export function configProblems(root) {
     'tenantColumn deve essere null o il nome di una colonna',
   );
   need(
-    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && !config.tenantPolicy.replace(/'[^']*'/g, '').includes('=')),
+    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && !config.tenantPolicy.replace(/'[^']*'/g, '').includes('=') && namesSession(config.tenantPolicy, config.tenantColumn)),
     'tenantPolicy deve essere null o, con tenantColumn, la sola espressione SQL del cliente, senza la colonna e senza «=»: per esempio app.current_tenant_id()',
   );
   const { status, source, tokens } = config.designSystem;

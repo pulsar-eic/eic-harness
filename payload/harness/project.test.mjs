@@ -52,7 +52,7 @@ test('a verifier command cannot carry shell syntax or a wildcard; unknown fields
   assert.deepEqual(configProblems(project(t, { verifyCommands: ['pnpm --dir web test:unit'] })), []);
   assert.match(configProblems(project(t, { colore: 'blu' })).join('\n'), /«colore»/);
   assert.match(configProblems(project(t, { tenantColumn: 'x; drop' })).join('\n'), /tenantColumn/);
-  for (const config of [{ tenantColumn: 'org_id', tenantPolicy: '' }, { tenantColumn: 'org_id', tenantPolicy: 'f(); drop' }, { tenantColumn: 'org_id', tenantPolicy: 'org_id = app.tenant()' }, { tenantPolicy: 'app.tenant()' }]) assert.match(configProblems(project(t, config)).join('\n'), /tenantPolicy/);
+  for (const config of [{ tenantColumn: 'org_id', tenantPolicy: '' }, { tenantColumn: 'org_id', tenantPolicy: 'f(); drop' }, { tenantColumn: 'org_id', tenantPolicy: 'org_id = app.tenant()' }, { tenantColumn: 'org_id', tenantPolicy: 'org_id' }, { tenantColumn: 'org_id', tenantPolicy: 'app.f(t.org_id)' }, { tenantColumn: 'org_id', tenantPolicy: "'abc'" }, { tenantColumn: 'org_id', tenantPolicy: '()' }, { tenantPolicy: 'app.tenant()' }]) assert.match(configProblems(project(t, config)).join('\n'), /tenantPolicy/);
   assert.doesNotMatch(configProblems(project(t, { tenantColumn: 'org_id', tenantPolicy: "current_setting('app.tenant')::uuid" })).join('\n'), /tenantPolicy/);
 });
 

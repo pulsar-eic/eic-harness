@@ -103,6 +103,8 @@ export function rlsProblems(text, column, expression = null) {
       lineStart < 0 ? '' : text.slice(sql.lastIndexOf('\n', lineStart - 1) + 1, lineStart);
     if (OVERRIDE.test(previousLine)) continue;
 
+    // A name in quotes keeps its capital letters, the others have none.
+    const name = /"\s*\($/.test(match[0]) ? table : table.toLowerCase();
     const on = String.raw`(?:"?${schema}"?\.)?"?${table}"?`;
     // One ALTER TABLE may carry both clauses.
     const alter = String.raw`ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${on}\s[^;]*`;
@@ -120,7 +122,7 @@ export function rlsProblems(text, column, expression = null) {
     )
       missing.push('FORCE ROW LEVEL SECURITY');
     const policies = [...sql.matchAll(new RegExp(String.raw`CREATE\s+POLICY[^;]*?\bON\s+${on}(?![\w.])`, 'gi'))];
-    if (!policies.some(({ index, 0: found }, i) => isolates(readable(sql, index + found.length, policies[i + 1]?.index ?? sql.length), { column: column.toLowerCase(), table: table.toLowerCase() }, expression)))
+    if (!policies.some(({ index, 0: found }, i) => isolates(readable(sql, index + found.length, policies[i + 1]?.index ?? sql.length), { column: column.toLowerCase(), table: name }, expression)))
       missing.push(expression ? `policy con ${column} = ${expression}` : `policy che confronta ${column} con il cliente della sessione, per esempio ${column} = funzione()`);
     const composite =
       new RegExp(String.raw`(?:UNIQUE|PRIMARY\s+KEY)\s*${TENANT_FIRST}`, 'i').test(body) ||
