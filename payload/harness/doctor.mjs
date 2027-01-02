@@ -18,6 +18,7 @@ import { latestPluginRoot } from './codex-stop-gate.mjs';
 import { CONFIG_PATHS, EVALS_STAMP, configDigest, currentEvals, loadCases } from './evals.mjs';
 import { absentReviews, coveredBy } from './metrics.mjs';
 import { RECOVERED_LOG, parseRecovered } from './review.mjs';
+import { guides, guidesCheck } from './web.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -231,7 +232,7 @@ function main() {
   } catch {
     breaker = null;
   }
-  results.push(toolsCheck(existsSync(path.join(root, 'harness/.tools/bin/engram'))));
+  results.push(toolsCheck(existsSync(path.join(root, 'harness/.tools/bin/engram'))), guidesCheck(guides(root)));
   const { hooks: { 'pre-commit': preCommit, ...graphHooks }, ...place } = readHooks(root, path.resolve(git(['rev-parse', '--git-path', 'hooks']).stdout.trim()), gitDir);
   results.push(commitGateCheck(preCommit, place), graphHooksCheck(graphHooks, place));
   results.push(setupCheck(projectConfig(root)));

@@ -31,6 +31,7 @@ If the graph has no answer, say so in your report.
 1. Colours, sizes, components and motion come from the project's design system. A missing capability is
    reported, not reinvented locally.
 2. Follow the `interfaccia` skill: read the guide of its table that matches the ticket, no other.
+   A component with behaviour of its own that the project lacks: `references/piattaforma.md` first, with queries in English.
 3. Every region with data has arrival, empty, error and full states; every action says what happened.
 4. Keyboard, visible focus and accessible names on every control.
 5. Text, dates and numbers follow `userLanguage`; one shared formatter for money and dates.

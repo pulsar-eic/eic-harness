@@ -18,6 +18,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { guides } from './web.mjs';
+
 const harnessDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(harnessDir, '..');
 const mcpConfig = JSON.parse(readFileSync(path.join(repoRoot, '.mcp.json'), 'utf8'));
@@ -132,6 +134,19 @@ test('Context7 direct MCP starts from the pinned package', { timeout: 120_000, s
       ['resolve-library-id', 'query-docs'],
     );
   });
+});
+
+// Advice, never a gate: where they are missing doctor warns, and only a full installation has to prove them.
+const noGuides = (Number(process.versions.node.split('.')[0]) < 22 && 'the web guides need Node.js 22') || (!guides(repoRoot) && 'web guides not installed in this clone');
+test('the web guides answer in English from the pinned package', { timeout: 60_000, skip: noGuides }, () => {
+  const web = (...args) => spawnSync(path.join(harnessDir, 'run'), ['web', ...args], { cwd: repoRoot, encoding: 'utf8' });
+  const found = web('search', 'sortable table');
+  assert.equal(found.status, 0, found.stderr);
+  assert.match(found.stdout, /^sortable-table — /);
+  const guide = web('retrieve', 'sortable-table');
+  assert.equal(guide.status, 0, guide.stderr);
+  assert.match(guide.stdout, /aria-sort|Saved \.harness-look/);
+  assert.equal(web('search', 'tabella ordinabile').status, 2);
 });
 
 test('Graphify queries the repository directly', { timeout: 30_000 }, () => {

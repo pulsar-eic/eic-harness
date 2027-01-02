@@ -16,7 +16,7 @@ Una causa alla volta, senza cambiare l'idea della pagina. Ogni difetto va al suo
 
 2. **Foto «prima»** a codice committato, con le stesse pagine, dati, filtri, ordine e larghezze che userai dopo. Un difetto a una larghezza di mezzo, con dati difficili o in uno stato:
    `harness/run look <pagina> --stress --name prima`. Scrivi il numero che deve cambiare.
-3. **La correzione più corta**: togliere · usare ciò che il browser fa già · riusare · correggere un valore · aggiungere.
+3. **La correzione più corta**: togliere · usare ciò che il browser fa già (`piattaforma.md`) · riusare · correggere un valore · aggiungere.
    Queste nascondono il difetto e non valgono: `overflow-x: hidden` sulla pagina, `display: none` su ciò che non ci sta, testo più piccolo, `zoom` o `scale()`, un cambio di forma
    messo sulla misura di un telefono, un valore scritto a mano dove c'è un token.
    Una tabella che diventa schede, un menu nuovo, un riquadro che sparisce non sono correzioni: è una scelta da mostrare.

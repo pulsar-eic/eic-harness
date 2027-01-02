@@ -100,6 +100,7 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run commit-gate` | il controllo del pre-commit, da aggiungere al tuo se ne hai già uno |
 | `harness/run locate "<parole>"` | da dove partire quando la richiesta non nomina file o funzioni: file probabili, simboli, chi li usa, test |
 | `harness/run look <indirizzo>` | foto, misure e tempo di apertura delle pagine a 360 e 1440, in `.harness-look/`. `--against <foto di prima>` dice errori nuovi, errori risolti e parti sparite; `--ticket "<slug> <Tn>"` ne fa la prova del ticket; `--journey` e `--login` ripetono passi; `--read-only` ferma ciò che una pressione scriverebbe; `--stress` cerca dove la pagina cede: i due lati di ogni larghezza in cui cambia forma, nomi lunghi e importi grandi, attesa, vuoto ed errore; con più pagine dice dove la stessa cosa ha un aspetto diverso; `--blind <a> <b>` prepara due versioni per un giudice, in ordine tirato a sorte |
+| `harness/run web search "<parole in inglese>"`, `harness/run web retrieve <id>` | che cosa il browser sa già fare: 197 guide di Google Chrome su componenti, moduli, accessibilità e velocità, lette dal computer senza inviare nulla; altre 19, su funzioni sperimentali, sono rifiutate se il progetto non le ha già accettate in `.mwgrc`. Solo in inglese; guida `piattaforma.md` |
 | `harness/run scene <file.json>` | immagini 3D di oggetti semplici e di una stanza, con luce e ombre, fatte sul computer: `--out <cartella>`, `--quality draft` per provare. Solo con il livello «scena»; guida `scena-3d.md` |
 | `harness/run stack` | linguaggi, parti e comandi riconosciuti |
 | `harness/run instructions` | riscrive la sezione del progetto in `CLAUDE.md` e `AGENTS.md` |
@@ -111,10 +112,11 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 
 - `locate` dà il punto di partenza, non l'elenco dei file da cambiare; confronta parole, non significati: con i termini del codice trova molto di più.
 - `look` misura solo pagine web, con Chrome installato; per le app bastano le foto del simulatore (`--photos`). Non sa se l'applicazione aperta è davvero quella del commit, e non giudica il gusto. `--stress` allunga i dati già in pagina, non quelli veri, e prova attesa, vuoto ed errore solo se i dati arrivano dal browser: una pagina già pronta dal server si prova a mano.
+- `web` consiglia, non controlla: nessun PASS dipende dalle guide. Con Node.js 20 non c'è, serve la 22. Le guide sono ferme alla versione installata: il supporto dei browser può essere cambiato.
 - Il tempo di apertura vale su questo computer e su questo server: serve a confrontare prima e dopo, non a dire quanto aspetta un cliente.
 - Il controllo prima del lancio è una guida, non un blocco: un deploy approvato parte anche senza.
 - L'esito delle venti leggi lo scrive un agente: il controllo vede che c'è, che ha una prova e che parla del codice giusto; che sia vero lo controlla a campione il verifier, e per ultimo tu.
-- Il permesso per `harness/run look` e `harness/run scene` vale solo mentre lavora `interfaccia`, squadra compresa: Claude ti chiede una volta se può aprire quella skill. Fuori da lì, e per un sito esterno (`--remote`), chiede ogni volta.
+- Il permesso per `harness/run look`, `harness/run web` e `harness/run scene` vale solo mentre lavora `interfaccia`, squadra compresa: Claude ti chiede una volta se può aprire quella skill. Fuori da lì, e per un sito esterno (`--remote`), chiede ogni volta.
 - `--read-only` non vede le scritture via WebSocket, né una scrittura fatta con GET o già partita da sola all'apertura della pagina. Può fermare anche una ricerca: meglio una lettura in meno che un dato cambiato.
 - Le guardie leggono il testo del comando: valori calcolati a runtime e script Python o Node restano fuori. I file scritti così li ferma il controllo al commit; un `rm` o un deploy lanciato da uno script o via `ssh` no.
 - Deploy e pubblicazioni si riconoscono da un elenco di strumenti: uno che non c'è passa senza conferma.
