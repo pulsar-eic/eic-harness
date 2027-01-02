@@ -176,6 +176,14 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
     // Where it looked: a run that opened the cases would be worth nothing.
     assert.deepEqual(outcome.looked, ['Read:{"file_path":"/altrove/x"}']);
   }
+  // A limit reached halfway: nothing is judged, and what was paid for is still told.
+  writeFileSync(claude, `#!/usr/bin/env bash
+echo 'export const uno = 2;' > src/uno.mjs
+echo '{"type":"result","is_error":true,"result":"limite","total_cost_usd":1.5,"duration_ms":1000}'
+`, { mode: 0o755 });
+  const stopped = attempt(evalCase, { project, claude });
+  assert.deepEqual([stopped.broken, stopped.cost], [true, 1.5]);
+  assert.match(stopped.diff, /uno = 2/);
 });
 
 const CASES = fileURLToPath(new URL('./backend/cases', import.meta.url));

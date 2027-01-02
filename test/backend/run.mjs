@@ -63,25 +63,29 @@ export async function runAll(given) {
   const options = { ...given, out: existsSync(given.out) ? realpathSync(given.out) : given.out };
   const lock = `${options.out}.lock`;
   // Two rounds on one file would each write over what the other has paid for.
-  const busy = () => new Error(`${options.out} è in uso da un altro giro. Se non è vero, cancella ${lock}`);
-  const aside = `${lock}.${process.pid}`;
-  if (existsSync(lock)) {
-    if (alive(Number(readFileSync(lock, 'utf8')))) throw busy();
+  const busy = () => new Error(`${options.out} è in uso da un altro giro. Se non è vero, cancella ${lock} e ${lock}.sblocco`);
+  const take = (file) => {
     try {
-      // Moved, not deleted: of two rounds that find the same dead lock, one takes it and the other stops.
-      renameSync(lock, aside);
+      writeFileSync(file, String(process.pid), { flag: 'wx' });
+      return true;
     } catch {
-      throw busy();
+      return false;
     }
-    const taken = alive(Number(readFileSync(aside, 'utf8')));
-    if (taken) renameSync(aside, lock);
-    else rmSync(aside);
-    if (taken) throw busy();
-  }
-  try {
-    writeFileSync(lock, String(process.pid), { flag: 'wx' });
-  } catch {
-    throw busy();
+  };
+  if (!take(lock)) {
+    // Left by a round that was killed? One process at a time looks again and clears it: a lock just
+    // taken by another one is never removed.
+    const clearing = `${lock}.sblocco`;
+    if (!take(clearing)) throw busy();
+    try {
+      if (existsSync(lock)) {
+        if (alive(Number(readFileSync(lock, 'utf8')))) throw busy();
+        rmSync(lock);
+      }
+      if (!take(lock)) throw busy();
+    } finally {
+      rmSync(clearing, { force: true });
+    }
   }
   try {
     return await rounds(options);

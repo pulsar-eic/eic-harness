@@ -167,7 +167,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
   // A run stopped by --max-turns still ends with a result event: judge what it did.
   const { answer, calls } = parseStream(result.stdout ?? '');
   const refused = refusal(result.stdout ?? '');
-  if (refused) return { ok: false, broken: true, failures: [refused] };
+  if (refused) return { ok: false, broken: true, failures: [refused], answer: answer ?? '', calls, ...spent(result.stdout ?? '') };
   if (evalCase.model) {
     const events = (result.stdout ?? '')
       .trim()
