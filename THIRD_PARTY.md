@@ -35,6 +35,7 @@ contesto, skill inutilizzate segnalate. Nessun codice o testo è copiato.
 | Context7 MCP | npm `@upstash/context7-mcp` | 4.9.15 |
 | playwright-core | npm `playwright-core` (Apache-2.0) | 1.66.1 |
 | axe-core | npm `axe-core` (MPL-2.0) | 4.14.1 |
+| modern-web-guidance | npm `modern-web-guidance` di Google Chrome (Apache-2.0) | 1.0.5 |
 | Plugin Codex | openai/codex-plugin-cc | 1.0.6 |
 | Plugin Caveman | JuliusBrussee/caveman | 5.1.0 |
 
