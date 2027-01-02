@@ -608,7 +608,7 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
       '/': `<style>input{position:absolute;opacity:0;width:44px;height:44px;margin:0}.t{display:block;width:44px;height:44px;background:#04a}.ok:focus-visible+.t{outline:3px solid #c00}.in:focus-visible+.t::after{content:"";display:block;height:44px;box-shadow:0 0 0 3px #c00}
         .lento{outline:none;transition:box-shadow .3s}.lento:focus-visible{box-shadow:0 0 0 3px #c00}</style>
         <label><input class="ok" type="checkbox" aria-label="Buono"><span class="t"></span></label><label><input class="in" type="checkbox" aria-label="Dentro"><span class="t"></span></label>
-        <label><input type="checkbox" aria-label="Muto"><span class="t"></span></label><button class="lento">Lento</button><iframe title="Altro" srcdoc="<button>Dentro</button>"></iframe><div id="o"></div><span tabindex="0" aria-hidden="true">.</span>
+        <label><input type="checkbox" aria-label="Muto"><span class="t"></span></label><button class="lento">Lento</button><style>.figlio{outline:none}.figlio:focus-visible span{box-shadow:0 0 0 2px #c00}</style><button class="figlio"><b><span>Figlio</span></b></button><iframe title="Altro" srcdoc="<button>Dentro</button>"></iframe><div id="o"></div><span tabindex="0" aria-hidden="true">.</span>
         <script>o.attachShadow({mode:'open'}).innerHTML='<button>Ombra</button>'</script>`,
     });
     const result = await s.run('/', '--widths', '1440');
@@ -681,5 +681,101 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
     assert.ok(frames.every((file) => existsSync(path.join(moving.dir, file))) && summary(moving).text.includes(frames[0]));
     assert.deepEqual([s.on(moving, 'movimento-ridotto'), s.on(moving, 'nessun-movimento')], [[], []]);
     assert.equal(s.on(await s.run('/no', '--motion', '--widths', '360'), 'nessun-movimento').length, 1);
+  });
+
+  test('a photo in the middle of a journey does not move the keyboard, and sound windows are left alone', async (t) => {
+    const trap = (id) => `addEventListener('keydown',(e)=>{if(e.key!=='Tab'||${id}.hidden)return;const l=[...${id}.querySelectorAll('input,button')],i=l.indexOf(document.activeElement);e.preventDefault();l[(i+(e.shiftKey?-1:1)+l.length)%l.length].focus()})`;
+    const box = 'style="position:fixed;inset:60px 20px auto;background:#fff;border:1px solid;padding:16px"';
+    const s = await site(t, {
+      '/': `<h1 id="h">Clienti</h1><button id="apri" onclick="w.hidden=false;nome.focus()">Apri</button>
+        <div id="w" role="dialog" aria-modal="true" aria-label="Cliente" hidden ${box}><form onsubmit="event.preventDefault();h.textContent='Salvato '+nome.value;w.hidden=true"><input id="nome" aria-label="Nome"><button>Salva</button><button type="button" onclick="h.textContent='Eliminato'">Elimina</button><button type="button">Copia</button><button type="button">Chiudi</button></form></div><script>${trap('w')}</script>`,
+      '/contenitore': `<button id="apri" onclick="c.hidden=false;c.focus()">Apri</button><div id="c" tabindex="-1" hidden ${box}><div role="dialog" aria-modal="true" aria-label="Dentro"><button>Chiudi</button></div></div><script>${trap('c')}</script>`,
+      '/due': '<dialog id="conferma" aria-label="Conferma"><button>Sì</button></dialog><button id="apri" onclick="sotto.showModal();conferma.showModal()">Apri</button><dialog id="sotto" aria-label="Sotto"><button>Chiudi</button></dialog>',
+      '/elenco': `<button id="apri" onclick="w.hidden=false;l.hidden=false;o.focus()">Apri</button><div id="w" role="dialog" aria-modal="true" aria-label="Filtro" hidden ${box}><button aria-controls="l">Stato</button></div><ul id="l" role="listbox" hidden><li id="o" role="option" tabindex="0">Aperto</li></ul><script>addEventListener('keydown',(e)=>{if(e.key==='Tab')e.preventDefault()})</script>`,
+      '/passi': '<button id="apri" onclick="p.showModal()">Apri</button><dialog id="p" aria-label="Passi"><button id="avanti" onclick="this.remove()">Avanti</button><button>Fine</button></dialog>',
+      '/vuota': '<button id="apri" onclick="w.hidden=false">Apri</button><div id="w" role="dialog" aria-modal="true" aria-label="Involucro" hidden style="position:relative"><div style="position:fixed;inset:60px 20px auto;background:#fff"><button>Chiudi</button></div></div><div role="dialog" aria-label="Avviso" style="position:fixed;bottom:0">Solo un avviso</div>',
+    });
+    const walk = (name, steps) => s.run(name, '--widths', '360', '--name', name.slice(1) || 'salva', '--journey', s.steps(steps));
+    const saved = await walk('/', [{ click: '#apri' }, { fill: ['#nome', 'Rossi'] }, { photo: 'compilato' }, { press: 'Enter' }, { photo: 'dopo' }]);
+    if (!saved) return;
+    assert.ok(saved.report.pages.find(({ page }) => page === 'dopo').parts.includes('titolo: Salvato Rossi'));
+    for (const name of ['/', '/contenitore', '/due', '/elenco']) assert.deepEqual(s.on(name === '/' ? saved : await walk(name, [{ click: '#apri' }, { photo: 'aperta' }]), 'finestra-senza-tastiera'), [], name);
+    assert.deepEqual(s.on(await walk('/passi', [{ click: '#apri' }, { click: '#avanti' }, { photo: 'aperta' }]), 'finestra-senza-tastiera'), []);
+    assert.deepEqual(s.on(await walk('/vuota', [{ click: '#apri' }, { photo: 'aperta' }]), 'finestra-senza-tastiera'), ['finestra «Involucro»']);
+  });
+
+  test('only a command that a person cannot use is cut', async (t) => {
+    const card = (name) => `<div class="c" style="flex:0 0 150px;height:100px;border:1px solid"><p style="margin:0">${name}</p><button>Apri ${name}</button></div>`;
+    const s = await site(t, {
+      '/sana': `<div style="overflow:hidden;height:50px;width:200px"><button>Menu</button><div style="position:absolute;background:#fff"><button>Modifica</button><br><button>Copia</button></div></div>
+        <div style="overflow:hidden;width:250px;margin-top:120px"><div style="display:flex;gap:8px">${['Uno', 'Due', 'Tre'].map(card).join('')}</div></div>
+        <div style="overflow:hidden;width:250px"><div><ul style="display:flex;gap:8px;margin:0;padding:0;list-style:none;transform:translateX(-60px)">${['Quattro', 'Cinque'].map((name, i) => `<li class="s${i}" style="flex:0 0 220px"><a href="#" style="display:block;padding:10px">Guarda ${name}</a></li>`).join('')}</ul></div></div>
+        <div style="overflow:hidden;width:250px"><div style="display:flex;gap:8px">${['attiva', 'altra'].map((name) => `<div class="${name}" style="flex:0 0 150px;height:90px"><button>Apri ${name}</button></div>`).join('')}</div></div>`,
+      '/testo': '<div style="overflow:hidden;height:60px;width:220px"><p style="margin:0;height:20px;overflow:hidden">Una nota che va a capo più volte e di cui si legge solo la prima riga</p><button style="margin-top:10px">Conferma</button></div>',
+      '/insieme': '<div style="overflow:hidden;height:36px;width:200px"><span>Nota</span><p style="margin:0">Testo su una riga e poi ancora molte altre parole che vanno a capo</p></div><div style="overflow:hidden;height:30px;width:150px"><h2 style="margin:0;line-height:60px">Titolo</h2></div><div style="overflow:hidden;height:30px;width:150px;display:flex"><p style="margin:0">Un titolo che va a capo su più righe</p><button>Conferma</button></div>',
+      '/sotto': '<div style="overflow:hidden;height:60px;width:220px"><p style="margin:0;height:70px">Riepilogo</p><button>Conferma</button></div>',
+      '/bloccata': '<style>html,body{height:100%;margin:0;overflow:hidden}</style><div style="height:780px">Carrello</div><button>Paga ora</button>',
+      '/ferma': '<style>body{overflow:hidden}</style><div style="height:780px">Pagina sotto una finestra</div><button>Paga ora</button>',
+    });
+    const cut = async (name) => {
+      const result = await s.run(name, '--widths', '360', '--name', name.slice(1));
+      return result && result.report.pages[0].found.filter(({ rule }) => /^comando-/.test(rule)).map(({ level, on }) => `${level} ${on}`);
+    };
+    const sound = await cut('/sana');
+    if (!sound) return;
+    assert.ok(sound.every((line) => line.startsWith('attenzione') && !/Modifica|Copia/.test(line)), sound.join());
+    assert.deepEqual(await cut('/testo'), ['errore button «Conferma»']);
+    assert.deepEqual(await cut('/insieme'), ['errore button «Conferma»']);
+    assert.deepEqual(await cut('/sotto'), ['attenzione button «Conferma»']);
+    assert.deepEqual(await cut('/bloccata'), ['errore button «Paga ora»']);
+    assert.deepEqual(await cut('/ferma'), []);
+  });
+
+  test('the dark theme reaches every photo, and the painted page decides whether it is dark', async (t) => {
+    const dark = '<style>.dark body{background:#111;color:#eee}</style>';
+    const s = await site(t, {
+      '/si': `${dark}<h1>Ordini</h1>`,
+      '/involucro': '<style>body{margin:0}.dark .w{background:#111;color:#eee}.w{min-height:100vh}</style><div class="w">Testo</div>',
+      '/pannello': `${dark}<div style="background:#fff;color:#111;height:95vh">Testo</div>`,
+    });
+    const first = await s.run('/si', '--dark', '--motion', '--widths', '360', '--name', 'moto');
+    if (!first) return;
+    const limits = await s.run('/si', '--dark', '--stress', '--name', 'limiti');
+    for (const page of limits.report.pages) if (page.style) assert.deepEqual(page.style.coloriTesto, ['rgb(238, 238, 238)']);
+    assert.deepEqual([s.on(first, 'tema-scuro-assente'), s.on(limits, 'tema-scuro-assente')], [[], []]);
+    // A dark frame and the dark photo weigh far less apart than a white one: the pixels are asked to the page.
+    assert.deepEqual(s.on(await s.run('/involucro', '--dark', '--widths', '360', '--name', 'inv'), 'tema-scuro-assente'), []);
+    assert.equal(s.on(await s.run('/pannello', '--dark', '--widths', '360', '--name', 'pan'), 'tema-scuro-assente').length, 1);
+    assert.equal(s.on(await s.run('/pannello', '--dark', '--stress', '--name', 'pan2'), 'tema-scuro-assente').length, 1);
+  });
+
+  test('a slow start is waited for, an endless answer only once, and a stopped write is not sent twice', async (t) => {
+    const s = await site(t, {
+      '/lenta': '<style>@keyframes e{from{transform:translateX(200px)}}h1{animation:e 600ms}</style><div id="r"></div><script>setTimeout(()=>{r.innerHTML="<h1>Entra</h1>"},1200)</script>',
+      '/eventi': '<h1>Ordini</h1><script>fetch("/mai")</script>',
+      '/mai': () => {},
+      '/gql': (request, response) => response.writeHead(200, { 'content-type': 'application/json' }).end('{}'),
+      '/ore': (request, response) => response.writeHead(204).end(),
+      '/invii': `<button id="a" onclick="this.disabled=true;fetch('/ore',{method:'POST'}).catch(()=>{this.disabled=false})">Salva</button><button id="g" onclick="fetch('/gql',{method:'POST',body:JSON.stringify({query:'query x'})});this.textContent='Cerco'">Cerca</button>`,
+    });
+    const slow = await s.run('/lenta', '--motion', '--widths', '360', '--name', 'lenta');
+    if (!slow) return;
+    assert.deepEqual([s.on(slow, 'nessun-movimento'), s.on(slow, 'pagina-vuota')], [[], []]);
+    const held = await s.run('/invii', '--widths', '360', '--name', 'ferma', '--read-only', '--journey', s.steps([{ again: ['#a', 800] }, { photo: 'ferma' }]));
+    assert.deepEqual([s.on(held, 'doppio-invio').length, s.on(held, 'doppio-invio-non-provato').length], [0, 1]);
+    const read = await s.run('/invii', '--widths', '360', '--name', 'legge', '--journey', s.steps([{ again: ['#g', 150] }, { photo: 'legge' }]));
+    assert.deepEqual(s.on(read, 'doppio-invio'), []);
+    const from = Date.now();
+    await s.run('/eventi', '--stress', '--name', 'eventi');
+    assert.ok(Date.now() - from < 75_000, `${Date.now() - from} ms`);
+  });
+
+  test('a respected rule is not idle, and a wait after a scroll keeps the screen', async (t) => {
+    const s = await site(t, { '/': '<h1>Ordini</h1><div style="height:3000px">Alta</div>' });
+    s.write('docs/ux/regole.json', JSON.stringify([{ id: 'niente-tabelle', says: 'mai tabelle', date: '2027-01-01', on: 'table', allow: 0 }]));
+    const result = await s.run('/', '--widths', '360', '--journey', s.steps([{ scroll: 0.5 }, { wait: 'h1' }, { photo: 'mezzo' }]));
+    if (!result) return;
+    assert.doesNotMatch(summary(result).text, /non hanno trovato nulla/);
+    assert.equal(readFileSync(path.join(result.dir, result.report.pages.find(({ page }) => page === 'mezzo').photo)).readUInt32BE(20), 800);
   });
 });

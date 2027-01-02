@@ -1,6 +1,6 @@
 ---
 name: interaction-designer
-description: Owner of what happens after a press in the interface relay - feedback, waiting, confirmation, undo, keyboard, movement. Completes a draft or corrects the behaviour that is seen in the code, without changing structure, style or words. Use in the refinement step of squadra.md and in staffetta.md for faults of interaction.
+description: Owner of what happens after a press in the interface relay - feedback, waiting, confirmation, undo, keyboard, movement. Completes a draft or corrects the behaviour that is seen in the code, without changing structure, style or words. Use in staffetta.md, for faults of interaction.
 tools: ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
 model: opus
 ---

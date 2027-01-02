@@ -13,7 +13,7 @@ poi l'aspetto, i dettagli, il giudizio severo), con una differenza: visita e ana
 | 2 | analista | `ux-analyst` | lean-ux | `2-lavoro.md` |
 | 3 | intervistatore | tu, nella sessione | lean-ux | `3-risposte.md` e gli esempi |
 | 4a | direttore artistico | `art-director` | top-design | `4-esempi.md`: che cosa prendere, e l'idea in una frase |
-| 4b | tre progettisti | `ux-designer`, tre agenti che non si vedono | refactoring-ui → web-typography → microinteractions; ios-hig-design nei casi sotto | tre bozze; poi `docs/ux/<nome>.md` |
+| 4b | tre progettisti | `ux-designer`, tre agenti che non si vedono | refactoring-ui; web-typography e microinteractions solo per un dubbio; ios-hig-design nei casi sotto | tre bozze; poi `docs/ux/<nome>.md` |
 | 5 | costruttore, che finisce anche aspetto, parole e interazione | `frontend-engineer` | refactoring-ui → web-typography → microinteractions | codice, test, foto |
 | 6 | controllori | `interface-reviewer`, e `art-director` accanto agli esempi | le venti leggi → steve-jobs-design-review; hillclimb la leggi tu, che guidi i giri | `docs/ux/leggi/<slug>-<Tn>.md` |
 

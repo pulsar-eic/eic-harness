@@ -46,9 +46,13 @@ export function measurePage({ touch, rules }) {
    * and what a closed panel hides whole is hidden on purpose. */
   const cutBy = (el, boxes, slack) => {
     let [across, down] = [true, true];
+    // An absolute element is cut only from the box it is placed in: the ones in between let it out.
+    let loose = false;
     for (let node = el; node && node !== document.body; node = node.parentElement) {
-      if (unseen(node)) return null;
       const style = getComputedStyle(node);
+      if (loose && style.position === 'static' && style.transform === 'none' && style.filter === 'none' && style.perspective === 'none' && !/paint|layout|strict|content/.test(style.contain)) continue;
+      loose = style.position === 'absolute';
+      if (unseen(node)) return null;
       const edge = node.getBoundingClientRect();
       const inside = boxes.filter((box) => Math.min(box.right, edge.right) - Math.max(box.left, edge.left) > 1 && Math.min(box.bottom, edge.bottom) - Math.max(box.top, edge.top) > 1);
       if (/auto|scroll/.test(style.overflowX)) across = false;
@@ -63,8 +67,8 @@ export function measurePage({ touch, rules }) {
     }
     return null;
   };
-  // One fault for each box that cuts: everything in it has the same cause.
-  const cutting = new Set();
+  // One fault for each box that cuts text: everything in it has the same cause.
+  const cutting = new Map();
   for (const el of all('body *')) {
     const nodes = [...el.childNodes].filter((node) => node.nodeType === 3 && node.textContent.trim());
     if (!nodes.length || /^(input|select|textarea|option|script|style)$/i.test(el.tagName)) continue;
@@ -76,7 +80,7 @@ export function measurePage({ touch, rules }) {
     const style = getComputedStyle(el);
     const box = cutBy(el, lines, 0.35) ?? (/hidden|clip/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && !unseen(el) ? el : null);
     if (!box || cutting.has(box) || el.closest('button, [role=button]') !== box.closest('button, [role=button]')) continue;
-    cutting.add(box);
+    cutting.set(box, el);
     const whole = el.title || el.getAttribute('aria-label') || el.closest('[title]')?.title;
     add('attenzione', 'testo-tagliato', 10, `testo tagliato${whole ? '' : ', senza modo di leggerlo intero'}`, el);
   }
@@ -111,11 +115,52 @@ export function measurePage({ touch, rules }) {
 
   const CONTROLS = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=checkbox], [role=switch]';
   const controls = all(CONTROLS);
+  /** A strip of cards shows a piece of the next one on purpose: there the photo decides. */
+  const strip = (el, by) => {
+    const edge = by.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    if (box.bottom > edge.bottom + 2 || box.top < edge.top - 2) return false;
+    if ([...by.children].some((child) => getComputedStyle(child).transform !== 'none')) return true;
+    for (let item = el; item && item !== by; item = item.parentElement) {
+      // The ribbon that carries the cards along.
+      if (item !== el && getComputedStyle(item).transform !== 'none') return true;
+      // A button among buttons is not a card: cut, it is lost.
+      if (item === el && box.height < 80) continue;
+      const alike = [...item.parentElement.children].filter((other) => other !== item && other.tagName === item.tagName).map((other) => other.getBoundingClientRect());
+      if (alike.some((other) => other.width > 1 && other.left >= edge.left - 2 && other.right <= edge.right + 2)) return true;
+    }
+    return false;
+  };
+  const shut = (node) => /hidden|clip/.test(getComputedStyle(node).overflowY);
+  // A page locked while a window is open is taller than its screen; one made as high as the screen never scrolls.
+  const locked = (shut(document.body) || shut(page)) && document.body.getBoundingClientRect().height <= innerHeight + 1;
+  const buried = new Set();
+  /** In the flow and wholly under an edge that does not scroll: the box, «pagina» for the screen, or nothing. */
+  const below = (el, box) => {
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (unseen(node) || /fixed|absolute/.test(style.position) || style.transform !== 'none') return null;
+      if (node === el) continue;
+      if (/auto|scroll/.test(style.overflowY)) return null;
+      const edge = node.getBoundingClientRect();
+      // A closed panel shows nothing at all: that is how it closes.
+      if (/hidden|clip/.test(style.overflowY) && box.top >= edge.bottom - 1) return edge.height > 24 && node.innerText.trim() ? node : null;
+    }
+    return locked && box.bottom > innerHeight + Math.max(2, box.height * 0.25) ? 'pagina' : null;
+  };
   for (const el of controls) {
     const box = el.getBoundingClientRect();
     const by = cutBy(el, [box], 0.25);
-    // A strip of cards shows half of the next one on purpose: there the photo decides.
-    if (by && !cutting.has(by)) add([...by.children].some((child) => getComputedStyle(child).transform !== 'none') ? 'attenzione' : 'errore', 'comando-tagliato', 1, 'il comando è tagliato dal suo contenitore', el);
+    // The words of the command itself were already said; the ones beside it are another fault.
+    if (by && !el.contains(cutting.get(by) ?? null)) add(strip(el, by) ? 'attenzione' : 'errore', 'comando-tagliato', 1, 'il comando è tagliato dal suo contenitore', el);
+    else if (!by) {
+      const under = below(el, box);
+      if (under === 'pagina') add('errore', 'comando-fuori-schermo', 1, 'il comando è sotto il bordo dello schermo e la pagina non scorre', el);
+      else if (under && !buried.has(under)) {
+        buried.add(under);
+        add('attenzione', 'comando-nascosto', 1, 'il comando sta tutto sotto il bordo del suo contenitore, che non scorre: se non è un «mostra altro», nessuno lo raggiunge', el);
+      }
+    }
   }
   // A checkbox is pressed through its label too.
   const target = (el) => {
@@ -171,7 +216,8 @@ export function measurePage({ touch, rules }) {
   // What the user asked for this project, once and for all.
   const idle = [];
   for (const { id, on, css, is, not, min, max, allow = 0, says } of rules) {
-    if (!all(on).length) idle.push(id);
+    // «Never a table» that finds no table is respected; a measure that finds nothing to measure is not.
+    if (css && !all(on).length) idle.push(id);
     const wrong = all(on).filter((el) => {
       if (!css) return true;
       const value = getComputedStyle(el).getPropertyValue(css).trim();
@@ -447,10 +493,10 @@ export function focusState() {
     const drawn = ['::before', '::after'].map((part) => getComputedStyle(node, part)).map((s) => (s.content === 'none' ? '' : paint(s)));
     return [paint(getComputedStyle(node)), ...drawn].join('|');
   };
-  // The ring may sit on the wrapper of a field, or on what is drawn beside it.
+  // The ring may sit on the wrapper of a field, on a part of the command, or on what is drawn beside it.
   const beside = [];
   for (let next = el.nextElementSibling; next && beside.length < 3; next = next.nextElementSibling) beside.push(next, ...[...next.children].slice(0, 3));
-  const nodes = [...new Set([el, el.parentElement, el.parentElement?.parentElement, ...(el.labels ?? []), ...beside])].filter(Boolean);
+  const nodes = [...new Set([el, el.parentElement, el.parentElement?.parentElement, ...(el.labels ?? []), ...[...el.querySelectorAll('*')].slice(0, 20), ...beside])].filter(Boolean);
   still();
   const on = nodes.map(look).join('#');
   // Its own page, its own inside, or a guard that sends the focus on: the ring is not on this element.
@@ -473,11 +519,19 @@ export function focusState() {
 
 /** A window is open: is the keyboard in it? Null when there is none. */
 export function openWindow() {
-  const open = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter((el) => el.getBoundingClientRect().height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).at(-1);
+  const shows = (el) => el.getBoundingClientRect().height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  // A wrapper may have no height of its own, with everything fixed inside it.
+  const windows = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter((el) => (el.matches(':modal') || el.getAttribute('aria-modal') === 'true') && (shows(el) || [...el.querySelectorAll('*')].some(shows)));
+  const active = document.activeElement;
+  const nowhere = !active || active === document.body;
+  // The list of a field may be drawn outside the window that names it.
+  const lists = (el) => [...el.querySelectorAll('[aria-controls], [aria-owns]')].flatMap((item) => `${item.getAttribute('aria-controls') ?? ''} ${item.getAttribute('aria-owns') ?? ''}`.split(/\s+/)).filter(Boolean).map((id) => document.getElementById(id));
+  // Focus on the box around the window is how some libraries hold it; the browser itself holds a native one.
+  const holds = (el) => (nowhere ? el.matches(':modal') : el.contains(active) || active.contains(el) || lists(el).some((list) => list?.contains(active)));
+  const open = windows.findLast(holds) ?? windows.at(-1);
   if (!open) return null;
-  const modal = open.matches(':modal') || open.getAttribute('aria-modal') === 'true';
   const name = open.getAttribute('aria-label') || document.getElementById(open.getAttribute('aria-labelledby'))?.textContent || open.querySelector('h1, h2, h3')?.textContent || '';
-  return { modal, inside: open.contains(document.activeElement), body: document.activeElement === document.body, name: name.replace(/\s+/g, ' ').trim().slice(0, 60) };
+  return { inside: holds(open), body: nowhere, name: name.replace(/\s+/g, ' ').trim().slice(0, 60) };
 }
 
 /** Starts the clock at the next press and stops it at the first change of the page. */

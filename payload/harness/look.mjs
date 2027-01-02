@@ -186,12 +186,13 @@ async function photograph(page, file, { screen = false } = {}) {
 }
 
 /** A window that opens and leaves the keyboard behind: who does not use a mouse is still on the page under it. */
-async function windowFindings(page) {
+async function windowFindings(page, { walk = false } = {}) {
   const open = await page.evaluate(openWindow).catch(() => null);
-  if (!open?.modal) return [];
+  if (!open) return [];
   const say = (text) => [{ level: 'errore', rule: 'finestra-senza-tastiera', law: 20, text, on: `finestra «${open.name}»` }];
   if (!open.inside) return say('la finestra è aperta ma la tastiera è rimasta sulla pagina sotto');
-  for (let i = 0; i < 12; i += 1) {
+  // Tab moves the keyboard, and the next step of a journey would press another command: only at the end.
+  for (let i = 0; walk && i < 12; i += 1) {
     await page.keyboard.press('Tab');
     const now = await page.evaluate(openWindow).catch(() => null);
     // Out on the browser's own buttons is right; on the page below is not.
@@ -310,10 +311,10 @@ async function scrollTo(page, part) {
 }
 
 /** Two presses of a hurried finger on the same spot, whatever is there the second time. */
-async function twice(page, [selector, ms], notes, stillHere) {
+async function twice(page, [selector, ms], notes, stillHere, held) {
   const sent = new Map();
   const count = (request) => {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return;
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method()) || graphqlRead(request.postData())) return;
     const key = `${request.method()} ${new URL(request.url()).pathname} ${request.postData() ?? ''}`;
     sent.set(key, (sent.get(key) ?? 0) + 1);
   };
@@ -331,16 +332,18 @@ async function twice(page, [selector, ms], notes, stillHere) {
   await page.mouse.click(...spot);
   await page.waitForTimeout(500);
   page.off('request', count);
+  // --read-only refused the first one: what the page did next answers that refusal, not the press.
+  if (held && sent.size) return notes.push({ level: 'nota', rule: 'doppio-invio-non-provato', law: 6, text: 'con --read-only le scritture sono fermate: la doppia pressione si prova senza, su dati di prova', on: selector });
   for (const [key, times] of sent) if (times > 1) notes.push({ level: 'attenzione', rule: 'doppio-invio', law: 6, text: `due pressioni a ${ms} ms hanno mandato ${times} volte la stessa scrittura: ${key.split(' ').slice(0, 2).join(' ')}`, on: selector });
 }
 
-async function act(page, step, base, notes, stillHere) {
+async function act(page, step, base, notes, stillHere, held) {
   const [does, value] = Object.entries(step)[0];
   const wait = { timeout: 10_000 };
   if (does === 'goto') await page.goto(new URL(value, base).href);
   else if (does === 'wait') await page.locator(value).first().waitFor(wait);
   else if (does === 'scroll') await scrollTo(page, value);
-  else if (does === 'again') await twice(page, value, notes, stillHere);
+  else if (does === 'again') await twice(page, value, notes, stillHere, held);
   else if (does === 'go') {
     await GO[value](page);
     await settled(page);
@@ -385,21 +388,35 @@ export function oneName(used, name) {
 }
 
 /** The project writes its dark theme under an attribute or a class: the system alone would not turn it on. */
-async function darken(page) {
-  await page.evaluate(() => {
+function turnDark() {
+  const turn = () => {
     for (const name of ['data-theme', 'data-bs-theme', 'data-mode', 'data-color-scheme']) document.documentElement.setAttribute(name, 'dark');
     document.documentElement.classList.add('dark');
-  });
+  };
+  if (document.documentElement) return turn();
+  // Before the page has a root, when it runs at every opening.
+  new MutationObserver((_, watcher) => document.documentElement && (watcher.disconnect(), turn())).observe(document, { childList: true });
+}
+
+async function darken(page) {
+  // Again: the code of the page may have written its own theme over it.
+  await page.evaluate(turnDark);
   await page.waitForTimeout(150);
-  const light = await page.evaluate(() => {
-    const paint = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
-    // White paper under everything, unless the page asks the browser for a dark one.
-    paint.fillStyle = /dark/.test(getComputedStyle(document.documentElement).colorScheme) ? '#121212' : '#fff';
-    paint.fillRect(0, 0, 1, 1);
-    for (const el of [document.documentElement, document.body]) (paint.fillStyle = getComputedStyle(el).backgroundColor, paint.fillRect(0, 0, 1, 1));
-    return Math.max(...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)) > 150;
-  });
-  return light ? [{ level: 'attenzione', rule: 'tema-scuro-assente', law: null, text: 'chiesto il tema scuro, il fondo della pagina resta chiaro', on: 'pagina' }] : [];
+  const shot = (await page.screenshot({ type: 'jpeg', quality: 50, animations: 'disabled' })).toString('base64');
+  // What is painted decides: the ground may be on a wrapper, or a white panel may cover a dark body.
+  const light = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/jpeg;base64,${data}`;
+    await image.decode();
+    const side = 40;
+    const paint = Object.assign(document.createElement('canvas'), { width: side, height: side }).getContext('2d');
+    paint.drawImage(image, 0, 0, side, side);
+    const { data: points } = paint.getImageData(0, 0, side, side);
+    let bright = 0;
+    for (let at = 0; at < points.length; at += 4) bright += Math.max(points[at], points[at + 1], points[at + 2]) > 150;
+    return bright > (side * side) / 2;
+  }, shot).catch(() => false);
+  return light ? [{ level: 'attenzione', rule: 'tema-scuro-assente', law: null, text: 'chiesto il tema scuro, la pagina resta in gran parte chiara', on: 'pagina' }] : [];
 }
 
 const FRAMES = [0, 150, 350, 700];
@@ -421,6 +438,7 @@ async function shoot(root, options, dir) {
     const pages = [];
     const [labels, files] = [new Set(), new Set()];
     const context = await browser.newContext({ viewport: { width, height: touch ? 800 : 900 }, hasTouch: touch, isMobile: touch, reducedMotion: options.motion ? 'no-preference' : 'reduce', bypassCSP: true, ...(options.readOnly ? { serviceWorkers: 'block' } : {}), ...(session ? { storageState: session } : {}), ...(options.dark ? { colorScheme: 'dark' } : {}) });
+    if (options.dark) await context.addInitScript(turnDark);
     const stillHere = acts ? await keepHere(context) : () => {};
     const writes = options.readOnly ? await holdWrites(context) : null;
     const page = await context.newPage();
@@ -498,13 +516,16 @@ async function shoot(root, options, dir) {
           await onPhoto(step.photo, notes.splice(0), { screen: scrolled });
           continue;
         }
-        scrolled = step.scroll > 0;
-        await act(page, step, base, notes, stillHere).catch(async (error) => {
+        const was = page.url();
+        if ('scroll' in step) scrolled = step.scroll > 0;
+        await act(page, step, base, notes, stillHere, Boolean(writes)).catch(async (error) => {
           const file = path.join(root, FOLDER, `fermo-${width}.png`);
           const seen = await page.screenshot({ path: file, timeout: 5000 }).then(() => `. Dove si è fermato: ${file}`, () => '');
           throw new Error(`passo ${i + 1} a ${width}px (${Object.keys(step)[0]}): ${error.message.split('\n')[0]}${seen}`);
         });
         stillHere(page);
+        // Another page opens at its top.
+        if (page.url() !== was || 'goto' in step || 'go' in step) scrolled = false;
       }
       return notes;
     };
@@ -517,7 +538,9 @@ async function shoot(root, options, dir) {
     for (const url of targets) {
       const label = labelOf(url);
       if (options.stress) {
+        const first = pages.length;
         await stress({ page, url, label, open, snap, broken: () => broken.splice(0) });
+        if (options.dark) pages[first]?.found.push(...(await open(url), await darken(page)));
         continue;
       }
       const { response } = await open(url);
@@ -531,6 +554,8 @@ async function shoot(root, options, dir) {
       if (options.motion) {
         // Opened again: the entrance is over by the time a page has settled.
         await page.goto(url.href, { waitUntil: 'commit' });
+        // An application draws after its code has arrived: until then there is nothing to film.
+        await page.waitForFunction(() => document.body && (document.body.innerText.trim() || document.querySelector('img, svg, canvas, video')), null, { timeout: 10_000 }).catch(() => {});
         film1 = await film(label);
         notes.push(...film1.notes);
       }
@@ -548,6 +573,7 @@ async function shoot(root, options, dir) {
       const rest = await steps(journey, targets[0], seen);
       if (rest.length || !journey.at(-1).photo) await seen('fine-percorso', rest);
       // Only at the end: the keyboard moves through the page and would change the steps that follow.
+      if (!pages.at(-1).found.some(({ rule }) => rule === 'finestra-senza-tastiera')) pages.at(-1).found.push(...(await windowFindings(page, { walk: true })));
       pages.at(-1).found.push(...(await focusFindings(page)));
     }
     if (login.length) session = await context.storageState();
