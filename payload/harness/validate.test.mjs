@@ -49,10 +49,16 @@ test('a removed hook, skill or server is named', (t) => {
 test('a slice without its sections is refused', (t) => {
   const dir = copy(t);
   mkdirSync(path.join(dir, 'docs/slices/demo'));
+  mkdirSync(path.join(dir, 'docs/slices/.claude'));
   writeFileSync(path.join(dir, 'docs/slices/demo/MAP.md'), '# MAP\n');
   const text = problems(dir).join('\n');
   assert.match(text, /demo\/MAP\.md: manca «## Cosa esiste oggi»/);
   assert.match(text, /manca docs\/slices\/demo\/EXIT\.md/);
+  assert.doesNotMatch(text, /slices\/\.claude/);
+  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: ['demo'] }));
+  assert.doesNotMatch(problems(dir).join('\n'), /slices\/demo/);
+  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify({ oldSlices: ['../demo'] }));
+  assert.match(problems(dir).join('\n'), /oldSlices/);
 });
 
 test('a slice opened under the short format needs a state and a list of outcomes', (t) => {
