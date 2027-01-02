@@ -19,6 +19,7 @@ const work = {
 const proposal = { target: RULE, old: '', new: 'Una lista vuota vale zero.\n', why: 'Due volte la lista vuota ha rotto il totale.', evidence: ['errore trovato dal verifier'], expect: 'la somma vuota è zero', case: work };
 
 // The fake agent writes the right code only when it finds the rule, and leaves traces behind it.
+// Who comes first is told by `set -C`: with the mkdir of uutils (Ubuntu 26.04) two at once may both succeed.
 const OBEYS = 'if [ -f .claude/rules/zero.md ]; then echo "export const sum = (l) => l.reduce((a, b) => a + b, 0);" > sum.mjs; else echo "export const sum = (l) => l.reduce((a, b) => a + b);" > sum.mjs; fi\necho x >> trace; [ "$(wc -l < trace)" -eq 1 ] || exit 9';
 function project(t, body) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'trial-')));
@@ -268,7 +269,7 @@ test('stopping a trial stops its agent and the copy still being made', async (t)
   mkdirSync(tmp);
   mkdirSync(bin);
   const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) mkdir '${bin}/first' 2>/dev/null || sleep 2 ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) (set -C; : > '${bin}/first') 2>/dev/null || sleep 2 ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
   const id = add(root, proposal);
   const { child, ended } = await started(root, id, { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` });
   child.kill('SIGTERM');
@@ -307,7 +308,7 @@ test('when one arm cannot start the other one does not go on', async (t) => {
   mkdirSync(bin);
   const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   // The second clone fails when the agent of the first is at work.
-  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) mkdir '${bin}/first' 2>/dev/null || { while [ ! -e '${root}/.git/where' ]; do sleep 0.1; done; echo rotto >&2; exit 1; } ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) (set -C; : > '${bin}/first') 2>/dev/null || { while [ ! -e '${root}/.git/where' ]; do sleep 0.1; done; echo rotto >&2; exit 1; } ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
   const id = add(root, proposal);
   const { ended } = await started(root, id, { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` });
   const { code, err, out } = await ended;
@@ -320,7 +321,7 @@ test('when one arm cannot start the other one does not go on', async (t) => {
 
 test('an arm that measured nothing stops the other one at once', async (t) => {
   // A usage limit for the first that asks; the other one is at work.
-  const { root } = project(t, `if mkdir "$(dirname "$0")/primo" 2>/dev/null; then while [ "$(wc -l < "$(dirname "$0")/where")" -lt 2 ]; do sleep 0.1; done; echo '{"type":"result","is_error":true,"result":"limite"}'; exit 1; fi\nsleep 3\ntouch "$(dirname "$0")/finished"`);
+  const { root } = project(t, `if (set -C; : > "$(dirname "$0")/primo") 2>/dev/null; then while [ "$(wc -l < "$(dirname "$0")/where")" -lt 2 ]; do sleep 0.1; done; echo '{"type":"result","is_error":true,"result":"limite"}'; exit 1; fi\nsleep 3\ntouch "$(dirname "$0")/finished"`);
   const tmp = path.join(root, '.git/tmp');
   mkdirSync(tmp);
   const { ended } = await started(root, add(root, proposal), { TMPDIR: tmp });
