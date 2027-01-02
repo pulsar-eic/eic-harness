@@ -147,7 +147,7 @@ function plan(cwd, slug, ticket) {
   if (!base) stop('Il ticket comincia dal primo commit del progetto.');
   if (git('branch', '-r', '--contains', mine[start].sha)) stop('I commit del ticket sono già pubblicati: ripartire riscriverebbe la storia degli altri.');
   const dropped = new Set(mine.slice(0, start + 1).map(({ sha }) => sha));
-  if (findingHint(cwd) || readErrors(cwd).some((item) => item.source === 'codex' && !item.fix && dropped.has(item.head))) stop('Ci sono rilievi di Codex aperti su questi commit: correggili nella soluzione attuale.');
+  if (findingHint(cwd) || readErrors(cwd).some((item) => item.source === 'codex' && !item.fix && !item.dismissed && dropped.has(item.head))) stop('Ci sono rilievi di Codex aperti su questi commit: correggili nella soluzione attuale.');
   const { old: saved } = names(key);
   if (exists(cwd, saved)) stop(`Il ramo ${saved} esiste già.`);
   // Asked by hand for the first solution, it is not written in the files: the new one must not get less.

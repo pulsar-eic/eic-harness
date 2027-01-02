@@ -72,7 +72,9 @@ Tipo: dati | api | web | app | documenti | difetto | riordino
 - `EXIT.md`: `Written against:`, «Cosa può cambiare», what a person sees when the work is done, one
   result per line with its ticket and a fixed id (`T1.1`; the verifier compares runs by it), the
   criteria of `docs/ux/<nome>.md` as `<nome>/P1 (T2): …`, or `<nome>/P3 (fuori): <motivo>` (`validate` refuses a missing one), the
-  regressions of `MAP.md` with their commands, the commands the verifier will repeat.
+  regressions of `MAP.md` with their commands, the commands the verifier will repeat. Every id needs a
+  proof, or its ticket does not pass: write a result a test can show. What cannot be proven here gets
+  `Non verificabile T1.2: <motivo>`, and the user reads it with the plan. Added later, it needs their yes.
 
 ## 5. One summary, one yes
 

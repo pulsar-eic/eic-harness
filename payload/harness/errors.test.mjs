@@ -143,3 +143,16 @@ test('what the verifier finds again after a PASS is open again; a repeated revie
   recordFound(root, [review]);
   assert.equal(readErrors(root).at(-1).fix, head);
 });
+
+test('only an open finding of a review can be dismissed', (t) => {
+  const { root, commit } = repo(t);
+  const head = commit('one');
+  const [own] = recordFound(root, [{ source: 'verifier', key: 's T1', head, text: 'src/a.ts:1 rotto' }]);
+  const refused = cli(root, 'dismiss', own, 'un motivo scritto per esteso');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /verifier/);
+  const [id] = recordFound(root, [{ source: 'codex', head, text: '[P1] src/pay.ts:10 somma due volte' }]);
+  assert.equal(cli(root, 'dismiss', id, 'riga uno\nriga due').status, 1);
+  assert.equal(cli(root, 'dismiss', id, 'il totale arriva già diviso, vedi pay.test.ts').status, 0);
+  assert.match(cli(root).stdout, /2 errori, 1 aperti/);
+});

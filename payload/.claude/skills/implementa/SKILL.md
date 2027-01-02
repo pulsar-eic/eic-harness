@@ -144,7 +144,8 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
    lungo o background). Mai autoreview. Una sola remediation, in un commit nuovo
    `fix: … (<slug> T1)`, mai `--amend`, e di nuovo `harness/run verify`. Il `fix` di un ticket `dati` o `api` dice nel corpo anche
    `Causa: accessi | numeri | stati | insieme | altro`: `harness/run metrics` le conta. Poi
-   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto e
+   `harness/run errors fix <id> <sha>` per ogni rilievo salvato e corretto,
+   `harness/run errors dismiss <id> '<motivo>'` per quello che il codice smentisce (il motivo arriva all'utente) e
    `harness/run errors lesson <id>` per ogni errore corretto, anche del verifier. Salva solo il contesto durevole in Engram.
 7. Registra COMPLETED solo a verifiche e review concluse. Fuori dal coordinatore, dopo l'ultimo ticket
    esegui `harness/run intent <slug>`: un verifier separato rilegge le parole dell'utente e dice, punto

@@ -72,11 +72,12 @@ un fatto e una correzione sola. Le correzioni si fanno una causa alla volta, con
 | Dopo Bash, Edit e Write | `refresh-graphs.sh` | se il codice è cambiato aggiorna Graphify in sottofondo, anche prima del commit; dopo un commit aggiorna anche il grafo di rischio |
 | Verifica di un ticket con una schermata | `look-evidence.mjs` | senza foto del commit, con errori misurati nuovi, con foto che il verifier non ha aperto, o senza la foto di un criterio di `docs/ux/` (`<nome>-p1`), il PASS non si dà. `Senza foto <Tn>: <motivo>` in `EXIT.md` per ciò che non si vede |
 | Verifica di un ticket con una schermata | `ux-laws.mjs` | il PASS non si dà se una delle venti leggi non ha esito o prova, se il codice è cambiato dopo il controllo, o se una violazione danneggia chi usa la pagina |
+| Verifica di un ticket | `criteria.mjs` | un criterio di `EXIT.md` senza prova ferma il PASS, salvo `Non verificabile <id>: <motivo>` nel piano |
 | Ticket con PASS | `verify.mjs` | aspetta che il grafo sia al codice del ticket e lo dice |
 | Rilievo di Codex o FAIL del verifier | `errors.mjs` | salva l'errore; resta anche dopo la correzione e senza il worktree. Finché un errore corretto non ha una lezione, lo ricordano PASS, `resume` e `status` |
 | Messaggio dell'utente | `correction-hook.mjs` | riconosce una correzione e chiede una proposta di miglioramento a fine lavoro; non conserva il testo |
 | Fine turno | `stop-gates.mjs`, `codex-stop-gate.mjs` | typecheck TypeScript e controlli del progetto (`checks`) sui file toccati, righe decisive con prova, review Codex solo se il codice è cambiato dall'ultima approvata; a review finita salva l'esito e chiude i processi Codex senza lavoro in corso |
-| Fine turno, con un lavoro aperto | `work.mjs` | rimanda Claude al ticket successivo finché ognuno ha commit, PASS e review; lo fermano Esc, «fermati», una tua decisione che blocca tutto o tre richiami senza progressi |
+| Fine turno, con un lavoro aperto | `work.mjs` | rimanda Claude al ticket successivo finché ognuno ha commit, PASS, review e nessun rilievo P0-P2 aperto; alla fine dice quale review manca, quali rilievi sono stati scartati e che cosa resta senza prova; lo fermano Esc, «fermati», una tua decisione che blocca tutto o tre richiami senza progressi |
 | Avvio sessione | `session-resume.mjs` | ramo, worktree, ripresa, metriche del giorno |
 | Prima della compattazione | `checkpoint.mjs` | salva la fase |
 
@@ -95,7 +96,7 @@ Interruttori: `HARNESS_CODEX_STOP_GATE=0`, `HARNESS_TYPECHECK_GATE=0`, `HARNESS_
 | `harness/run intent <slug>` | a fine slice, confronto tra `intent.md` e il risultato: usa un modello |
 | `harness/run work` | lavoro aperto della sessione: `start`, `steps`, `done`, `ask`, `stop` |
 | `harness/run metrics`, `harness/run watch` | misure |
-| `harness/run errors [parola o file]` | errori già trovati da Codex e dal verifier, aperti e corretti; `fix <id> <sha>` registra la correzione. `next` mostra quelli dei file della slice, con la loro lezione |
+| `harness/run errors [parola o file]` | errori già trovati da Codex e dal verifier, aperti e corretti; `fix <id> <sha>` registra la correzione, `dismiss <id> '<motivo>'` scarta un rilievo di Codex che il codice smentisce. `next` mostra quelli dei file della slice, con la loro lezione |
 | `harness/run errors lesson <id>` | che cosa insegna un errore corretto: quando può ripetersi, che cosa fare, quale prova lo dimostra, se vale solo qui o ovunque. `--none` se non insegna nulla, `--same <id>` se è già successo. `errors lessons` le elenca |
 | `harness/run commit-gate` | il controllo del pre-commit, da aggiungere al tuo se ne hai già uno |
 | `harness/run locate "<parole>"` | da dove partire quando la richiesta non nomina file o funzioni: file probabili, simboli, chi li usa, test |

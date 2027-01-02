@@ -245,7 +245,7 @@ test('no model runs without photos, and a PASS that did not open them does not c
     return [
       { type: 'assistant', message: { model: 'claude-sonnet-x', content: [{ type: 'tool_use', name: 'Bash', id: 'c', input: { command: 'node --test harness/a.test.mjs' } }, ...photos.map((file_path, i) => ({ type: 'tool_use', name: 'Read', id: `r${i}`, input: { file_path } }))] } },
       { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c', content: '3 passed' }, ...photos.map((_, i) => ({ type: 'tool_result', tool_use_id: `r${i}`, content: [{ type: 'image' }] }))] } },
-      { type: 'result', subtype: 'success', is_error: false, result: `PASS T1 ${head} | 3 passed` },
+      { type: 'result', subtype: 'success', is_error: false, result: `CRITERION C1 OK | le ore\nCRITERION ordini/P1 OK | arriva\nPASS T1 ${head} | 3 passed` },
     ];
   };
   assert.throws(() => verify(dir, ['demo', 'T1'], agent((all) => all)), /Schermata senza prova: mancano le foto/);

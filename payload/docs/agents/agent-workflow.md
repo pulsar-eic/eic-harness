@@ -100,7 +100,10 @@ Si esegue una volta dopo il commit del ticket. Un finding si applica soltanto
 se indica `file:riga` ed evidenza presente nel diff. Claude applica al massimo
 una remediation, sempre in un commit nuovo `fix: … (<slug> T1)`, mai `--amend`:
 il commit rivisto deve restare nella storia. Poi riesegue test e verifier.
-Finding senza evidenza vengono scartati. Non si rilancia la review: il secondo
+Un finding P0, P1 o P2 tiene aperto il ticket finché non è corretto
+(`harness/run errors fix <id> <sha>`) o scartato con il fatto che lo smentisce
+(`harness/run errors dismiss <id> '<motivo>'`): il motivo arriva all'utente a
+fine lavoro. Non si rilancia la review: il secondo
 giudizio sullo stesso commit appartiene a un umano.
 
 ## Albero condiviso

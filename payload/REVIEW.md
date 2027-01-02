@@ -21,8 +21,9 @@ Esegui tre passate e marca ogni rilievo con la sua:
 ## Gravita'
 
 - **Important**: rompe un comportamento, fa trapelare dati tra clienti o verso i log, viola
-  una regola di `CLAUDE.md` o un criterio di `EXIT.md`. Solo questi bloccano.
-- **Nit**: stile, nomi, ordine. Al massimo cinque; gli altri come conteggio.
+  una regola di `CLAUDE.md` o un criterio di `EXIT.md`. Solo questi bloccano: il ticket resta aperto finché il rilievo
+  e' corretto o scartato con un motivo scritto. Priorita' P0, P1 o P2.
+- **Nit**: stile, nomi, ordine. Priorita' P3. Al massimo cinque; gli altri come conteggio.
 
 Ogni rilievo indica `file:riga` e l'evidenza nel diff. Senza evidenza non e' un rilievo.
 

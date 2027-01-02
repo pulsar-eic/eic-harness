@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { openFindings, readErrors } from './errors.mjs';
 import { INTENT_LOG, intentState, lastReceipt } from './intent.mjs';
 import { history, mapNotReady, parseTickets, resolveEffort, ticketCommits } from './next-ticket.mjs';
 import { RECOVERED_LOG, reviewedCommits } from './review.mjs';
@@ -107,15 +108,18 @@ export function openItems(state) {
   };
   const since = Math.floor(Date.parse(state.since) / 1000) * 1000;
   const reviewed = reviewedCommits(git, read(path.join(dir, RECOVERED_LOG)), since);
+  const findings = openFindings(state.root);
   const items = [];
   for (const { id, title, blockedBy } of tickets) {
     if (state.tickets && !state.tickets.includes(id)) continue;
     const own = commits.get(id);
     const fresh = own?.filter(({ at }) => at >= since) ?? [];
+    const held = findings.filter(({ head }) => own?.some(({ sha }) => sha === head)).map((item) => item.id);
     let why = null;
     if (!own) why = 'da fare';
     else if (!state.accepted?.[id] && !verified(id)) why = 'PASS del verifier mancante';
     else if (fresh.length && !fresh.some(({ sha }) => reviewed.has(sha))) why = 'review Codex mancante';
+    else if (held.length) why = `rilievi Codex aperti: ${held.join(', ')}`;
     if (why) items.push({ id, title, why, ready: Boolean(own) || blockedBy.every((b) => commits.has(b)) });
   }
   // The last step of a whole effort: its result against the user's words, not against the plan.
@@ -139,6 +143,36 @@ export function openItems(state) {
       });
   }
   return items;
+}
+
+/** What the user has to know of a slice that ends: what nobody reviewed, nobody proved, or somebody set aside. */
+function endNotes(state) {
+  if (!state.slug) return [];
+  const git = gitIn(state.root);
+  const dir = commonDir(git, state.root);
+  const tickets = parseTickets(planOf(state.root, state.slug, 'TICKETS.md')).filter(({ id }) => !state.tickets || state.tickets.includes(id));
+  const commits = ticketCommits(history(git), state.slug, tickets);
+  const since = Math.floor(Date.parse(state.since) / 1000) * 1000;
+  const reviewed = reviewedCommits(git, read(path.join(dir, RECOVERED_LOG)), since, /^0$/);
+  const fresh = tickets.map(({ id }) => ({ id, shas: (commits.get(id) ?? []).filter(({ at }) => at >= since).map(({ sha }) => sha) }));
+  const absent = fresh.filter(({ shas }) => shas.length && !shas.some((sha) => reviewed.has(sha)));
+  const mine = new Set([...commits.values()].flat().map(({ sha }) => sha));
+  const dismissed = readErrors(state.root).filter((item) => item.dismissed && !item.fix && mine.has(item.head));
+  const last = new Map();
+  for (const line of read(path.join(dir, VERIFIER_LOG)).split('\n')) {
+    try {
+      const entry = JSON.parse(line);
+      if (entry?.verdict === 'PASS') last.set(entry.key, entry.evidence?.gaps ?? []);
+    } catch {
+      // A torn line.
+    }
+  }
+  const gaps = tickets.flatMap(({ id }) => last.get(`${state.slug} ${id}`) ?? []);
+  return [
+    ...absent.map(({ id, shas }) => `Review Codex ASSENTE per ${id}: harness/run review --commit ${shas[0].slice(0, 9)}.`),
+    ...(dismissed.length ? [`Rilievi scartati: ${dismissed.map((item) => `${item.id} (${item.dismissed})`).join('; ')}.`] : []),
+    ...(gaps.length ? [`Senza prova, come dice il piano: ${gaps.map(({ id, reason }) => `${id} (${reason})`).join('; ')}.`] : []),
+  ];
 }
 
 /** User prompts and interruptions of the main transcript, in order. Prompts queued mid-turn included. */
@@ -182,11 +216,12 @@ export function workGate(input, { dir, main }) {
   if (!state) return { block: false };
   const items = openItems(state);
   if (!items.length) {
+    const notes = endNotes(state);
     writeWork(dir, input.session_id, null);
     const accepted = Object.entries(state.accepted ?? {}).map(([id, reason]) => `${id}: ${reason}`);
     return {
       block: false,
-      notice: `Lavoro finito.${accepted.length ? ` Non riverificati: ${accepted.join('; ')}.` : ''}`,
+      notice: `Lavoro finito.${accepted.length ? ` Non riverificati: ${accepted.join('; ')}.` : ''}${notes.map((note) => ` ${note}`).join('')}`,
     };
   }
   const events = userEvents(main).filter(({ at }) => at >= Date.parse(state.armedAt));

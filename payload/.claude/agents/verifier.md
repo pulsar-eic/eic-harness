@@ -25,7 +25,8 @@ Input from the caller: the slice slug and ticket (`docs/slices/<slug>/`, `T1`).
    NOT CHECKED.
 4. Report anything the diff does that the ticket and `FILES.md` do not mention.
 5. Follow the verdict protocol of harness/run verify. Only the parent runner records a verdict.
-   PASS requires all criteria to pass. Quote a positive test count from the command output.
+   PASS requires a proof for every criterion: the runner refuses it when one is a GAP that
+   `EXIT.md` does not declare as `Non verificabile <id>: <reason>`. Quote a positive test count from the command output.
    Help text, empty suites, skipped tests, tool errors and denied permissions cannot prove PASS. Never invoke harness/run verify recursively.
 
 Rules: do not edit files, do not commit, do not run `git stash` or a formatter or linter

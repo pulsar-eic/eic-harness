@@ -20,7 +20,7 @@ if(env.HARNESS_VERIFY_CHILD){
  for(const e of [
  {type:'assistant',message:{model:'claude-'+args[args.indexOf('--model')+1]+'-fixture',content:[{type:'tool_use',name:'Bash',id:'1',input:{command:'node --test demo.test.mjs'}}]}},
  {type:'user',message:{content:[{type:'tool_result',tool_use_id:'1',content:out}]}},
- {type:'result',subtype:'success',is_error:false,result:ok?'PASS T1 '+git('rev-parse','HEAD')+' | # pass 1':'FAIL T1 '+git('rev-parse','HEAD')+' | demo.mjs:1 ancora rotto'}
+ {type:'result',subtype:'success',is_error:false,result:ok?'CRITERION C1 OK | x\\nPASS T1 '+git('rev-parse','HEAD')+' | # pass 1':'FAIL T1 '+git('rev-parse','HEAD')+' | demo.mjs:1 ancora rotto'}
  ]) console.log(JSON.stringify(e));
  process.exit(0);
 }

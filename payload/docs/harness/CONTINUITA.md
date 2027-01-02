@@ -210,7 +210,14 @@ Il verifier dà un esito a ogni criterio di `EXIT.md`: `OK`, `KO` o `GAP` (non v
 Restano nella ricevuta e `harness/run criteria <slug> <Tn>` mostra gli ultimi. I nomi passano al giro
 dopo, così due verifiche si confrontano. Se la correzione rompe un criterio già verificato, il
 comando lo dice e lo scrive nell'errore: guarda prima quel diff. Un `PASS` che salta un criterio
-bocciato prima diventa `NOT CHECKED`. Se il verifier non elenca i criteri vale il solo verdetto.
+bocciato prima diventa `NOT CHECKED`.
+
+Un criterio senza prova ferma il `PASS`: vale per un `GAP` e per un criterio di `EXIT.md` che il
+verifier non nomina. Con due agenti basta che uno dei due lo provi. Il rimedio è un test che lo
+dimostri. Se qui non si può (serve un telefono, una banca vera), l'utente dice sì e `EXIT.md` prende
+la riga `Non verificabile T1.2: <motivo>`: il `PASS` passa, la ricevuta conserva il motivo e la fine
+del lavoro lo ripete all'utente. Un piano senza id chiede almeno un criterio provato. I `PASS` già
+registrati restano validi.
 
 Per le verifiche doppie, se il registro riporta Opus PASS e Sonnet NOT CHECKED,
 il comando può ripartire da Sonnet entro 24 ore dal PASS originale. Servono

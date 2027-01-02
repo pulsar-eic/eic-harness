@@ -72,7 +72,7 @@ const head=run('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 for(const e of [
  {type:'assistant',message:{model:'claude-'+model+'-fixture',content:[{type:'tool_use',name:'Bash',id:'cmd',input:{command}}]}},
  {type:'user',message:{content:[{type:'tool_result',tool_use_id:'cmd',content}]}},
- {type:'result',subtype:'success',is_error:false,result:'PASS T1 '+head+' | # pass 1'}
+ {type:'result',subtype:'success',is_error:false,result:'CRITERION C1 OK | x\\nPASS T1 '+head+' | # pass 1'}
 ])console.log(JSON.stringify(e));
 `,
   );
@@ -154,7 +154,7 @@ for(const e of [
         type: 'result',
         subtype: 'success',
         is_error: false,
-        result: 'PASS T1 ' + fix + ' | 3 passed',
+        result: 'CRITERION C1 OK | x\nPASS T1 ' + fix + ' | 3 passed',
       },
     ];
   };
@@ -200,7 +200,7 @@ test('a ticket is verified by the same commits and types that call it done', (t)
       return [
         { type: 'assistant', message: { model: `claude-${model}-fixture`, content: [{ type: 'tool_use', name: 'Bash', id: '1', input: { command: 'node --test harness/demo.test.mjs' } }] } },
         { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '# tests 3\n# pass 3\n# fail 0' }] } },
-        { type: 'result', subtype: 'success', is_error: false, result: `PASS ${ticket} ${git('rev-parse', 'HEAD')} | # pass 3` },
+        { type: 'result', subtype: 'success', is_error: false, result: `CRITERION C1 OK | x\nPASS ${ticket} ${git('rev-parse', 'HEAD')} | # pass 3` },
       ];
     });
     return seen;

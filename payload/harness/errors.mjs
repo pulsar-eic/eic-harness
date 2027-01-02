@@ -4,6 +4,7 @@
 //
 //   harness/run errors [word|path]     the latest ones, open first
 //   harness/run errors fix <id> <sha>  this commit corrected it
+//   harness/run errors dismiss <id> '<reason>'  a finding of the review that the code contradicts
 //   harness/run errors lesson <id>     what the correction taught, or that it taught nothing
 //   harness/run errors lessons [word]  the lessons, the most repeated first
 //
@@ -37,6 +38,7 @@ export function readErrors(cwd) {
       if (event.kind === 'found' && !found.has(event.id)) found.set(event.id, event);
       // Found again after the correction: open again, with the lesson it had.
       else if (event.kind === 'found' && event.source === 'verifier') delete found.get(event.id).fix;
+      else if (event.kind === 'dismissed' && found.has(event.id)) found.get(event.id).dismissed = event.reason;
       else if (event.kind === 'fixed' && found.has(event.id)) found.get(event.id).fix ??= event.fix;
       // The last one counts: a lesson can be corrected.
       else if (event.kind === 'lesson' && found.has(event.id)) found.get(event.id).lesson = event.lesson;
@@ -110,13 +112,18 @@ export function reviewItems(output) {
   return items.map((lines) => lines.join('\n').trim());
 }
 
+// P3 is the Nit of REVIEW.md. Findings of the end-of-turn review have no priority: review-findings.mjs holds them.
+const HOLDS = /^\s{0,3}[-*] \[P[0-2]\]/;
+/** The findings of `harness/run review` that somebody still has to correct, or dismiss with a reason. */
+export const openFindings = (cwd) => readErrors(cwd).filter(({ source, fix, dismissed, text }) => source === 'codex' && !fix && !dismissed && HOLDS.test(text));
+
 const same = (one, other) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`);
 /** The errors that name one of these files, latest first. */
 export function errorsFor(cwd, files) {
   return readErrors(cwd).filter(({ text }) => filesIn(text).some((name) => files.some((file) => same(name, file)))).reverse();
 }
 
-const state = ({ fix, lesson }) => (fix ? `corretto in ${fix.slice(0, 9)}${lesson ? '' : ', senza lezione'}` : 'aperto');
+const state = ({ fix, lesson, dismissed }) => (!fix && dismissed ? `scartato: ${dismissed}` : fix ? `corretto in ${fix.slice(0, 9)}${lesson ? '' : ', senza lezione'}` : 'aperto');
 export const errorLine = (item) => `- ${item.id} · ${item.source}${item.key ? ` ${item.key}` : ''} · ${state(item)} · ${item.text.replace(/\s+/g, ' ').slice(0, 220)}`;
 
 /** The error whose lesson speaks for this one: itself, or the first of its repetitions. */
@@ -209,6 +216,21 @@ function teach(cwd, id, args) {
   );
 }
 
+async function dismiss(cwd, id, words = '') {
+  const item = readErrors(cwd).find((entry) => entry.id === id);
+  if (!item) throw new Error("Uso: harness/run errors dismiss <id> '<motivo>'");
+  if (item.source !== 'codex') throw new Error('Un errore del verifier si chiude solo con un PASS.');
+  if (item.fix || item.dismissed) throw new Error('Questo rilievo è già chiuso.');
+  const { isPending } = await import('./review-findings.mjs');
+  if (isPending(cwd, id)) throw new Error('Un BLOCK di fine turno si chiude solo con una correzione e un PASS.');
+  const reason = words.trim();
+  if (reason.length < 20 || reason.length > 300 || /[\r\n]/.test(reason)) throw new Error('Il motivo: una riga, da 20 a 300 caratteri, con il fatto che smentisce il rilievo.');
+  const [bad] = unsafe(reason);
+  if (bad) throw new Error(`Motivo rifiutato: ${bad}.`);
+  if (!append(cwd, [{ kind: 'dismissed', id, reason }])) throw new Error('Scarto non registrato.');
+  console.log(`Rilievo ${id} scartato. L’utente lo leggerà alla fine del lavoro.`);
+}
+
 function showLessons(cwd, word = '') {
   const found = readLessons(cwd)
     .filter((lesson) => `${lesson.scope} ${lesson.cue} ${lesson.do} ${lesson.proof}`.toLowerCase().includes(word.toLowerCase()))
@@ -238,11 +260,13 @@ async function fix(cwd, id, sha) {
 
 async function main([word, ...rest]) {
   if (word === 'fix') return fix(process.cwd(), ...rest);
+  if (word === 'dismiss') return dismiss(process.cwd(), ...rest);
   if (word === 'lesson') return teach(process.cwd(), rest[0], rest.slice(1));
   if (word === 'lessons') return showLessons(process.cwd(), rest[0]);
   const all = readErrors(process.cwd()).reverse().filter(({ text, key }) => !word || `${key ?? ''} ${text}`.toLowerCase().includes(word.toLowerCase()));
-  const shown = [...all.filter((item) => !item.fix), ...all.filter((item) => item.fix)].slice(0, 30);
-  console.log(shown.length ? [`${all.length} errori, ${all.filter((item) => !item.fix).length} aperti`, ...shown.map(errorLine)].join('\n') : 'Nessun errore registrato.');
+  const closed = (item) => Boolean(item.fix || item.dismissed);
+  const shown = [...all.filter((item) => !closed(item)), ...all.filter(closed)].slice(0, 30);
+  console.log(shown.length ? [`${all.length} errori, ${all.filter((item) => !closed(item)).length} aperti`, ...shown.map(errorLine)].join('\n') : 'Nessun errore registrato.');
 }
 
 // Not a top-level await: review-findings.mjs imports this module and would wait for it for ever.

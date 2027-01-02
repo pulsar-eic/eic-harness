@@ -82,7 +82,7 @@ if(env.HARNESS_VERIFY_CHILD){
  for(const e of [
  {type:'assistant',message:{model:'claude-'+model+'-fixture',content:[{type:'tool_use',name:'Bash',id:'1',input:{command:'node --test example.test.mjs'}}]}},
  {type:'user',message:{content:[{type:'tool_result',tool_use_id:'1',content:output}]}},
- {type:'result',subtype:'success',is_error:false,result:'PASS '+ticket+' '+git('rev-parse','HEAD')+' | # pass 1'}
+ {type:'result',subtype:'success',is_error:false,result:'CRITERION C1 OK | x\\nPASS '+ticket+' '+git('rev-parse','HEAD')+' | # pass 1'}
  ]) console.log(JSON.stringify(e));
  process.exit(0);
 }
