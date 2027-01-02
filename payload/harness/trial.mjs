@@ -286,17 +286,48 @@ function guardCases({ root, target, before, after, cases, claude }) {
   }
 }
 
+const workers = new Set();
 const inWorker = (data) =>
   new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: data });
+    workers.add(worker);
     worker.once('message', resolve);
     worker.once('error', reject);
+    worker.once('exit', () => workers.delete(worker));
   });
+
+/** Every process started from this one, also by its children. */
+function descendants() {
+  const rows = (spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '').trim().split('\n').map((row) => row.trim().split(/\s+/).map(Number));
+  const found = [process.pid];
+  for (const parent of found) found.push(...rows.filter(([pid, from]) => from === parent && !found.includes(pid)).map(([pid]) => pid));
+  return found.slice(1);
+}
+
+/** A worker that waits for a program ends only after it: both are stopped, and nobody writes any more. */
+async function stopWorkers() {
+  let over = false;
+  const ended = Promise.all([...workers].map((worker) => worker.terminate())).then(() => (over = true));
+  for (const until = Date.now() + 5000; !over && Date.now() < until; ) {
+    for (const pid of descendants()) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // It has just ended.
+      }
+    }
+    await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 100))]);
+  }
+}
 
 /** The workers wait for the agent and cannot clean up when someone stops the trial: this thread can. */
 async function stoppable(work) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  const stop = (signal) => {
+  let stopping = false;
+  const stop = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    await stopWorkers();
     removeCopies((pid) => pid === process.pid);
     signals.forEach((name) => process.off(name, stop));
     process.kill(process.pid, signal);
