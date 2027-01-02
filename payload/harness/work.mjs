@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { openFindings, readErrors } from './errors.mjs';
+import { findingsOn, readErrors } from './errors.mjs';
 import { INTENT_LOG, intentState, lastReceipt } from './intent.mjs';
 import { history, mapNotReady, parseTickets, resolveEffort, ticketCommits } from './next-ticket.mjs';
 import { RECOVERED_LOG, reviewedCommits } from './review.mjs';
@@ -22,7 +22,7 @@ const COMPARE = 'harness/run intent';
 export const MAX_IDLE_BLOCKS = 3;
 const YES = String.raw`^\W*(?:(?:ok|okay|s[iì]|no|va bene|perfetto|per favore|per piacere|ti prego|dai|ehi)\W+)*`;
 const PAUSE = new RegExp(
-  `${YES}(?:(?:fermati|fermiamoci)(?!\\s+(?:solo|se|quando|dopo|appena))\\b|(?:fermo|stop|pausa|aspetta)\\s*[,.;:!]|(?:fermo|stop|pausa|sospendi|basta|aspetta)(?:\\W+(?:qui|qua|ora|adesso|per ora|per oggi|per adesso|per il momento|cos[iì]|tutto|subito|il lavoro|un (?:attimo|momento|secondo)|grazie|per favore))*\\W*$)`,
+  `${YES}(?:(?:fermati|fermiamoci)(?!\\s+(?:solo|se|quando|dopo|appena))\\b|(?:fermo|stop|pausa|aspetta)\\s*[,.;!](?!.*\\b(?:continua|procedi|prosegui|riprendi|finisci|vai avanti)\\b)|(?:fermo|stop|pausa|sospendi|basta|aspetta)(?:\\W+(?:qui|qua|ora|adesso|per ora|per oggi|per adesso|per il momento|cos[iì]|tutto|subito|il lavoro|un (?:attimo|momento|secondo)|grazie|per favore))*\\W*$)`,
   'i',
 );
 const RESUME = new RegExp(`${YES}(?:continua|continuiamo|procedi|procediamo|prosegui|proseguiamo|riprendi|riprendiamo|riparti|vai|andiamo|avanti)(?![\\p{L}])`, 'iu');
@@ -108,13 +108,12 @@ export function openItems(state) {
   };
   const since = Math.floor(Date.parse(state.since) / 1000) * 1000;
   const reviewed = reviewedCommits(git, read(path.join(dir, RECOVERED_LOG)), since);
-  const findings = openFindings(state.root);
   const items = [];
   for (const { id, title, blockedBy } of tickets) {
     if (state.tickets && !state.tickets.includes(id)) continue;
     const own = commits.get(id);
     const fresh = own?.filter(({ at }) => at >= since) ?? [];
-    const held = findings.filter(({ head }) => own?.some(({ sha }) => sha === head)).map((item) => item.id);
+    const held = findingsOn(state.root, (own ?? []).map(({ sha }) => sha)).map((item) => item.id);
     let why = null;
     if (!own) why = 'da fare';
     else if (!state.accepted?.[id] && !verified(id)) why = 'PASS del verifier mancante';
@@ -146,7 +145,7 @@ export function openItems(state) {
 }
 
 /** What the user has to know of a slice that ends: what nobody reviewed, nobody proved, or somebody set aside. */
-function endNotes(state) {
+export function endNotes(state) {
   if (!state.slug) return [];
   const git = gitIn(state.root);
   const dir = commonDir(git, state.root);

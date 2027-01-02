@@ -52,8 +52,14 @@ echo "guardia attiva"
 # The photos: the engine is there without a package.json, and the command measures a real page.
 printf '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>a</title><main><h1>Prova</h1><p style="color:#fff;background:#fff">nascosto</p></main></html>' >"$work/pagina.html"
 [[ -e harness/.tools/look/playwright-core/index.mjs && -e harness/.tools/look/axe-core/axe.min.js ]]
-harness/run web search "sortable table" | grep -q '^sortable-table — '
-harness/run web retrieve accessibility | grep -q 'Saved .harness-look/web-guides/accessibility.md'
+# The guides come from a package that needs Node 22: with an older one the command says so.
+if node -e 'process.exit(process.versions.node.split(".")[0] < 22 ? 0 : 1)'; then
+  if said="$(harness/run web search "sortable table" 2>&1)"; then exit 1; fi
+  case "$said" in *'need Node.js 22'*) ;; *) echo "$said"; exit 1 ;; esac
+else
+  harness/run web search "sortable table" | grep -q '^sortable-table — '
+  harness/run web retrieve accessibility | grep -q 'Saved .harness-look/web-guides/accessibility.md'
+fi
 if harness/run web search "tabella ordinabile" 2>/dev/null; then exit 1; fi
 if harness/run look "$work/pagina.html" >"$work/look.log" 2>&1; then exit 1; fi
 grep -q 'testo dello stesso colore dello sfondo' "$work/look.log" || { cat "$work/look.log"; exit 1; }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { recordFound } from './errors.mjs';
+import { findingsOn, recordFound } from './errors.mjs';
 import { check } from './intent.mjs';
 import { models } from './models.mjs';
 import { command, isPaused, readWork, userEvents, workGate, workHint } from './work.mjs';
@@ -171,8 +171,8 @@ test('Esc or «fermati» pauses, «continua» resumes', (t) => {
 
 test('pause words', () => {
   const paused = (text) => isPaused([{ at: 1, text }]);
-  for (const text of ['Fermati', 'ok fermati qui', 'stop', 'basta così', 'pausa.', 'fermati, devo uscire', 'per favore fermati', 'aspetta', 'aspetta un attimo', 'Aspetta, ho sbagliato file', 'stop, prima spiegami', 'fermiamoci qui', 'basta così per oggi', 'basta per oggi, grazie']) assert.equal(paused(text), true, text);
-  for (const text of ['non fermarti', 'basta aggiungere un campo', 'fermati solo se manca un permesso', 'stop al doppio invio del modulo', 'aspetta che finisca il test e poi vai', 'fermiamoci solo se è rosso', 'aspettavo il totale', 'la pagina si ferma'])
+  for (const text of ['Fermati', 'ok fermati qui', 'stop', 'basta così', 'pausa.', 'fermati, devo uscire', 'per favore fermati', 'aspetta', 'aspetta un attimo', 'Aspetta, ho sbagliato file', 'stop, prima spiegami', 'fermiamoci qui', 'basta così per oggi', 'basta per oggi, grazie', 'fermati, non continuare']) assert.equal(paused(text), true, text);
+  for (const text of ['non fermarti', 'basta aggiungere un campo', 'fermati solo se manca un permesso', 'stop al doppio invio del modulo', 'aspetta che finisca il test e poi vai', 'fermiamoci solo se è rosso', 'aspettavo il totale', 'la pagina si ferma', 'aspetta, continua pure', 'Fermo, non toccare il database, continua con il resto', 'Aspetta: prima finisci T2, poi fai T3', 'pausa: il pulsante della musica non va'])
     assert.equal(paused(text), false, text);
 });
 
@@ -372,4 +372,18 @@ test('a compound command is judged by its last part, and a server by its program
     assert.deepEqual(gate(command), { block: false, waiting: true }, command);
   for (const command of ['pnpm build && pnpm vite --host', 'cd web && PORT=1 npx vite > out.log 2>&1', 'npm run dev | tee dev.log', 'npm run dev; echo fine', 'npm run dev &', '(cd web && npm run dev)', 'docker compose up -d db && docker compose up web', 'python -m uvicorn app:app', './node_modules/.bin/vite', 'uv run uvicorn app:app'])
     assert.equal(gate(command).block, true, command);
+});
+
+test('a finding of a review over a range holds the tickets in that range', (t) => {
+  const r = repo(t);
+  r.work('start', 'prova', 'T1');
+  const base = r.git('rev-parse', 'HEAD');
+  const sha = r.commit('T1');
+  r.verdict('T1', 'PASS');
+  r.review(sha);
+  r.git('commit', '-q', '--allow-empty', '-m', 'docs: nota');
+  const head = r.git('rev-parse', 'HEAD');
+  const [id] = recordFound(r.root, [{ source: 'codex', base, head, text: '- [P1] any tenant can cancel — src/a.ts:3' }]);
+  assert.match(r.gate().reason, new RegExp(`rilievi Codex aperti: ${id}`));
+  assert.deepEqual(findingsOn(r.root, [base]), []);
 });

@@ -236,3 +236,47 @@ test('the verifier is told the names, and that a gap is not a proof', () => {
   assert.match(text, /\["T1\.1"\]/);
   assert.match(text, /Never write OK for something you did not observe/);
 });
+
+test('ids are read in the ways people write them, and a file name is not one', () => {
+  const ids = (text, ticket = 'T1') => ticketCriteria(text, ticket).ids;
+  for (const line of ['T1.1, T1.2 e T1.3: somma', '- T1.1–T1.3: somma', '* T1.1-T1.3 somma', '- T1.1-3: somma', '| T1 | T1.1, T1.2, T1.3 | x |', 'T1 — T1.1 somma\nT1 — T1.2 vuoto\n- il resto regge (T1.3)', '> (T1.1) a\n+ [T1.2] b\n- [x] **T1.3**: c'])
+    assert.deepEqual(ids(line), ['T1.1', 'T1.2', 'T1.3'], line);
+  assert.deepEqual(ids('- T1.1 somma\nT1.1-prima.png e dopo\n- `T1.spec.ts` passa\nT1/note.md\nT1.2.png\n- T1.3 (fuori): no'), ['T1.1']);
+  assert.deepEqual(ids('- T1b.1 a\n- T1.1 b', 'T1b'), ['T1b.1']);
+});
+
+test('a line «Non verificabile» is read for several ids, or said not to be', () => {
+  const read = (text) => ticketCriteria(text, 'T1');
+  for (const line of ['Non verificabile T1.2, T1.3: serve la banca vera', '- [ ] **Non verificabili T1.2 e T1.3**: serve la banca vera', 'Non verificabile T1.2-T1.3 — serve la banca vera'])
+    assert.deepEqual([...read(line).gaps], [['T1.2', 'serve la banca vera'], ['T1.3', 'serve la banca vera']], line);
+  assert.deepEqual([...read('Non verificabile ordini/P1 (T1): serve la banca vera').gaps.keys()], ['ordini/P1']);
+  assert.deepEqual(read('Non verificabile T1.2: SMS').unread, ['Non verificabile T1.2: SMS']);
+});
+
+test('every gap counts, also of a criterion without an id; one taken out of the plan does not', (t) => {
+  const { cwd, git, commit, plain } = slice(t);
+  commit('1');
+  let head;
+  const exit = (text) => {
+    writeFileSync(path.join(cwd, 'docs/slices/demo/EXIT.md'), text);
+    git('add', '-A');
+    git('commit', '-qm', 'docs: criteri');
+    head = git('rev-parse', 'HEAD');
+  };
+  const run = (lines) => {
+    const { verdict, evidence } = plain(`${lines.map((line) => `CRITERION ${line}\n`).join('')}PASS T1 ${head} | # pass 3`);
+    return `${verdict} ${evidence.checks.at(-1).reason ?? ''}`;
+  };
+  exit('- T1.1 somma\n- T2.1 di un altro\n\n## Regressioni\n- I rimborsi vecchi restano');
+  assert.match(run(['T1.1 OK | somma', 'C2 GAP | rimborsi: nessun test']), /^NOT CHECKED Criteri senza prova: C2\./);
+  assert.match(run(['T1.1 OK | somma', 'C2 OK | rimborsi', 'T2.1 GAP | di un altro']), /^PASS/);
+  exit('- T1.1 somma');
+  assert.match(run(['T1.1 OK | somma', 'C2 GAP | tolto: non è più nel piano']), /^PASS/);
+  assert.match(run(['T1.1 OK | somma', 'C7 GAP | tolto: mai visto prima']), /senza prova: C7/, 'only what an earlier run named can be gone');
+  exit('- T1.1 somma\n- T1.2 rimborso\nNon verificabile T1.2: SMS');
+  assert.match(run(['T1.1 OK | somma', 'T1.2 GAP | rimborso']), /senza prova: T1\.2[\s\S]*non si legge: «Non verificabile T1\.2: SMS»/);
+});
+
+test('a criterion of a path with a long name can be answered', () => {
+  assert.equal(judge('CRITERION ordini-ricorrenti-dei-clienti-abbonati-web/P1 OK | arriva').verdict, 'PASS');
+});
