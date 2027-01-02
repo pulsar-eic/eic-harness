@@ -36,15 +36,49 @@ export function measurePage({ touch, rules }) {
     add('errore', 'scorre-di-lato', 1, `la pagina scorre di lato di ${page.scrollWidth - page.clientWidth}px`, wide);
   }
 
-  // Only the first element that cuts the text: its children inherit the same fault.
-  for (const el of all('body *')) {
+  // Kept for who listens: one pixel, or clipped to nothing. Not a fault, and not something to press with a finger.
+  const unseen = (el) => {
     const style = getComputedStyle(el);
-    const cut = /hidden|clip/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 1;
-    const own = [...el.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim());
-    if (cut && own && !/^(input|select|textarea)$/i.test(el.tagName)) {
-      const whole = el.title || el.getAttribute('aria-label') || el.closest('[title]')?.title;
-      add('attenzione', 'testo-tagliato', 10, `testo tagliato${whole ? '' : ', senza modo di leggerlo intero'}`, el);
+    const box = el.getBoundingClientRect();
+    return (box.width <= 2 && box.height <= 2) || /^rect\((?:0|1)px,? (?:0|1)px,? (?:0|1)px,? (?:0|1)px\)$/.test(style.clip) || /^inset\((?:50|100)%/.test(style.clipPath);
+  };
+  /** The box that cuts one of these rectangles while part of it still shows: what can be scrolled to is not cut,
+   * and what a closed panel hides whole is hidden on purpose. */
+  const cutBy = (el, boxes, slack) => {
+    let [across, down] = [true, true];
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      if (unseen(node)) return null;
+      const style = getComputedStyle(node);
+      const edge = node.getBoundingClientRect();
+      const inside = boxes.filter((box) => Math.min(box.right, edge.right) - Math.max(box.left, edge.left) > 1 && Math.min(box.bottom, edge.bottom) - Math.max(box.top, edge.top) > 1);
+      if (/auto|scroll/.test(style.overflowX)) across = false;
+      if (/auto|scroll/.test(style.overflowY)) down = false;
+      const hides = [across && /hidden|clip/.test(style.overflowX), down && /hidden|clip/.test(style.overflowY)];
+      if ((hides[0] || hides[1]) && edge.width > 2 && edge.height > 2) {
+        if (!inside.length) return null;
+        // Letters stand a little out of a tight line: only a real piece of them counts.
+        if (boxes.some((box) => (hides[0] && Math.max(box.right - edge.right, edge.left - box.left) > 2) || (hides[1] && Math.max(box.bottom - edge.bottom, edge.top - box.top) > Math.max(2, box.height * slack)))) return node;
+      }
+      if (/fixed/.test(style.position)) return null;
     }
+    return null;
+  };
+  // One fault for each box that cuts: everything in it has the same cause.
+  const cutting = new Set();
+  for (const el of all('body *')) {
+    const nodes = [...el.childNodes].filter((node) => node.nodeType === 3 && node.textContent.trim());
+    if (!nodes.length || /^(input|select|textarea|option|script|style)$/i.test(el.tagName)) continue;
+    const lines = nodes.flatMap((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...range.getClientRects()].filter(({ width, height }) => width > 1 && height > 1);
+    });
+    const style = getComputedStyle(el);
+    const box = cutBy(el, lines, 0.35) ?? (/hidden|clip/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && !unseen(el) ? el : null);
+    if (!box || cutting.has(box) || el.closest('button, [role=button]') !== box.closest('button, [role=button]')) continue;
+    cutting.add(box);
+    const whole = el.title || el.getAttribute('aria-label') || el.closest('[title]')?.title;
+    add('attenzione', 'testo-tagliato', 10, `testo tagliato${whole ? '' : ', senza modo di leggerlo intero'}`, el);
   }
 
   // Axe leaves text of the same colour as its background undecided; a person cannot read it. What lies
@@ -77,6 +111,12 @@ export function measurePage({ touch, rules }) {
 
   const CONTROLS = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=checkbox], [role=switch]';
   const controls = all(CONTROLS);
+  for (const el of controls) {
+    const box = el.getBoundingClientRect();
+    const by = cutBy(el, [box], 0.25);
+    // A strip of cards shows half of the next one on purpose: there the photo decides.
+    if (by && !cutting.has(by)) add([...by.children].some((child) => getComputedStyle(child).transform !== 'none') ? 'attenzione' : 'errore', 'comando-tagliato', 1, 'il comando è tagliato dal suo contenitore', el);
+  }
   // A checkbox is pressed through its label too.
   const target = (el) => {
     const boxes = [el, ...(el.labels ?? [])].map((item) => item.getBoundingClientRect());
@@ -85,6 +125,8 @@ export function measurePage({ touch, rules }) {
   for (const el of controls) {
     // A link inside a sentence is as high as its line (WCAG 2.5.8 exempts it).
     if (el.tagName === 'A' && getComputedStyle(el).display === 'inline') continue;
+    // «Skip to content» is one pixel until the keyboard reaches it.
+    if (unseen(el) && ![...(el.labels ?? [])].some((label) => !unseen(label))) continue;
     const { width, height } = target(el);
     const side = Math.round(Math.min(width, height));
     if (side < 24) add('errore', 'bersaglio-piccolo', 3, `si preme su ${Math.round(width)}×${Math.round(height)}px, minimo 24`, el);
@@ -115,11 +157,21 @@ export function measurePage({ touch, rules }) {
     angoliPulsanti: kinds(buttons, (el) => getComputedStyle(el).borderTopLeftRadius),
     altezzePulsanti: kinds(buttons, (el) => `${Math.round(el.getBoundingClientRect().height)}px`),
   };
+  // What gives the page its body: a redesign that flattens it has to say so.
+  const painted = all('body *').map((el) => getComputedStyle(el));
+  const depth = {
+    ombre: painted.filter((s) => s.boxShadow !== 'none').length,
+    sfocature: painted.filter((s) => (s.backdropFilter ?? 'none') !== 'none').length,
+    sfumature: painted.filter((s) => /gradient\(/.test(s.backgroundImage)).length,
+    'angoli tondi': painted.filter((s) => parseFloat(s.borderTopLeftRadius) > 0).length,
+  };
   for (const [key, limit] of Object.entries({ caratteri: 2, misureTesto: 7, coloriTesto: 8, angoliPulsanti: 2, altezzePulsanti: 3 }))
     if (style[key].length > limit) add('attenzione', `stili-diversi-${key}`, 8, `${style[key].length} valori diversi per ${key} (di solito ${limit} bastano): ${style[key].slice(0, 10).join(', ')}`);
 
   // What the user asked for this project, once and for all.
+  const idle = [];
   for (const { id, on, css, is, not, min, max, allow = 0, says } of rules) {
+    if (!all(on).length) idle.push(id);
     const wrong = all(on).filter((el) => {
       if (!css) return true;
       const value = getComputedStyle(el).getPropertyValue(css).trim();
@@ -135,7 +187,7 @@ export function measurePage({ touch, rules }) {
     ...controls.map((el) => `${/^(input|select|textarea)$/i.test(el.tagName) ? 'campo' : el.tagName === 'A' ? 'collegamento' : 'comando'}: ${name(el)}`),
     ...all('th, [role=columnheader]').map((el) => `colonna: ${name(el)}`),
   ];
-  return { found, style, parts: [...new Set(parts)], title: document.title };
+  return { found, style, depth, idle, parts: [...new Set(parts)], title: document.title };
 }
 
 /** What breaks when the room or the words change: text out of its box or over other text, labels on two lines,
@@ -382,13 +434,27 @@ export function openingTime() {
 export function focusState() {
   const el = document.activeElement;
   if (!el || el === document.body) return null;
-  const look = (node) => {
-    const s = getComputedStyle(node);
-    return [s.outlineStyle === 'none' || parseFloat(s.outlineWidth) === 0 ? 'none' : `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`, s.boxShadow, s.borderColor, s.borderWidth, s.backgroundColor, s.textDecorationLine].join('|');
+  // A transition would still show the look of before.
+  const still = () => document.getAnimations().forEach((animation) => animation instanceof CSSTransition && animation.finish());
+  const paint = (s) => [s.outlineStyle === 'none' || parseFloat(s.outlineWidth) === 0 ? 'none' : `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`, s.boxShadow, s.borderColor, s.borderWidth, s.backgroundColor, s.textDecorationLine].join('|');
+  // A real checkbox under a drawn one has a ring that nobody sees.
+  const seenBy = (node) => {
+    const { width, height } = node.getBoundingClientRect();
+    return width > 2 && height > 2 && node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !/^rect\((?:0|1)px/.test(getComputedStyle(node).clip);
   };
-  // The ring may sit on the wrapper of a field.
-  const nodes = [el, el.parentElement, el.parentElement?.parentElement].filter(Boolean);
+  const look = (node) => {
+    if (!seenBy(node)) return 'nascosto';
+    const drawn = ['::before', '::after'].map((part) => getComputedStyle(node, part)).map((s) => (s.content === 'none' ? '' : paint(s)));
+    return [paint(getComputedStyle(node)), ...drawn].join('|');
+  };
+  // The ring may sit on the wrapper of a field, or on what is drawn beside it.
+  const beside = [];
+  for (let next = el.nextElementSibling; next && beside.length < 3; next = next.nextElementSibling) beside.push(next, ...[...next.children].slice(0, 3));
+  const nodes = [...new Set([el, el.parentElement, el.parentElement?.parentElement, ...(el.labels ?? []), ...beside])].filter(Boolean);
+  still();
   const on = nodes.map(look).join('#');
+  // Its own page, its own inside, or a guard that sends the focus on: the ring is not on this element.
+  const elsewhere = el.tagName === 'IFRAME' || el.shadowRoot || el.tagName.includes('-') || el.getAttribute('aria-hidden') === 'true';
   const box = el.getBoundingClientRect();
   const middle = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
   const inside = box.bottom > 0 && box.top < innerHeight;
@@ -399,9 +465,19 @@ export function focusState() {
   const again = seen.has(el);
   seen.add(el);
   el.blur();
+  still();
   const off = nodes.map(look).join('#');
   el.focus({ preventScroll: true, focusVisible: true });
-  return { again, shown: on !== off, covered: Boolean(covered), name: `${el.tagName.toLowerCase()} «${(el.getAttribute('aria-label') || el.innerText || el.labels?.[0]?.textContent || el.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 60)}»` };
+  return { again, shown: Boolean(elsewhere) || on !== off, covered: Boolean(covered), name: `${el.tagName.toLowerCase()} «${(el.getAttribute('aria-label') || el.innerText || el.labels?.[0]?.textContent || el.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 60)}»` };
+}
+
+/** A window is open: is the keyboard in it? Null when there is none. */
+export function openWindow() {
+  const open = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter((el) => el.getBoundingClientRect().height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).at(-1);
+  if (!open) return null;
+  const modal = open.matches(':modal') || open.getAttribute('aria-modal') === 'true';
+  const name = open.getAttribute('aria-label') || document.getElementById(open.getAttribute('aria-labelledby'))?.textContent || open.querySelector('h1, h2, h3')?.textContent || '';
+  return { modal, inside: open.contains(document.activeElement), body: document.activeElement === document.body, name: name.replace(/\s+/g, ' ').trim().slice(0, 60) };
 }
 
 /** Starts the clock at the next press and stops it at the first change of the page. */

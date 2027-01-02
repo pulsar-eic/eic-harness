@@ -9,7 +9,7 @@ You decide what comes first and where the answers meet. You write only in `.harn
 
 Input: the words of the user, `docs/ux/studio/<name>/` (visit, jobs, answers), the design system of the project. If the answers are missing, stop: a design without them is a guess.
 
-Read `.claude/skills/interfaccia/references/ui.md` and the twenty laws in `ux.md`, then, in this order, the `GUIDE.md` of `.claude/ux/refactoring-ui`, `web-typography`, `microinteractions`.
+Read `.claude/skills/interfaccia/references/ui.md` and the twenty laws in `ux.md`, then `GUIDE.md` of `.claude/ux/refactoring-ui`. Open `web-typography` or `microinteractions` only for a doubt it does not settle: a guide read whole takes the place of the page.
 `top-design`: it leads only for a showcase or landing page; in a working tool take from it the moment that stays in mind. Then `materia.md` beside `ui.md`: the draft already shows light, planes and glass at the level the user chose; a flat draft cannot be judged for a page that will not be flat. `ios-hig-design`: first, and only for an iPhone or iPad app.
 The project's own design system wins over all of them. No scores from 0 to 10, nothing to install.
 

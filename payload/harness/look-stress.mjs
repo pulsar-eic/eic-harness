@@ -6,7 +6,9 @@ const NARROWEST = 320;
 const WIDEST = 1920;
 const STEP = 40;
 const MAX_EDGES = 8;
-const ROOM = new Set(['scorre-di-lato', 'testo-tagliato', 'pagina-vuota']);
+const ROOM = new Set(['scorre-di-lato', 'testo-tagliato', 'comando-tagliato', 'pagina-vuota']);
+/** How long an answer may take: a slow one is still an answer. */
+const ANSWER_MS = 20_000;
 /** Who you are and what you may do: a page without them goes to the login, which says nothing about its states. */
 const IDENTITY = /\/(?:auth|session|sessions|login|logout|token|me|whoami|user|profile|config|settings|csrf|i18n|locales?)(?:[/?.]|$)/i;
 
@@ -84,7 +86,17 @@ const data = (request) => request.method() === 'GET' && ['fetch', 'xhr'].include
 const json = (response) => /json/.test(response.headers()['content-type'] ?? '');
 
 /** `open` loads the page again, `snap` photographs it with what was found, `broken` gives the errors of its code. */
-export async function stress({ page, url, label, open, snap, broken }) {
+export async function stress({ page, url, label, open: load, snap, broken }) {
+  const asked = new Set();
+  page.on('request', (request) => data(request) && asked.add(request));
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (request) => asked.delete(request));
+  const open = async (address, { wait = true } = {}) => {
+    asked.clear();
+    await load(address);
+    if (!wait || !asked.size) return;
+    for (const end = Date.now() + ANSWER_MS; asked.size && Date.now() < end; ) await page.waitForTimeout(100);
+    await page.waitForTimeout(250);
+  };
   const measure = async () => {
     const { found, parts } = await page.evaluate(measurePage, { touch: false, rules: [] });
     return { found: [...found.filter(({ rule }) => ROOM.has(rule)), ...(await page.evaluate(measureShape))], controls: parts.filter((part) => /^(?:comando|campo|collegamento): /.test(part)) };
@@ -101,6 +113,7 @@ export async function stress({ page, url, label, open, snap, broken }) {
   page.on('response', listen);
   await open(url);
   page.off('response', listen);
+  const silent = [...asked].map((request) => new URL(request.url()).pathname);
   const full = await words();
   const { edges, unread } = await page.evaluate(breakpoints);
   const { shown, measured } = widthsFor(edges);
@@ -141,7 +154,7 @@ export async function stress({ page, url, label, open, snap, broken }) {
   }
 
   if (!feeds.size) {
-    await snap(`${label} · stati`, 1440, [{ level: 'nota', rule: 'stati-a-mano', law: null, text: 'la pagina arriva già pronta dal server: attesa, vuoto ed errore si provano cambiando i dati o spegnendo ciò che li fornisce', on: 'pagina' }]);
+    await snap(`${label} · stati`, 1440, [silent.length ? { level: 'nota', rule: 'dati-mai-arrivati', law: 6, text: `${silent.slice(0, 3).join(', ')} non ha risposto in ${ANSWER_MS / 1000} secondi: attesa, vuoto ed errore non sono stati provati`, on: 'pagina' } : { level: 'nota', rule: 'stati-a-mano', law: null, text: 'la pagina arriva già pronta dal server: attesa, vuoto ed errore si provano cambiando i dati o spegnendo ciò che li fornisce', on: 'pagina' }]);
     return;
   }
   await resize(360);
@@ -165,7 +178,7 @@ export async function stress({ page, url, label, open, snap, broken }) {
       }
     };
     await page.route('**/*', handler);
-    await open(url);
+    await open(url, { wait: key !== 'waiting' });
     said[key] = await words();
     // Many programs ask again two or three times before they give up.
     for (let tries = 0; key === 'failed' && linesOf(said.failed).join() === linesOf(said.waiting).join() && tries < 8; tries += 1) {

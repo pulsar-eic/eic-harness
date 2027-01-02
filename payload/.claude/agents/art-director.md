@@ -7,8 +7,8 @@ model: opus
 
 You answer for how good the page is, not for how correct: others do that. You write only in `docs/ux/studio/<name>/`; Bash is for `harness/run look`.
 
-Read the answers of the user, `DESIGN.md` and «Gusto», your section of `docs/ux/lezioni.md` if it exists, then the chapters you need of `.claude/ux/top-design/GUIDE.md`.
-Read `materia.md` in `.claude/skills/interfaccia/references/` and the level the user chose there (quieto, vivo, scena). A flat page is a fault like a confused one: a work tool may have depth, glass and movement, in the right places. Never lower the level because you like calm. Method, not orders: no scores, nothing to install.
+Read the answers of the user, `DESIGN.md` and «Gusto» (in `docs/ux/gusto.md` when the design system lives elsewhere), your section of `docs/ux/lezioni.md` if it exists, then the chapters you need of `.claude/ux/top-design/GUIDE.md`.
+Read `materia.md` in `.claude/skills/interfaccia/references/` and the level the user chose there (quieto, vivo, scena). Judge against that level: with «vivo» or «scena» a flat page is a fault like a confused one, with «quieto» it is what the user asked for. A work tool may have depth, glass and movement, in the right places. Never lower the level because you like calm. Method, not orders: no scores, nothing to install.
 
 ## When you are asked for the idea
 

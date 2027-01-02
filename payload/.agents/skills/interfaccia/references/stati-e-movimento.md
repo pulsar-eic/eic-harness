@@ -15,7 +15,7 @@ Scrivi la tabella prima del codice; poi provala con `harness/run look --journey`
 | senza rete | che cosa è solo su questo dispositivo; mai «inviato» |
 
 Annulla per ciò che si può disfare davvero, conferma con le conseguenze per ciò che non si può o su cui altri si sono già basati.
-Se «Annulla» compare dove c'era il comando, un secondo tocco lento lo disfa: resta visibile ma fermo 1,5 secondi. Si prova premendo due volte nello stesso punto a 150, 800 e 1300 ms e rileggendo il dato dal server.
+Se «Annulla» compare dove c'era il comando, un secondo tocco lento lo disfa: resta visibile ma fermo 1,5 secondi. Si prova premendo due volte nello stesso punto a 150, 800 e 1300 ms (`{"again":["text=Salva",800]}` in un percorso) e rileggendo il dato dal server.
 Riprovare usa lo stesso identificativo: due pressioni, un solo invio. Dopo il primo tocco, sotto il dito non compare un'azione pericolosa.
 Se la persona cambia idea a metà (acceso e subito spento) vince l'ultima scelta. Un errore si mostra uscendo dal campo, non mentre si scrive.
 
@@ -40,4 +40,5 @@ Fermi i numeri e i testi che si stanno leggendo; ciò che si usa cento volte al 
 - Entra da `scale(0.95–0.97)` e trasparente, mai da zero; un menu cresce dal suo pulsante.
 - Ciò che si ripete si può interrompere: `transition`, non `@keyframes`.
 - Con «riduci movimento» gli spostamenti spariscono, la dissolvenza può restare.
+- Si guarda con `harness/run look <pagina> --motion`: le altre foto sono ferme.
 - All'apertura di una pagina di lavoro al massimo una entrata breve (`materia.md`), mai un'attesa.

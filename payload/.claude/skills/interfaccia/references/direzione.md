@@ -44,4 +44,4 @@ Installa solo dopo il sì.
 
 ## Consegna
 
-`DESIGN.md` e i token secondo `design-system.md`, più una pagina campione guardata a 360 e 1440. Mostra l'immagine: è l'unica fermata.
+`DESIGN.md` e i token secondo `design-system.md`, più una pagina campione guardata a 360 e 1440. Mostra l'immagine e aspetta la risposta: le altre fermate sono quelle della regola 5 di `SKILL.md`.

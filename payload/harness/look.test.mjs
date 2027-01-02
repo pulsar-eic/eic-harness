@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { LOOK_LOG, lookEvidence, noPhotos, showsScreen } from './look-evidence.mjs';
 import { address, blind, coherence, comeback, compare, engine, labelOf, look, oneName, onlyHere, parseArgs, readRules, readSteps, summary, unblind } from './look.mjs';
 import { gather, lostControls, stateFindings, widthsFor } from './look-stress.mjs';
+import { route } from './skill-route.mjs';
 import { LAWS, lawEvidence } from './ux-laws.mjs';
 import { pathCriteria, pathProblems } from './ux-path.mjs';
 import { evaluateRun, verify } from './verify.mjs';
@@ -313,6 +314,15 @@ const ready = (() => {
   }
 })();
 
+test('the same files are a screen for the photos, for the skills and for the rule of the design system', () => {
+  const rule = readFileSync(new URL('../.claude/rules/design-system.md', import.meta.url), 'utf8');
+  for (const end of ['tsx', 'jsx', 'vue', 'svelte', 'astro', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'blade.php', 'twig', 'erb', 'hbs', 'ejs', 'heex', 'cshtml', 'razor']) {
+    assert.equal(showsScreen([], [`src/a.${end}`]), true, end);
+    assert.ok(route([`src/a.${end}`]).skills.includes('interfaccia'), end);
+    assert.ok(rule.includes(`"**/*.${end}"`), end);
+  }
+});
+
 // Three browsers at a time: each test waits more than it works.
 describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto non installato' }, () => {
   process.env.HARNESS_LOOK_PAUSE = '300';
@@ -550,5 +560,126 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
     assert.ok(out.errors.some(({ rule }) => rule === 'altra-pagina'));
     write('accesso.json', JSON.stringify([{ click: 'text=Manca' }]));
     await assert.rejects(look(dir, [at, '--login', path.join(dir, 'accesso.json')]), (error) => existsSync(/fermato: (.+)$/.exec(error.message)[1]));
+  });
+
+  // One server and one way to skip for the tests below.
+  const site = async (t, pages) => {
+    const { dir, write } = repo(t);
+    process.env.HARNESS_LOOK_ENGINE ??= engine(root);
+    const server = createServer(async (request, response) => {
+      const answer = pages[new URL(request.url, 'http://x').pathname];
+      if (typeof answer === 'function') return answer(request, response);
+      response.writeHead(answer ? 200 : 404, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>x</title><style>body{font:16px/1.5 sans-serif;margin:16px;color:#111;background:#fff}button{font:inherit;min-height:44px;padding:0 16px}</style><main>${answer ?? ''}</main></html>`);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => (server.closeAllConnections(), server.close()));
+    const run = async (name, ...args) => {
+      try {
+        return await look(dir, [`http://127.0.0.1:${server.address().port}${name}`, ...args]);
+      } catch (error) {
+        if (/nessun browser/.test(error.message)) return t.skip(error.message);
+        throw error;
+      }
+    };
+    const on = (result, rule, page) => result.report.pages.filter((item) => !page || item.page === page).flatMap(({ found }) => found).filter((item) => item.rule === rule).map((item) => item.on);
+    return { dir, write, run, on, steps: (list) => (write('p.json', JSON.stringify(list)), path.join(dir, 'p.json')) };
+  };
+
+  test('text and commands cut in any direction are seen, what is hidden on purpose is not', async (t) => {
+    const s = await site(t, {
+      '/': `<style>.b{width:200px;overflow:hidden}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.sr:focus{width:auto;height:auto;clip:auto}</style>
+        <a class="sr" href="#x">Vai al contenuto</a><p class="sr">Solo per chi ascolta</p>
+        <div class="b" style="height:30px"><p style="margin:0">Alto: una nota che va a capo più volte e di cui si legge solo la prima riga</p></div>
+        <div class="b" style="white-space:nowrap"><span>Largo: un nome molto lungo dentro un elemento figlio</span></div>
+        <div class="b" style="height:20px"><button>Conferma</button></div>
+        <div class="b" style="height:30px;overflow:auto"><p tabindex="0" style="margin:0">Scorre: una nota che va a capo più volte ma si può scorrere fino in fondo</p></div>
+        <div class="b" style="height:0"><p>Chiuso: il contenuto di una riga ripiegata</p></div>
+        <div class="b"><h2 style="line-height:1;margin:0">Giusto</h2></div>`,
+    });
+    const result = await s.run('/', '--widths', '360');
+    if (!result) return;
+    assert.deepEqual(s.on(result, 'testo-tagliato').map((text) => /«(\w+)/.exec(text)[1]), ['Alto', 'Largo']);
+    assert.deepEqual(s.on(result, 'comando-tagliato'), ['button «Conferma»']);
+    assert.deepEqual(s.on(result, 'bersaglio-piccolo'), []);
+  });
+
+  test('the ring of a control drawn by hand is looked for where a person sees it', async (t) => {
+    const s = await site(t, {
+      '/': `<style>input{position:absolute;opacity:0;width:44px;height:44px;margin:0}.t{display:block;width:44px;height:44px;background:#04a}.ok:focus-visible+.t{outline:3px solid #c00}.in:focus-visible+.t::after{content:"";display:block;height:44px;box-shadow:0 0 0 3px #c00}
+        .lento{outline:none;transition:box-shadow .3s}.lento:focus-visible{box-shadow:0 0 0 3px #c00}</style>
+        <label><input class="ok" type="checkbox" aria-label="Buono"><span class="t"></span></label><label><input class="in" type="checkbox" aria-label="Dentro"><span class="t"></span></label>
+        <label><input type="checkbox" aria-label="Muto"><span class="t"></span></label><button class="lento">Lento</button><iframe title="Altro" srcdoc="<button>Dentro</button>"></iframe><div id="o"></div><span tabindex="0" aria-hidden="true">.</span>
+        <script>o.attachShadow({mode:'open'}).innerHTML='<button>Ombra</button>'</script>`,
+    });
+    const result = await s.run('/', '--widths', '1440');
+    if (result) assert.deepEqual(s.on(result, 'focus-invisibile'), ['input «Muto»']);
+  });
+
+  test('--dark turns on the theme of the project, and says when there is none', async (t) => {
+    const s = await site(t, { '/si': '<style>[data-theme="dark"] body{background:#111;color:#eee}</style><p>Testo</p>', '/no': '<p>Testo</p>' });
+    const dark = await s.run('/si', '--dark', '--widths', '360');
+    if (!dark) return;
+    assert.deepEqual(s.on(dark, 'tema-scuro-assente'), []);
+    assert.deepEqual(dark.report.pages[0].style.coloriTesto, ['rgb(238, 238, 238)']);
+    assert.equal(s.on(await s.run('/no', '--dark', '--widths', '360'), 'tema-scuro-assente').length, 1);
+  });
+
+  test('a rule that finds nothing and a depth that went away are said', async (t) => {
+    let style = 'box-shadow:0 2px 8px #0003;backdrop-filter:blur(8px);border-radius:12px;background:#fffc';
+    const s = await site(t, { '/': (request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="it"><title>x</title><main><div style="width:200px;height:90px;${style}">Nota</div></main></html>`) });
+    s.write('docs/ux/regole.json', JSON.stringify([{ id: 'tabelle', says: 'no, meno bordi', date: '2027-01-01', on: '.tabella-di-prima td', css: 'border-left-width', max: 0 }]));
+    const before = await s.run('/', '--widths', '360', '--name', 'prima');
+    if (!before) return;
+    assert.match(summary(before).text, /non hanno trovato nulla[^\n]*tabelle/);
+    style = '';
+    const after = await s.run('/', '--widths', '360', '--against', 'prima');
+    assert.match(summary(after).text, /Profondità persa[\s\S]*ombre 1 → 0[\s\S]*sfocature 1 → 0/);
+  });
+
+  test('a page photographed while an answer is still missing says so; the limits wait for it', async (t) => {
+    const s = await site(t, {
+      '/': '<h1>Ordini</h1><p id="p">Carico</p><script>fetch("/dati").then((r)=>{if(!r.ok)throw 0;return r.json()}).then((l)=>{p.textContent=l.length?l.join(" "):"Nessun ordine: creane uno"}).catch(()=>{p.textContent="Ordini non caricati: riprova"})</script>',
+      '/muta': '<h1>Ordini</h1><p>Carico</p><script>fetch("/mai")</script>',
+      '/mai': () => {},
+      '/dati': (request, response) => setTimeout(() => response.writeHead(200, { 'content-type': 'application/json' }).end('["Rossi","Verdi"]'), 5500),
+    });
+    const [plain, stress] = await Promise.all([s.run('/muta', '--widths', '360', '--name', 'foto'), s.run('/', '--stress')]);
+    if (!plain) return;
+    assert.equal(s.on(plain, 'dati-in-arrivo').length, 1);
+    assert.deepEqual([s.on(stress, 'stati-a-mano'), stress.errors.map(({ rule }) => rule)], [[], []]);
+    assert.deepEqual(stress.report.pages.map(({ page }) => page).filter((page) => /attesa|vuoto|errore/.test(page)), ['/ · attesa', '/ · vuoto', '/ · errore']);
+  });
+
+  test('a journey presses twice at a given time, stops half way down and looks at the keyboard in a window', async (t) => {
+    const sent = [];
+    const s = await site(t, {
+      '/': `<button id="a" onclick="fetch('/salva',{method:'POST'});this.textContent='Invio'">Salva</button><button id="b" onclick="this.disabled=true;fetch('/una',{method:'POST'})">Una</button>
+        <button id="m" onclick="male.style.display='block'">Male</button><button id="n" onclick="bene.showModal()">Bene</button>
+        <div id="male" role="dialog" aria-modal="true" aria-label="Male" style="display:none;position:fixed;inset:80px 20px auto;background:#fff;border:1px solid"><button>Chiudi</button></div><dialog id="bene" aria-label="Bene"><button>Chiudi</button></dialog><div style="height:3000px">Alta</div>`,
+      '/salva': (request, response) => (sent.push('salva'), response.writeHead(204).end()),
+      '/una': (request, response) => (sent.push('una'), response.writeHead(204).end()),
+    });
+    assert.throws(() => readSteps(s.steps([{ again: ['#a'] }])), /non valido/);
+    assert.throws(() => readSteps(s.steps([{ scroll: 2 }])), /non valido/);
+    const result = await s.run('/', '--widths', '360', '--journey', s.steps([{ again: ['#a', 150] }, { photo: 'due' }, { again: ['#b', 150] }, { photo: 'una' }, { scroll: 0.5 }, { photo: 'mezzo' }, { scroll: 0 }, { click: '#m' }, { photo: 'male' }, { goto: '/' }, { click: '#n' }, { photo: 'bene' }]));
+    if (!result) return;
+    assert.deepEqual(sent, ['salva', 'salva', 'una']);
+    assert.equal(s.on(result, 'doppio-invio', 'due').length, 1);
+    assert.equal(s.on(result, 'doppio-invio', 'una').length, 0);
+    const size = (name) => readFileSync(path.join(result.dir, result.report.pages.find(({ page }) => page === name).photo)).readUInt32BE(20);
+    assert.ok(size('due') > 3000 && size('mezzo') === 800, 'half way down the photo is the screen, not the whole page');
+    assert.equal(s.on(result, 'finestra-senza-tastiera', 'male').length, 1);
+    assert.equal(s.on(result, 'finestra-senza-tastiera', 'bene').length, 0);
+  });
+
+  test('--motion shows the entrance of a page in frames, and says when nothing moves', async (t) => {
+    const s = await site(t, { '/si': '<style>@keyframes e{from{transform:translateX(200px)}}h1{animation:e 600ms}</style><h1>Entra</h1>', '/no': '<h1>Ferma</h1>' });
+    const moving = await s.run('/si', '--motion', '--widths', '360');
+    if (!moving) return;
+    const { frames } = moving.report.pages[0];
+    assert.equal(frames.length, 4);
+    assert.ok(frames.every((file) => existsSync(path.join(moving.dir, file))) && summary(moving).text.includes(frames[0]));
+    assert.deepEqual([s.on(moving, 'movimento-ridotto'), s.on(moving, 'nessun-movimento')], [[], []]);
+    assert.equal(s.on(await s.run('/no', '--motion', '--widths', '360'), 'nessun-movimento').length, 1);
   });
 });

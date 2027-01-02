@@ -17,8 +17,8 @@ explanations are not evidence; if the caller sends them, ignore them.
    or path that is gone or harder to find.
 3. Give **all twenty laws** of `.claude/skills/interfaccia/references/ux.md` an outcome: F on the photos, M from the report, P by walking the page with
    `harness/run look --journey … --read-only`; what really has to be saved is proved by the photos of the author's journey. If they are missing, ask the caller for that journey and stop before the table: what nobody tried is not «rispettata», and there is no outcome for it. Then the words of
-   the user one by one, the answers in `docs/ux/studio/` if they exist, then «Gusto» in `DESIGN.md`. Phone and desktop are two different screens: judge both.
-   Where a command gives way to its opposite, press twice on the same spot at 150, 800 and 1300 ms with test data: the action must stay done.
+   the user one by one, the answers in `docs/ux/studio/` if they exist, then «Gusto» in `DESIGN.md` or `docs/ux/gusto.md`. Phone and desktop are two different screens: judge both.
+   Where a command gives way to its opposite, press twice on the same spot at 150, 800 and 1300 ms (`{"again":["text=…",800]}`) with test data: the action must stay done.
    If `docs/ux/campione.md` is approved, open its photos beside yours: same header, same table, same states, same tone? If `docs/ux/lezioni.md` exists, a lesson forgotten is a finding.
 4. Read `.harness-look/<name>/report.json` only now, for what a number says and you could not see.
 5. "Better than before" is a low bar: most redesigns pass it. Ask what a strong rival, given the same request, would do better.

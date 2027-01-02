@@ -17,7 +17,7 @@ Solo quando l'utente ha scelto «crealo tu», dopo `direzione.md`.
    con i loro stati, che cosa non fare, `## Gusto`, `## Modifiche`. Solo componenti che esistono: nascono con la prima
    schermata che li usa.
 3. **Prova**: `node harness/design-check.mjs`. Si correggono i valori, mai le soglie.
-4. **Pagina campione** statica con colori, testi, pulsanti, campi, una tabella e i quattro stati: `harness/run look`, poi apri le foto.
+4. **Pagina campione** statica con colori, testi, pulsanti, campi, una tabella e i quattro stati: `harness/run look`, poi apri le foto. Con un tema scuro anche `harness/run look --dark --name scuro`.
    È una prova, non una rotta del prodotto.
 5. `harness.config.json`: `status: "created"`, `source`, `tokens`. Poi `harness/run instructions`.
 

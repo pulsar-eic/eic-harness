@@ -41,7 +41,7 @@ niente intervista, niente proposta.
 
 1. **La fonte è del progetto.** `harness.config.json`, campo `designSystem`: `existing` e `created` si seguono,
    `undecided` si chiede con `avvia-progetto`, `none` vuol dire che non c'è interfaccia: se una pagina invece c'è, dillo, metti i token nel suo foglio di stile e proponi `avvia-progetto`. Leggi anche la
-   sezione «Gusto» di `DESIGN.md` e `docs/ux/regole.json`: sono correzioni che l'utente ha già fatto una volta.
+   sezione «Gusto» di `DESIGN.md` (o `docs/ux/gusto.md`, se il design system sta altrove) e `docs/ux/regole.json`: sono correzioni che l'utente ha già fatto una volta.
    Se non esistono, la fonte è quella scritta in `designSystem`: non crearli per un lavoro solo.
    Cerca prima un componente e un token esistenti; se mancano dillo, non farne una copia locale.
 2. **Guarda, non immaginare.** Prima di giudicare o cambiare una schermata avvia l'applicazione con dati di
@@ -53,9 +53,10 @@ niente intervista, niente proposta.
    ```
 
    Poi **apri le foto con Read**. I numeri dicono se è rotta, solo gli occhi dicono se è chiara.
-   `--login` e `--journey` ripetono passi scritti in un file: `goto`, `click`, `fill`, `select`, `press`, `wait`, `photo`, e `go` con
-   `back`, `reload`, `offline`, `online`. Una password è `env:NOME`, mai il valore.
+   `--login` e `--journey` ripetono passi scritti in un file: `goto`, `click`, `fill`, `select`, `press`, `wait`, `photo`, `go` con
+   `back`, `reload`, `offline`, `online`, `{"again":["text=Salva",150]}` (due pressioni nello stesso punto a 150 ms) e `{"scroll":0.5}` (la foto dopo è lo schermo a metà pagina). Una password è `env:NOME`, mai il valore.
    `--stress` cerca dove la pagina cede: ogni cambio di forma, dati difficili, attesa, vuoto ed errore.
+   Le foto sono con «riduci movimento»: un'animazione si guarda con `--motion`, in quattro fotogrammi. Se il progetto ha il tema scuro, una serie in più con `--dark --name scuro`.
    Chi esplora aggiunge `--read-only`: ferma le scritture (non quelle via WebSocket).
 3. **Dati realistici e scomodi**: nomi lunghi, un solo elemento, nessuno, trecento, un campo mancante.
    Mai dati veri. Mai cifre, recensioni o clienti inventati in una pagina che l'utente pubblicherà.
