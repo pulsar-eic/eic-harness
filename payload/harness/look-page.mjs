@@ -367,9 +367,14 @@ export function hardData() {
 export function openingTime() {
   return new Promise((resolve) => {
     let last = null;
-    const watcher = new PerformanceObserver((list) => { last = Math.round(list.getEntries().at(-1).startTime); });
+    const end = () => (watcher.disconnect(), resolve(last));
+    // A slow computer tells it late: wait for the first answer, then a moment for a larger one.
+    const never = setTimeout(end, 3000);
+    const watcher = new PerformanceObserver((list) => {
+      if (last === null) (clearTimeout(never), setTimeout(end, 100));
+      last = Math.round(list.getEntries().at(-1).startTime);
+    });
     watcher.observe({ type: 'largest-contentful-paint', buffered: true });
-    setTimeout(() => (watcher.disconnect(), resolve(last)), 100);
   });
 }
 
