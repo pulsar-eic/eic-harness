@@ -218,8 +218,10 @@ test('the agent never finds the hidden checks of the approved cases', (t) => {
 const started = async (root, id, env = {}) => {
   const child = spawn(process.execPath, [path.join(root, 'harness/propose.mjs'), 'try', id], { cwd: root, env: { ...process.env, HARNESS_CLAUDE_BIN: path.join(root, '.git/claude'), HARNESS_RUN_TICKET: '', ...env } });
   let err = '';
+  let out = '';
   child.stderr.on('data', (data) => (err += data));
-  const ended = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal, err })));
+  child.stdout.on('data', (data) => (out += data));
+  const ended = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal, err, out })));
   while (!existsSync(path.join(root, '.git/where'))) await new Promise((resolve) => setTimeout(resolve, 50));
   return { child, ended };
 };
@@ -308,8 +310,8 @@ test('when one arm cannot start the other one does not go on', async (t) => {
   writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) mkdir '${bin}/first' 2>/dev/null || { while [ ! -e '${root}/.git/where' ]; do sleep 0.1; done; echo rotto >&2; exit 1; } ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
   const id = add(root, proposal);
   const { ended } = await started(root, id, { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` });
-  const { code, err } = await ended;
-  assert.notEqual(code, 0);
+  const { code, err, out } = await ended;
+  assert.notEqual(code, 0, `out: ${out} err: ${err} bin: ${readdirSync(bin)}`);
   assert.match(err, /rotto/);
   await new Promise((resolve) => setTimeout(resolve, 4500));
   assert.ok(!existsSync(path.join(root, '.git/finished')), 'the other agent goes on alone');
