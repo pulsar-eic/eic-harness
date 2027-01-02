@@ -223,7 +223,10 @@ test('a ticket is verified by the same commits and types that call it done', (t)
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '# tests 3\n# pass 3\n# fail 0' }] } },
     { type: 'result', subtype: 'success', is_error: false, result: `CRITERION C1 OK | x\n${lines}PASS T1 ${git('rev-parse', 'HEAD')} | # pass 3` },
   ]);
-  assert.match(judged('').evidence.checks.at(-1).reason, /Criteri senza prova: STRADE/);
+  assert.match(judged('').evidence.checks.at(-1).reason, /Criteri senza prova: STRADE[\s\S]*«Non verificabile STRADE \(T1\): <motivo>»/);
+  write('docs/slices/demo/MAP.md', `${map}\n`);
+  assert.throws(() => judged(''), /non committato/, 'the sheet too');
+  write('docs/slices/demo/MAP.md', map);
   assert.equal(judged('CRITERION STRADE OK | nessuna strada in più\n').verdict, 'PASS');
   plan('TICKETS', tickets.replace('Tipo: web, dati', 'Tipo: web, dati\nIn attesa: D3, quale importo resta?'));
   assert.throws(() => agents('T1'), /T1 aspetta una risposta dell'utente: D3, quale importo resta\?/);

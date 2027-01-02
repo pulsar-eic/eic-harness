@@ -259,3 +259,15 @@ test('the coordinator does not resume a ticket that waits for an answer', (t) =>
   assert.match(r.stdout, /T1 aspetta una risposta: quale importo resta\?/);
   assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T1 ');
 });
+
+test('a delivered ticket that waits does not hold the ones that do not need it', (t) => {
+  const { cwd, run, git, write, env, base } = fixture(t);
+  write('example.test.mjs', "import {test} from 'node:test';test('T1',()=>{});");
+  git('add', 'example.test.mjs');
+  git('commit', '-qm', 'feat: ticket (demo T1)');
+  write(base + 'TICKETS.md', '## T1 — First\nIn attesa: quale importo resta?\n## T2 — Second\nBloccato da: nessuno');
+  git('commit', '-qam', 'docs: domanda');
+  env.MODE = 'fake';
+  run('--all');
+  assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T2 ');
+});

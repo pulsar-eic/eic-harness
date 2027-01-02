@@ -128,6 +128,12 @@ export const ticketTypes = (line) =>
     .map((item) => item.trim().split(/\s+/)[0].replace(/[.;:]$/, '').toLowerCase())
     .filter(Boolean);
 
+/** `In attesa: <question>`, also in a list or in bold. `In attesa: nessuna` asks nothing, like `Bloccato da: nessuno`. */
+function questionIn(block) {
+  const text = /^[-*\s]*In attesa\**:\**[ \t]*(\S.*)$/m.exec(block)?.[1].trim() ?? '';
+  return /^(?:nessun[oa]?|niente|no|nulla|[-–—])?\.?$/i.test(text) ? null : text;
+}
+
 // "## T3 — titolo", "## T3 - titolo" or "## T-3 — titolo", with optional "Tipo: web, dati" and
 // "Bloccato da: T1, T2" lines. `type` is the first of `types`.
 export function parseTickets(ticketsContent) {
@@ -143,7 +149,7 @@ export function parseTickets(ticketsContent) {
       type: types[0] ?? null,
       types,
       // A question to the user that came up during the work: it stops this ticket, not the slice.
-      waits: /^In attesa:[ \t]*(\S.*)$/m.exec(block)?.[1].trim() ?? null,
+      waits: questionIn(block),
       blockedBy: [...blockers.matchAll(/\bT-?(\d+[a-z]?)\b/g)].map((m) => `T${m[1]}`),
     });
   }

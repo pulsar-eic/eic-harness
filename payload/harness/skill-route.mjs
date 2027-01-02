@@ -26,10 +26,10 @@ const SENSITIVE_CHANGE =
 // Money and data about a person, by the names the code gives them: totalAmount, unit_price, IBAN.
 const MONEY_OR_PERSON = /(?<![a-z])(?:amount|price|refund|invoice|salary|salarie|importo|importi|prezzo|prezzi|fattur[ae]|rimbors[oi]|stipendio|stipendi|iban|tax_?id|codice_?fiscale|partita_?iva|birth_?(?:date|day)|date_?of_?birth|data_?(?:di_?)?nascita|ssn|passport)s?(?![a-z])/;
 const COMMENT = /^\s*(?:\/\/|\/?\*|#\s|--\s)/;
-const words = (line) => line.replace(/([a-z\d])(?=[A-Z])/g, '$1_').toLowerCase();
+const words = (line) => line.replace(/([a-z\d])(?=[A-Z])/g, '$1_').replace(/([A-Z])(?=[A-Z][a-z])/g, '$1_').toLowerCase();
 /** Changed lines of the code that decides: a page that shows a price does not, and neither does a comment. */
 const touchesMoneyOrPerson = (diff) =>
-  diff.split(/^(?=diff --git )/m).some((part) => !SCREEN.test(/^\+\+\+ b\/(.*)$/m.exec(part)?.[1] ?? /^--- a\/(.*)$/m.exec(part)?.[1] ?? '') &&
+  diff.split(/^(?=diff --git )/m).some((part) => !SCREEN.test(/^\+\+\+ "?b\/(.*?)"?$/m.exec(part)?.[1] ?? /^--- "?a\/(.*?)"?$/m.exec(part)?.[1] ?? '') &&
     part.split('\n').some((line) => /^[+-](?![+-]{2} )/.test(line) && !COMMENT.test(line.slice(1)) && MONEY_OR_PERSON.test(words(line.slice(1)))));
 
 export const isTest = (file) =>

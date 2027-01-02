@@ -2,7 +2,7 @@
 // Loop step 5a: the committed diff stays inside the plan. Every file changed since <base>
 // (default HEAD^) must be listed in a modifiable section of docs/slices/<slug>/FILES.md, where
 // <slug> comes from the "(slug T-n)" tag of the HEAD subject. When the implementation leaves
-// the plan, FILES.md changes in the same commit (AI-native SDLC playbook, plan mode play).
+// the plan, FILES.md changes too (AI-native SDLC playbook, plan mode play).
 // Exit 1 with the list of files outside the plan; a commit without a slice tag only warns.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -91,6 +91,9 @@ export function missingCause(subject, body, types) {
   return /^fix[(:!]/.test(subject) && asksCause(types) && !causeOf(body);
 }
 
+/** Where a red test may be: also the languages that keep it in the source file or under names of their own. */
+export const holdsRed = (file) => isTest(file) || /\.rs$|\.cy\.[cm]?[jt]sx?$|\.feature$|(?:^|\/)[^/]*\.?Tests?\/.*\.(?:cs|fs|vb)$/.test(file);
+
 /** `Senza rosso T2: <reason>` in EXIT.md: no test can show this defect, and why. */
 export const noRed = (exit, ticket) => new RegExp(`^[-*\\s]*Senza rosso ${ticket.replace(/^T-?/, 'T-?')}:[ \\t]*\\S.{9,}$`, 'm').test(exit);
 
@@ -123,7 +126,7 @@ function main(argv) {
   const body = git(root, ['log', '-1', '--format=%b', 'HEAD']);
   if (missingRisk(subject, body)) {
     console.log(`plan-drift: ${ticket.key} has no "Rischio:" line in the commit body.`);
-    console.log(`Say what the change could break and the riskiest step in a new commit: git commit --allow-empty -m "${subject.replace(/["`$\\]/g, '')}" -m "Rischio: …". Then harness/run risk ${base === 'HEAD^' ? '<commit before the ticket>' : base}.`);
+    console.log(`Say what the change could break and the riskiest step in a new commit: git commit --allow-empty -m "${subject.replace(/["`$\\]/g, '')}" -m "Rischio: …", with the other lines the old body had (Causa, Già fissati da). Then harness/run risk ${base === 'HEAD^' ? '<commit before the ticket>' : base}.`);
     status = 1;
   }
   const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
@@ -171,9 +174,9 @@ function main(argv) {
   const exitMd = path.join(root, 'docs/slices', slug, 'EXIT.md');
   if (/^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && /\bdifetto\b/i.test(typesIn(tickets, id)) && !noRed(existsSync(exitMd) ? readFileSync(exitMd, 'utf8') : '', id)) {
     const before = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${slug} `, 'HEAD^']).split('\n').filter((line) => /^test[(:!]/.test(line.slice(41)) && ticketOf(line.slice(41))?.key === ticket.key);
-    if (!before.some((line) => git(root, ['show', '--name-only', '--diff-filter=d', '-z', '--format=', line.slice(0, 40)]).split('\0').some((file) => file && isTest(file)))) {
+    if (!before.some((line) => git(root, ['show', '--name-only', '--diff-filter=d', '-z', '--format=', line.slice(0, 40)]).split('\0').some((file) => file && holdsRed(file)))) {
       console.log(`plan-drift: ${id} è un difetto e nessun commit test(...) prima della correzione lo riproduce.`);
-      console.log(`Togli la correzione (git revert), committa il test e guardalo fallire, poi rimettila. Se un test non è possibile, in EXIT.md: «Senza rosso ${id}: <motivo>».`);
+      console.log(`Togli la correzione (git revert), committa il test e guardalo fallire, poi rimettila in un commit nuovo «fix: … (${slug} ${id})» con la riga «Rischio:» (non un revert del revert: non ha il tag). Se un test non è possibile, in EXIT.md: «Senza rosso ${id}: <motivo>».`);
       status = 1;
     }
   }

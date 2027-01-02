@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -54,4 +55,20 @@ test('a missing sheet says what to write; validate looks only at the sheets that
   assert.deepEqual(openSheets(root, { 'MAP.md': '# MAP', 'EXIT.md': EXIT }, tickets), []);
   assert.deepEqual(openSheets(root, { 'MAP.md': map(), 'EXIT.md': EXIT }, tickets), []);
   assert.match(openSheets(root, { 'MAP.md': map({ ...LINES, 'Chi non deve': '' }), 'EXIT.md': EXIT }, tickets).join(), /^T2: /);
+});
+
+test('the sheet is read as people write it, and a file that Git knew is not an invention', (t) => {
+  const root = project(t);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: root });
+  git('init', '-q');
+  writeFileSync(path.join(root, 'src/vecchio.ts'), '1');
+  git('add', '-A');
+  git('commit', '-qm', 'uno');
+  rmSync(path.join(root, 'src/vecchio.ts'));
+  const ways = (text) => sheetProblems(root, map({ ...LINES, 'Letture e scritture': text }), EXIT, 'T2');
+  for (const text of ['`src/a.ts:1`, funzione `listOrders`, tabella `orders`, colonna `orders.total`', '\n- pagina `src/a.ts:40`\n- ricerca `src/a.ts:112`', '`src/b.ts` (file nuovo)', '`src/b.ts`, nuovo', 'nuovo: `src/b.ts`', '`src/*.ts`', '`src/vecchio.ts:3`, che sparisce', '`server.py` (nuovo)'])
+    assert.deepEqual(ways(text), [], text);
+  assert.match(ways('`src/a.ts`, `src/mai.ts`').join(), /src\/mai\.ts non esiste/);
+  assert.deepEqual(sheetProblems(root, map(), EXIT.replaceAll('- T2', '- T-2'), 'T2'), []);
+  assert.match(sheetProblems(root, map(), '- la somma torna', 'T2').join(), /EXIT\.md non ha criteri con un id per T2 \(T2\.1, T2\.2…\): aggiungili/);
 });

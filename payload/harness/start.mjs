@@ -20,7 +20,9 @@ function inspect(cwd, arg) {
   const resume = state.tickets.find(
     (t) => t.id === unfinished && allowed(t) && (!done.has(t.id) || last.due || last.phase === 'REVIEWING'),
   );
-  const target = resume ?? (state.pending.length ? waiting : nextTicket(state.tickets, done));
+  // A delivered ticket that waits for the user holds only the ones that need it.
+  const stuck = state.pending.filter((id) => !state.tickets.find((t) => t.id === id)?.waits);
+  const target = resume ?? (stuck.length ? waiting : nextTicket(state.tickets, done));
   const ticket = target?.id;
   const phase = done.has(ticket)
     ? 'REVIEWING'

@@ -280,3 +280,11 @@ test('every gap counts, also of a criterion without an id; one taken out of the 
 test('a criterion of a path with a long name can be answered', () => {
   assert.equal(judge('CRITERION ordini-ricorrenti-dei-clienti-abbonati-web/P1 OK | arriva').verdict, 'PASS');
 });
+
+test('the two lines of the runner can be declared not provable too, for one ticket or for all', () => {
+  const gaps = (text, ticket = 'T1') => [...ticketCriteria(text, ticket).gaps.keys()];
+  assert.deepEqual(gaps('Non verificabile STRADE: il servizio esterno non si vede da qui'), ['STRADE']);
+  assert.deepEqual(gaps('Non verificabile STRADE, PROVA (T1): il servizio esterno non si vede da qui'), ['STRADE', 'PROVA']);
+  assert.deepEqual(gaps('Non verificabile STRADE (T2): il servizio esterno non si vede da qui'), []);
+  assert.deepEqual(ticketCriteria('Non verificabile STRADE (T2): il servizio esterno non si vede', 'T1').unread, []);
+});

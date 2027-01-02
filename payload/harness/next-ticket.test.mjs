@@ -201,3 +201,9 @@ test('a ticket that waits for an answer stops alone, with the ones that need it'
   assert.equal(nextTicket(tickets, new Set()).id, 'T3');
   assert.equal(nextTicket(tickets, new Set(['T3'])), null);
 });
+
+test('«In attesa» is read in a list and in bold, and «nessuna» is not a question', () => {
+  const waits = (line) => parseTickets(`## T1 — uno\n${line}\n`)[0].waits;
+  for (const line of ['- In attesa: quale importo?', '**In attesa:** quale importo?', '- **In attesa**: quale importo?']) assert.equal(waits(line), 'quale importo?', line);
+  for (const line of ['In attesa: nessuna', 'In attesa: nessuno.', 'In attesa: no', 'In attesa: -', 'In attesa:']) assert.equal(waits(line), null, line);
+});

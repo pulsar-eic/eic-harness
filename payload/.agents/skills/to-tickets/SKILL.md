@@ -92,7 +92,8 @@ Liste lunghe: <limite o pagine; nessuna query per ogni riga> → T2.5
 Find reads and writes with the graph and a search for the name of the table or field, not from memory: page, list, search, export, file, job,
 message. For the fourth line prefer a rule the database keeps (unique constraint, condition in the update, transaction) to a check before
 writing, and say what a repeated request answers. An external call has three outcomes: done, refused, not known.
-`harness/run validate` checks the form; the verifier looks for the ways you did not list.
+`harness/run validate` checks the form; the verifier looks for the ways you did not list (line STRADE). When it cannot, with the user's yes:
+`Non verificabile STRADE (T2): <motivo>` in `EXIT.md`.
 
 ## 5. One summary, one yes
 

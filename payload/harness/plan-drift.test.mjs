@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { missingCause, missingRisk, outsidePlan, plannedPaths, redTestsTouched } from './plan-drift.mjs';
+import { holdsRed, missingCause, missingRisk, outsidePlan, plannedPaths, redTestsTouched } from './plan-drift.mjs';
 
 test('a code commit of a ticket needs a "Rischio:" line; docs and tests do not', () => {
   assert.equal(missingRisk('feat(api): x (s T1)', 'corpo\n'), true);
@@ -205,6 +205,7 @@ test('a difetto needs its red test before the correction, or the reason there is
   commit('fix: x (demo T1)', { 'a.mjs': '1' });
   assert.equal(drift().status, 1);
   assert.match(drift().stdout, /T1 è un difetto e nessun commit test\(\.\.\.\) prima della correzione[\s\S]*Senza rosso T1: <motivo>/);
+  assert.match(drift().stdout, /commit nuovo[\s\S]*fix: …[\s\S]*\(demo T1\)[\s\S]*Rischio:/, 'a revert of the revert has no tag');
   commit('test: dopo (demo T1)', { 'test/a.test.mjs': '1' });
   commit('fix: y (demo T2)', { 'a.mjs': '2' });
   assert.equal(drift().status, 1, 'the test of another ticket');
@@ -226,4 +227,9 @@ test('a difetto needs its red test before the correction, or the reason there is
   commit('feat: nota (demo T3)', {});
   assert.equal(drift('HEAD~2').status, 0, drift('HEAD~2').stdout);
   assert.ok(base);
+});
+
+test('the red test of a difetto is known in the languages that keep it elsewhere', () => {
+  for (const file of ['src/lib.rs', 'cypress/login.cy.ts', 'features/x.feature', 'Foo.Tests/Bar.cs', 'test/a.test.mjs']) assert.ok(holdsRed(file), file);
+  for (const file of ['src/a.ts', 'docs/test.md', 'Foo/Bar.cs']) assert.ok(!holdsRed(file), file);
 });
