@@ -155,7 +155,8 @@ export function verdictShare(receipts, sinceMs) {
   const stopped = recent.filter(({ verdict }) => verdict === 'NOT CHECKED');
   const reasons = new Map();
   for (const { evidence } of stopped) {
-    const reason = evidence?.checks?.find(({ verdict }) => verdict === 'NOT CHECKED')?.reason?.split(':')[0] ?? 'senza motivo';
+    const checks = Array.isArray(evidence?.checks) ? evidence.checks : [];
+    const reason = String(checks.find((check) => check?.verdict === 'NOT CHECKED')?.reason ?? 'senza motivo').split(':')[0];
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
   return { total: recent.length, notChecked: stopped.length, reasons: [...reasons].sort((a, b) => b[1] - a[1]) };

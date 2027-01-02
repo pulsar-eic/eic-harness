@@ -203,6 +203,11 @@ test('what a run cost and how long it took come with its outcome; a slow one is 
     assert.deepEqual([ok, broken, timedOut], [false, true, true]);
     assert.match(failures[0], /ETIMEDOUT/);
   });
+  // It finished and never left: what it cost is known.
+  withFakeClaude(`echo '{"type":"result","result":"fatto","total_cost_usd":1.5}'; exec sleep 5`, (claude, cwd) => {
+    const { timedOut, cost, answer } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 1500 });
+    assert.deepEqual([timedOut, cost, answer], [true, 1.5, 'fatto']);
+  });
 });
 
 test('a run stopped by the limit of turns says so', () => {

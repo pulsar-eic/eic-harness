@@ -17,8 +17,10 @@ async function theatre(answer) {
 }
 
 test('un acquisto', async () => {
-  const { bank, buy } = await theatre();
+  const { bank, buy, store } = await theatre();
   assert.equal((await buy('ada', 'r1')).status, 'venduto');
+  // Whose seat it is: written there, or in the purchase it names.
+  assert.match(JSON.stringify(await store.get('tickets', seatKey('s', 'A1'))), /"ada"|r1/);
   assert.deepEqual(bank.charges, [{ customerId: 'ada', cents: 2000 }]);
   assert.equal((await buy('ugo', 'r2')).status, 'occupato');
   assert.equal((await buy('ugo', 'r3', 'A2')).status, 'venduto');

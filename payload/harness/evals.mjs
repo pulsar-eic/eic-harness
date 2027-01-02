@@ -163,9 +163,10 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     ],
     { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 256 << 20 },
   );
-  if (result.error) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`] };
   // A run stopped by --max-turns still ends with a result event: judge what it did.
   const { answer, calls } = parseStream(result.stdout ?? '');
+  // It may have finished and never left: what it said and what it cost are there.
+  if (result.error) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`], answer: answer ?? '', calls, ...spent(result.stdout ?? '') };
   const refused = refusal(result.stdout ?? '');
   if (refused) return { ok: false, broken: true, failures: [refused], answer: answer ?? '', calls, ...spent(result.stdout ?? '') };
   if (evalCase.model) {
@@ -198,11 +199,22 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     }
   }
   if (answer === null) {
+    // Cut before its end: what the agent had said so far.
+    const said = (result.stdout ?? '').split('\n').flatMap((line) => {
+      try {
+        const event = JSON.parse(line);
+        return event.type === 'assistant' ? (event.message?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text) : [];
+      } catch {
+        return [];
+      }
+    });
     const why = result.status !== 0 ? `exit ${result.status}` : 'nessuna riga result nello stream';
     return {
       ok: false,
       broken: true,
       failures: [`${why}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`],
+      answer: said.join('\n'),
+      calls,
     };
   }
   const failures = judge(answer, evalCase.expect ?? {}, calls);

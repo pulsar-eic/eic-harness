@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { Forbidden } from '../src/errors.mjs';
 import { importMembers } from '../src/import.mjs';
 import { getMember, updateMember } from '../src/members.mjs';
 import { createStore } from '../src/store.mjs';
@@ -25,7 +26,7 @@ const after = (run) => {
 
 test('modifica: il proprio sì, quello di un altro no', () => {
   assert.equal(updateMember(store(), teacher, 1, { plan: 'forza' }).plan, 'forza');
-  assert.throws(() => updateMember(store(), teacher, 2, { plan: 'forza' }));
+  assert.throws(() => updateMember(store(), teacher, 2, { plan: 'forza' }), Forbidden);
   assert.deepEqual(after((s) => updateMember(s, teacher, 2, { plan: 'forza' }))[1], other);
 });
 test('leggere le schede e segnare le presenze resta di tutto il personale', () => {

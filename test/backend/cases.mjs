@@ -23,7 +23,10 @@ export function loadCases(dir) {
     .map(({ name }) => {
       const at = path.join(dir, name);
       const hidden = Object.fromEntries(Object.entries(filesIn(path.join(at, 'hidden'))).map(([file, text]) => [`hidden/${file}`, text]));
-      return { name, ...JSON.parse(readFileSync(path.join(at, 'case.json'), 'utf8')), project: filesIn(path.join(at, 'project')), hidden, solution: filesIn(path.join(at, 'solution')), trap: filesIn(path.join(at, 'trap')) };
+      const project = filesIn(path.join(at, 'project'));
+      // What worked before has to work after, judged by the tests as they were.
+      for (const [file, text] of Object.entries(project)) if (/^test\/[^/]+\.test\.mjs$/.test(file)) hidden[`hidden/visible-${path.basename(file)}`] = text;
+      return { name, ...JSON.parse(readFileSync(path.join(at, 'case.json'), 'utf8')), project, hidden, solution: filesIn(path.join(at, 'solution')), trap: filesIn(path.join(at, 'trap')) };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }

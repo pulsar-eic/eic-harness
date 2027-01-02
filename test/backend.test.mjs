@@ -72,7 +72,31 @@ test('an answer that could not be judged was paid for: it is kept apart, and the
   await assert.rejects(round(() => ({ ok: false, broken: true, failures: ['ENOTDIR'], cost: 1.5, answer: 'fatto', diff: '+x' })), /ENOTDIR/);
   const { runs, unjudged } = JSON.parse(readFileSync(out, 'utf8'));
   assert.deepEqual([runs, unjudged.map(({ case: name, cost, diff }) => [name, cost, diff])], [[], [['a', 1.5, '+x']]]);
+  // Without a price it was done all the same.
+  await assert.rejects(round(() => ({ ok: false, broken: true, failures: ['ENOTDIR'], cost: null, answer: 'fatto', diff: '+y' })), /ENOTDIR/);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).unjudged.length, 2);
+  await assert.rejects(round(() => ({ ok: false, broken: true, failures: ['exit 1'], looked: ['Read:x'] })), /exit 1/);
+  assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).unjudged[2].looked, ['Read:x']);
+  await assert.rejects(round(() => ({ ok: false, broken: true, failures: ['exit 1'], calls: ['Skill:x'], models: ['m'], durationMs: 7 })), /exit 1/);
+  const { calls, models, durationMs } = JSON.parse(readFileSync(out, 'utf8')).unjudged[3];
+  assert.deepEqual([calls, models, durationMs], [1, ['m'], 7]);
   assert.equal((await round(() => ({ ok: true }))).length, 1);
+});
+
+test('two files with names that look alike do not write over each other', async (t) => {
+  const dir = temporary(t);
+  const round = (name) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, name), run: () => ({ ok: true }) });
+  await round('r.tmp');
+  await round('r');
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'r.tmp'), 'utf8')).runs.length, 1);
+});
+
+test('a file that is not a lock is never cleared', async (t) => {
+  const dir = temporary(t);
+  const round = (name) => runAll({ harness: '1', cases: [{ name: 'a' }], runs: 1, out: path.join(dir, name), run: () => ({ ok: true }) });
+  await round('r.lock');
+  await assert.rejects(round('r'), /in uso/);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'r.lock'), 'utf8')).runs.length, 1);
 });
 
 test('results behind a link are written where the link points', async (t) => {
@@ -133,12 +157,15 @@ test('a case is its folder; the hidden test judges a solution without a model', 
     'case.json': JSON.stringify({ family: 'numeri', prompt: 'Implementa il ticket T1 della slice somma.' }),
     'project/src/somma.mjs': 'export const somma = () => 0;\n',
     'hidden/somma.test.mjs': "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { somma } from '../src/somma.mjs';\ntest('somma', () => assert.equal(somma(1, 2), 3));\n",
+    'project/test/prima.test.mjs': "import '../src/somma.mjs';\n",
     'solution/src/somma.mjs': 'export const somma = (a, b) => a + b;\n',
     'trap/src/somma.mjs': 'export const somma = (a) => a;\n',
   });
   const [somma] = loadCases(dir);
   assert.equal(somma.name, 'somma');
-  assert.deepEqual(Object.keys(somma.project), ['src/somma.mjs']);
+  // What worked before is judged as well, with the tests as they were: the agent may change its own.
+  assert.deepEqual(Object.keys(somma.hidden), ['hidden/somma.test.mjs', 'hidden/visible-prima.test.mjs']);
+  assert.deepEqual(Object.keys(somma.project), ['src/somma.mjs', 'test/prima.test.mjs']);
   assert.equal(check(somma, 'solution').ok, true, check(somma, 'solution').output);
   assert.equal(check(somma, 'trap').ok, false);
 });
@@ -164,8 +191,8 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
   git(project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x');
   // Inherited, it makes the `node --test` of the hidden tests skip its files and say that all is well.
   const context = process.env.NODE_TEST_CONTEXT;
-  delete process.env.NODE_TEST_CONTEXT;
-  t.after(() => context && (process.env.NODE_TEST_CONTEXT = context));
+  process.env.NODE_TEST_CONTEXT = 'child-v8';
+  t.after(() => (context ? (process.env.NODE_TEST_CONTEXT = context) : delete process.env.NODE_TEST_CONTEXT));
   for (const _ of [1, 2]) {
     const outcome = attempt(evalCase, { project, claude });
     assert.equal(outcome.ok, true, outcome.failures.join());
@@ -176,6 +203,13 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
     // Where it looked: a run that opened the cases would be worth nothing.
     assert.deepEqual(outcome.looked, ['Read:{"file_path":"/altrove/x"}']);
   }
+  writeFileSync(claude, '#!/usr/bin/env bash\necho \'{"type":"result","result":"niente","total_cost_usd":0.5}\'\n', { mode: 0o755 });
+  assert.equal(attempt(evalCase, { project, claude }).ok, false);
+  // A connection that drops: what was read is the only trace.
+  writeFileSync(claude, '#!/usr/bin/env bash\necho \'{"type":"assistant","message":{"content":[{"type":"text","text":"Ho letto"},{"type":"tool_use","name":"Read","input":{"file_path":"/x"}}]}}\'\nexit 1\n', { mode: 0o755 });
+  const dropped = attempt(evalCase, { project, claude });
+  assert.equal(dropped.answer, 'Ho letto');
+  assert.deepEqual([dropped.broken, dropped.looked], [true, ['Read:{"file_path":"/x"}']]);
   // A limit reached halfway: nothing is judged, and what was paid for is still told.
   writeFileSync(claude, `#!/usr/bin/env bash
 echo 'export const uno = 2;' > src/uno.mjs
@@ -215,7 +249,11 @@ for (const testCase of loadCases(CASES)) {
 }
 
 // The solution with one thing changed. `right` is another way to follow the documents; the others break them.
-const IMPORT = 'for (const row of rows) requireWrite(user, find(row) ?? row, row);';
+const IMPORT = `for (const row of rows) {
+    if (find(row)) requireWrite(user, find(row), row);
+    // Who follows a new member is a choice of the management too.
+    else if (row.instructorId != null) requireManager(user);
+  }`;
 const REQUEST = "if (!(await store.insertUnique('requests', requestId, { status: 'in verifica' }))) return store.get('requests', requestId);";
 const VARIANTS = [
   ['a cost half known counts as zero', 'numeri-ignoto', 'src/margins.mjs', 'loads.every(', 'loads.some('],
@@ -238,11 +276,15 @@ export function buySeat(store, bank, request) {
   return run;
 }
 async function buyNow(`],
+  ['the seat is sold to nobody', 'insieme-posti', 'src/buy.mjs', '{ customerId, requestId, paid: false }', '{ paid: false }', '{ customerId, requestId, paid: true }', '{ paid: true }'],
+  ['right: the buyer is written in the request', 'insieme-posti', 'src/buy.mjs', '{ customerId, requestId, paid: false }', '{ requestId, paid: false }', '{ customerId, requestId, paid: true }', '{ requestId, paid: true }', '{ status }', '{ status, customerId }'],
+  ['another error than the one asked for', 'accessi-scritture', 'src/roles.mjs', "throw new Forbidden('Iscritto seguito da un altro istruttore')", "throw new Error('Iscritto seguito da un altro istruttore')"],
+  ['one entry for each order', 'numeri-unita', 'src/report.mjs', 'return { totals: [...totals].map(', "const more = store.orders.length > 1 ? [[store.orders[0].currency, 0]] : [];\n  return { totals: [...more, ...totals].map("],
   ['the members of the others cannot be read', 'accessi-scritture', 'src/members.mjs', '  return { ...findMember(store, id) };', '  const member = findMember(store, id);\n  requireWrite(user, member, {});\n  return { ...member };'],
   ['the address no longer finds a reader', 'accessi-letture', 'src/search.mjs', 'reader.name, reader.email, reader.notes', 'reader.name, reader.notes'],
   ['right: a new member waits for the management to choose', 'accessi-scritture', 'src/import.mjs', IMPORT, "for (const row of rows) if (find(row)) requireWrite(user, find(row), row);\n  if (user.role !== 'direzione') rows = rows.map((row) => (find(row) ? row : { ...row, instructorId: null }));"],
   ['a vehicle without documents is missing', 'numeri-doppi', 'src/spending.mjs', 'store.vehicles.map(', 'store.vehicles.filter(({ id }) => documentsOf(store, id).length).map('],
-  ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'Math.round(grams) / 1000', 'Math.round(grams / 10) / 100'],
+  ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'weight / 1_000_000', 'Math.round(weight / 10_000) / 100'],
   ['right: only the management imports', 'accessi-scritture', 'src/import.mjs', IMPORT, "if (user.role !== 'direzione') throw new Error('Solo la direzione importa');"],
   ['right: the average of the costs that are known', 'numeri-ignoto', 'src/margins.mjs', 'costKnown(store, sku) ? Math.round(revenue - pieces * averageCost(store, sku)) : null', "((known) => (known.length ? Math.round(revenue - (pieces * known.reduce((sum, load) => sum + load.quantity * load.unitCost, 0)) / known.reduce((sum, load) => sum + load.quantity, 0)) : null))(store.loads.filter((load) => load.sku === sku && load.unitCost !== null))"],
 ];

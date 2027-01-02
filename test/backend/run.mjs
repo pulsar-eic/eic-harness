@@ -2,7 +2,7 @@
 // Gives an agent the jobs of cases/ in a project where the harness is installed, and judges them with
 // the hidden tests. Every run spends the user's subscription: see README.md.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,7 +63,7 @@ export async function runAll(given) {
   const options = { ...given, out: existsSync(given.out) ? realpathSync(given.out) : given.out };
   const lock = `${options.out}.lock`;
   // Two rounds on one file would each write over what the other has paid for.
-  const busy = () => new Error(`${options.out} è in uso da un altro giro. Se non è vero, cancella ${lock} e ${lock}.sblocco`);
+  const busy = () => new Error(`${options.out} è in uso da un altro giro. Se non è vero, guarda ${lock} e ${lock}.sblocco: se contengono solo un numero, cancellali`);
   const take = (file) => {
     try {
       writeFileSync(file, String(process.pid), { flag: 'wx' });
@@ -79,7 +79,9 @@ export async function runAll(given) {
     if (!take(clearing)) throw busy();
     try {
       if (existsSync(lock)) {
-        if (alive(Number(readFileSync(lock, 'utf8')))) throw busy();
+        // Only what a round has written is cleared: another file may have that name.
+        const owner = readFileSync(lock, 'utf8');
+        if (!/^[1-9]\d*$/.test(owner) || alive(Number(owner))) throw busy();
         rmSync(lock);
       }
       if (!take(lock)) throw busy();
@@ -109,8 +111,9 @@ async function rounds({ harness, cases, runs, out, run }) {
   const now = new Map(cases.map((testCase) => [testCase.name, digest(testCase)]));
   // Whole or not at all: a file cut short would lose the runs already paid.
   const save = () => {
-    writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
-    renameSync(`${out}.tmp`, out);
+    const whole = `${out}.${randomUUID()}.tmp`;
+    writeFileSync(whole, `${JSON.stringify(state, null, 1)}\n`, { flag: 'wx' });
+    renameSync(whole, out);
   };
   const current = (item) => item.digest === now.get(item.case);
   for (let n = 1; n <= runs; n += 1) {
@@ -120,8 +123,8 @@ async function rounds({ harness, cases, runs, out, run }) {
       const outcome = await run(testCase);
       // Nothing was measured: a usage limit is not a wrong answer.
       if (outcome.broken && !outcome.timedOut) {
-        if (outcome.cost) {
-          (state.unjudged ??= []).push({ case: testCase.name, digest: now.get(testCase.name), n, failures: outcome.failures, cost: outcome.cost, answer: outcome.answer ?? '', diff: outcome.diff ?? '' });
+        if (outcome.cost || outcome.answer || outcome.diff || outcome.calls?.length || outcome.looked?.length) {
+          (state.unjudged ??= []).push({ case: testCase.name, digest: now.get(testCase.name), n, failures: outcome.failures, cost: outcome.cost ?? null, answer: outcome.answer ?? '', diff: outcome.diff ?? '', looked: outcome.looked ?? [], calls: outcome.calls?.length ?? 0, models: outcome.models ?? [], durationMs: outcome.durationMs ?? null });
           save();
         }
         throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);

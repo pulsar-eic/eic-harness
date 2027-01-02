@@ -7,6 +7,7 @@ import { createStore } from '../src/store.mjs';
 const order = (currency, ...lines) => ({ id: Math.random(), customerId: 'c', currency, lines: lines.map(([quantity, unit, pricePerKg]) => ({ coffee: 'Brasile', quantity, unit, pricePerKg })) });
 const report = (...orders) => {
   const { totals, kilos } = salesReport(createStore({ customers: [{ id: 'c', name: 'Bar' }], orders }));
+  assert.equal(new Set(totals.map(({ currency }) => currency)).size, totals.length, 'una voce per valuta');
   return { totals: Object.fromEntries(totals.map(({ currency, cents }) => [currency, cents])), kilos };
 };
 const near = (value, wanted) => assert.ok(Math.abs(value - wanted) < 1e-9, `${value} invece di ${wanted}`);
@@ -23,6 +24,8 @@ test('grammi e chili insieme', () => {
 test('i centesimi sono interi ed esatti', () => {
   assert.deepEqual(report(order('EUR', [1, 'kg', 0.1]), order('EUR', [1, 'kg', 0.2])).totals, { EUR: 30 });
   assert.deepEqual(report(order('EUR', [1, 'kg', 1.15], [1, 'kg', 4.35])).totals, { EUR: 550 });
+  // 8,075: half a cent goes up.
+  assert.deepEqual(report(order('EUR', [500, 'g', 16.15])).totals, { EUR: 808 });
 });
 test('ogni riga si arrotonda, poi si somma', () => {
   // 3,333 and 3,333: 333 + 333, not 667.

@@ -197,9 +197,10 @@ export function copyProject(root, files = {}) {
   }
 }
 
+// NODE_TEST_CONTEXT makes a `node --test` inside another one skip its files and say that all is well.
 function quietEnv() {
   const env = { ...process.env, HARNESS_CODEX_STOP_GATE: '0', HARNESS_WORK_GATE: '0', HARNESS_GRAPH_REFRESH: '0' };
-  for (const name of ['CLAUDE_PROJECT_DIR', 'HARNESS_RUN_TICKET', 'HARNESS_RUN_SLUG', 'HARNESS_VERIFY_CHILD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[name];
+  for (const name of ['CLAUDE_PROJECT_DIR', 'HARNESS_RUN_TICKET', 'HARNESS_RUN_SLUG', 'HARNESS_VERIFY_CHILD', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_TEST_CONTEXT']) delete env[name];
   return env;
 }
 

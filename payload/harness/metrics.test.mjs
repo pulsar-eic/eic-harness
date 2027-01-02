@@ -287,6 +287,9 @@ test('verdicts without a result are grouped by the rule that stopped them', () =
     receipt('s T3', 'c', 'PASS'),
   ].join('\n'));
   assert.deepEqual(verdictShare(receipts, 0), { total: 4, notChecked: 3, reasons: [['Prova fallita', 2], ['senza motivo', 1]] });
+  // A receipt written badly is one without a reason, not the end of the report.
+  const odd = [[null], 'x', [{ verdict: 'NOT CHECKED', reason: 3 }]].map((checks) => ({ ts: '2026-10-05T00:00:00Z', verdict: 'NOT CHECKED', evidence: { checks } }));
+  assert.deepEqual(verdictShare(odd, 0).reasons, [['senza motivo', 2], ['3', 1]]);
   assert.deepEqual(verdictShare(receipts, Date.parse('2026-10-06T00:00:00Z')), { total: 0, notChecked: 0, reasons: [] });
 });
 
