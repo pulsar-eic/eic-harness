@@ -134,7 +134,7 @@ Guardie, permessi, verifier e test non possono essere modificati in questo modo.
 | Plugin Claude | `codex@openai-codex`, `caveman@caveman` |
 | Agenti | 22, con il modello assegnato a ciascuno |
 | Skill | 8 dell'harness, senza legami con uno stack, e 11 di terzi, scaricate dagli autori al commit fissato |
-| Comandi | `harness/run`: locate (da dove partire quando la richiesta non nomina file o funzioni), look (foto e misure di una schermata), stack, instructions, propose, doctor, status, next, start, risk, verify, review, metrics e altri |
+| Comandi | `harness/run`: locate (da dove partire quando la richiesta non nomina file o funzioni), look (foto e misure di una schermata), web (che cosa il browser sa già fare, in inglese), stack, instructions, propose, doctor, status, next, start, risk, verify, review, metrics e altri |
 
 Il funzionamento quotidiano è in `HARNESS.md`, che trovi nel progetto dopo l'installazione.
 

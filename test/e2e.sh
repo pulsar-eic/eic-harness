@@ -50,6 +50,9 @@ echo "guardia attiva"
 # The photos: the engine is there without a package.json, and the command measures a real page.
 printf '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>a</title><main><h1>Prova</h1><p style="color:#fff;background:#fff">nascosto</p></main></html>' >"$work/pagina.html"
 [[ -e harness/.tools/look/playwright-core/index.mjs && -e harness/.tools/look/axe-core/axe.min.js ]]
+harness/run web search "sortable table" | grep -q '^sortable-table — '
+harness/run web retrieve accessibility | grep -q 'Saved .harness-look/web-guides/accessibility.md'
+if harness/run web search "tabella ordinabile" 2>/dev/null; then exit 1; fi
 if harness/run look "$work/pagina.html" >"$work/look.log" 2>&1; then exit 1; fi
 grep -q 'testo dello stesso colore dello sfondo' "$work/look.log" || { cat "$work/look.log"; exit 1; }
 [[ -e .harness-look/ultimo/pagina-360.png && ! -e package.json && -z "$(git status --porcelain .harness-look)" ]]

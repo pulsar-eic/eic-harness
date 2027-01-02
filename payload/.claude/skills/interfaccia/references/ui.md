@@ -65,7 +65,7 @@ Senza ticket valgono i punti 2, 3, 4 e 6, con foto senza `--ticket`; i punti 1 e
 I giri si fanno prima del commit, poi una sola serie di foto sul codice committato.
 
 1. Test del comportamento prima, come per ogni ticket (`implementa`).
-2. Componenti e token del progetto, e la materia al livello scelto (`materia.md`); libreria nuova solo dopo aver guardato quelle installate, e con il sì.
+2. Componenti e token del progetto, e la materia al livello scelto (`materia.md`). Se manca un componente con un comportamento suo, prima ciò che il browser fa già: `piattaforma.md`. Libreria nuova solo dopo aver guardato quelle installate, e con il sì.
 3. Ogni zona con dati ha quattro stati: arrivo, vuoto, errore, pieno. Vedi `stati-e-movimento.md`.
 4. `harness/run look <pagina> --stress`: la pagina regge alle larghezze di mezzo, con dati difficili, in attesa, vuota e in errore. Correggi prima del commit.
    Un componente nuovo che andrà su più pagine: una pagina di prova fuori dal prodotto con il componente vero, tutti i suoi stati e i dati scomodi uno sotto l'altro; si guarda e si cancella.

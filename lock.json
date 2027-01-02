@@ -221,5 +221,11 @@
       "version": "4.14.1",
       "sha256": "e6b0ce02b84d892e2e33e403485e7f3d6c29e2be6df65daf44d89ba564139745"
     }
+  },
+  "web": {
+    "modern-web-guidance": {
+      "version": "1.0.5",
+      "sha256": "d0aa194d0742ac5649a374adef427f05a2cfac290f801e9d4e8c84cadf53a754"
+    }
   }
 }

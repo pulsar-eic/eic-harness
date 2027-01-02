@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 name="${1:-help}"
 [ $# -eq 0 ] || shift
 case "$name" in
-  commit-gate | criteria | doctor | errors | evals | instructions | intent | locate | look | metrics | propose | retry | review | scene | stack | start | validate | verify | watch | work | checkpoint)
+  commit-gate | criteria | doctor | errors | evals | instructions | intent | locate | look | metrics | propose | retry | review | scene | stack | start | validate | verify | watch | web | work | checkpoint)
     exec node "$here/$name.mjs" "$@" ;;
   status) exec node "$here/start.mjs" --status "$@" ;;
   resume) exec node "$here/continuity.mjs" "$@" ;;
@@ -15,6 +15,6 @@ case "$name" in
   mcp:check) exec node --test "$here/runtime.test.mjs" ;;
   *)
     echo "Uso: harness/run <comando>" >&2
-    echo "Comandi: checkpoint commit-gate criteria doctor errors evals instructions intent locate look mcp:check metrics next propose resume retry review risk scene skills stack start status validate verify watch work" >&2
+    echo "Comandi: checkpoint commit-gate criteria doctor errors evals instructions intent locate look mcp:check metrics next propose resume retry review risk scene skills stack start status validate verify watch web work" >&2
     [ "$name" = help ] || exit 2 ;;
 esac

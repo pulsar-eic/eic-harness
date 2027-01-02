@@ -1,6 +1,6 @@
 ---
 name: interfaccia
-allowed-tools: Bash(harness/run look:*), Bash(harness/run scene:*)
+allowed-tools: Bash(harness/run look:*), Bash(harness/run scene:*), Bash(harness/run web:*)
 description: The one skill for everything the user sees and touches. UX, how it works, in three paths - create ("serve una schermata per…", before any code), review ("controlla la UX", "controlla tutta la UX del progetto"), improve ("è scomoda", "non si capisce", "si sbagliano sempre"). UI, how it looks, in three paths too - audit ("controlla la UI", "controlla la grafica", "sembrano programmi diversi"), correct ("sistema i difetti grafici", "si rompe sul tablet", "esce dal riquadro"), create or redo - "migliora questa schermata", "non mi piace", "rendila più bella", "del primo mi piace…", screenshots or sites as examples, colours, fonts, spacing, motion, components. Design system - use, create or change it ("cambia il colore principale"). Use before writing or changing any user interface, and when the user corrects how something looks ("no, meno bordi").
 ---
 
@@ -28,12 +28,13 @@ Un lavoro di UX che tocca una schermata lascia l'aspetto com'è; uno di UI lasci
 | app per iPhone o iPad | `references/iphone.md`, insieme alla guida del caso | foto del simulatore e prove fatte |
 | «è piatto», «più moderno», «effetti», «vetro», «stile Apple» | `references/materia.md`, poi `references/staffetta.md` | il livello scelto dall'utente, visto in foto e in movimento |
 | oggetti in 3D, una stanza, un prodotto che si vede | `references/scena-3d.md` | immagini fatte qui, guardate nella pagina |
+| un componente con un comportamento suo: finestra, menu, tabella, modulo, trascinamento | `references/piattaforma.md`, insieme alla guida del caso | ciò che il browser fa già, usato prima di scrivere codice |
 | animazioni, attese, errori, schermate vuote | `references/stati-e-movimento.md` | stati provati uno per uno |
 | corregge un risultato: «no, meno bordi» | `references/impara.md` | la regola scritta nel progetto |
 
 Questa è l'unica skill di interfaccia del progetto: altre skill di design installate sul computer non si caricano, se non le nomina l'utente. Darebbero ordini diversi.
 
-Leggi solo il file che serve. Una richiesta piccola e precisa («il pulsante è storto») si fa e si guarda:
+Leggi solo i file che servono. Una richiesta piccola e precisa («il pulsante è storto») si fa e si guarda:
 niente intervista, niente proposta.
 
 ## Regole che valgono sempre
