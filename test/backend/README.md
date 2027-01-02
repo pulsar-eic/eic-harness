@@ -27,4 +27,4 @@ Se il giro si ferma, per esempio per il limite d'uso, lo stesso comando riprende
 di risultati vale per una versione sola dell'harness.
 
 Prima di contare un fallimento si legge `answer`: un agente che ha fatto una domanda, o a cui è mancato un
-permesso, non ha sbagliato il backend.
+permesso, non ha sbagliato il backend. `diff` è il codice che ha scritto: dice quale strada ha dimenticato.

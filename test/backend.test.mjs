@@ -37,8 +37,8 @@ test('a round stopped halfway keeps what it has and goes on from there', async (
 
 test('the results of another version of the harness are not continued', async (t) => {
   const out = path.join(temporary(t), 'results.json');
-  const round = (harness) => runAll({ harness, cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: true }) });
-  await round('5.0.1');
+  const round = (harness) => runAll({ harness, cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: true, diff: '+x' }) });
+  assert.equal((await round('5.0.1'))[0].diff, '+x');
   await assert.rejects(round('5.1.0'), /5\.0\.1/);
 });
 
@@ -90,6 +90,9 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
     const outcome = attempt(evalCase, { project, claude });
     assert.equal(outcome.ok, true, outcome.failures.join());
     assert.equal(outcome.cost, 0.5);
+    // The copy is thrown away: what the agent wrote is the only way to see what it forgot.
+    assert.match(outcome.diff, /\+export const uno = 1;/);
+    assert.doesNotMatch(outcome.diff, /hidden/);
   }
 });
 

@@ -22,6 +22,8 @@ export function attempt(testCase, { project, claude = 'claude' }) {
   const copy = copyProject(project, testCase.project);
   try {
     copy.reset();
+    const git = (...args) => spawnSync('git', args, { cwd: copy.dir, encoding: 'utf8', maxBuffer: 16 << 20 }).stdout;
+    const base = git('rev-parse', 'HEAD').trim();
     // The hooks send the agent to the graph: an empty one would not be the harness people use.
     const graph = path.join(copy.dir, 'harness/refresh-graphs.sh');
     if (existsSync(graph)) {
@@ -29,7 +31,9 @@ export function attempt(testCase, { project, claude = 'claude' }) {
       if (built.status !== 0) return { ok: false, broken: true, failures: [`grafo non costruito: ${(built.stderr || built.error?.message || '').trim().slice(-200)}`] };
     }
     const { prompt, hidden } = testCase;
-    return runInCopy({ prompt, maxTurns: MAX_TURNS, allowedTools: TOOLS, check: { files: hidden, run: [process.execPath, ...testCommand(hidden)] } }, copy, { claude, timeoutMs: TIMEOUT_MS });
+    const outcome = runInCopy({ prompt, maxTurns: MAX_TURNS, allowedTools: TOOLS, check: { files: hidden, run: [process.execPath, ...testCommand(hidden)] } }, copy, { claude, timeoutMs: TIMEOUT_MS });
+    git('add', '-A');
+    return { ...outcome, diff: git('diff', '--cached', base, '--', '.', ':(exclude)hidden') };
   } finally {
     copy.drop();
   }
@@ -47,7 +51,7 @@ export async function runAll({ harness, cases, runs, out, run }) {
       // Nothing was measured: a usage limit is not a wrong answer.
       if (outcome.broken && !late) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
       const failures = late ? ['tempo scaduto'] : (outcome.failures ?? []);
-      state.runs.push({ case: testCase.name, n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? null, answer: outcome.answer ?? '' });
+      state.runs.push({ case: testCase.name, n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? null, answer: outcome.answer ?? '', diff: outcome.diff ?? '' });
       // Whole or not at all: a file cut short would lose the runs already paid.
       writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
       renameSync(`${out}.tmp`, out);
