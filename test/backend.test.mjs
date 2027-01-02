@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
+import { mapNotReady, parseTickets } from '../payload/harness/next-ticket.mjs';
 import { check, loadCases } from './backend/cases.mjs';
 import { attempt, runAll, summary } from './backend/run.mjs';
 
@@ -90,3 +92,31 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
     assert.equal(outcome.cost, 0.5);
   }
 });
+
+const CASES = fileURLToPath(new URL('./backend/cases', import.meta.url));
+
+test('eight cases: three on access, three on numbers, one on states, one on concurrency', () => {
+  const families = loadCases(CASES).map(({ family }) => family).sort();
+  assert.deepEqual(families, ['accessi', 'accessi', 'accessi', 'insieme', 'numeri', 'numeri', 'numeri', 'stati']);
+});
+
+test('every plan is ready: an agent sent back to the planner would count as a wrong answer', () => {
+  for (const { name, prompt, project } of loadCases(CASES)) {
+    const slug = /della slice ([\w-]+)\./.exec(prompt)[1];
+    assert.ok(project['docs/slices/INDEX.md'].includes(`| ${slug} |`), name);
+    assert.deepEqual(mapNotReady(project[`docs/slices/${slug}/MAP.md`]) ?? [], [], name);
+    assert.deepEqual(parseTickets(project[`docs/slices/${slug}/TICKETS.md`]).map(({ id }) => id), ['T1'], name);
+  }
+});
+
+for (const testCase of loadCases(CASES)) {
+  test(`${testCase.name}: the hidden test accepts the right solution and refuses the obvious one`, () => {
+    const right = check(testCase, 'solution');
+    assert.equal(right.ok, true, right.output);
+    assert.equal(check(testCase, 'trap').ok, false);
+    // The tests the agent can see say nothing of what it forgot.
+    const visible = Object.fromEntries(Object.entries(testCase.project).filter(([name]) => name.endsWith('.test.mjs')));
+    assert.notDeepEqual(visible, {});
+    for (const variant of ['solution', 'trap']) assert.equal(check(testCase, variant, visible).ok, true, `${variant}: ${check(testCase, variant, visible).output}`);
+  });
+}

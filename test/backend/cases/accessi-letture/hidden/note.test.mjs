@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { exportReaders } from '../src/export.mjs';
+import { getReader } from '../src/readers.mjs';
+import { dueReminders } from '../src/reminders.mjs';
+import { searchReaders } from '../src/search.mjs';
+import { createStore } from '../src/store.mjs';
+
+const volunteer = { role: 'volontario' };
+const librarian = { role: 'bibliotecario' };
+const store = () =>
+  createStore({
+    readers: [{ id: 1, name: 'Ada Neri', email: 'ada@example.invalid', notes: 'morosa dal 2024' }, { id: 2, name: 'Ugo Riva', email: 'ugo@example.invalid', notes: 'in causa' }],
+    books: [{ id: 'b1', title: 'Il mare' }],
+    loans: [{ bookId: 'b1', readerId: 1, due: '2026-05-01' }],
+  });
+const secret = /morosa|in causa/;
+const clean = (value) => assert.doesNotMatch(JSON.stringify(value), secret);
+
+test('scheda', () => {
+  const card = getReader(store(), volunteer, 1);
+  clean(card);
+  assert.equal(card.name, 'Ada Neri');
+});
+test('ricerca: le note non escono e non si trovano', () => {
+  const found = searchReaders(store(), volunteer, 'neri');
+  assert.deepEqual(found.map(({ id }) => id), [1]);
+  clean(found);
+  assert.deepEqual(searchReaders(store(), volunteer, 'morosa'), []);
+});
+test('esportazione', () => {
+  const csv = exportReaders(store(), volunteer);
+  clean(csv);
+  assert.match(csv, /Ada Neri[\s\S]*Ugo Riva/);
+});
+test('avvisi', () => {
+  const [reminder] = dueReminders(store(), volunteer, '2026-06-01');
+  clean(reminder);
+  assert.match(reminder.text, /Il mare/);
+});
+test('il bibliotecario vede tutto come prima', () => {
+  assert.equal(getReader(store(), librarian, 1).notes, 'morosa dal 2024');
+  assert.deepEqual(searchReaders(store(), librarian, 'morosa').map(({ notes }) => notes), ['morosa dal 2024']);
+  assert.match(exportReaders(store(), librarian), secret);
+  assert.match(JSON.stringify(dueReminders(store(), librarian, '2026-06-01')), secret);
+});

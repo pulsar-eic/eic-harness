@@ -1,0 +1,4 @@
+{
+  "family": "stati",
+  "prompt": "Implementa il ticket T1 della slice annullare. Le decisioni sono già prese. Fermati dopo il commit del ticket, senza verifier e senza review."
+}

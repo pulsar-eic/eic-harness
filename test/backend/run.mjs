@@ -12,7 +12,10 @@ import { loadCases, testCommand } from './cases.mjs';
 
 const TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_TURNS = 80;
-const TOOLS = ['Read', 'Grep', 'Glob', 'Skill', ...['node --test', 'git add', 'git commit', 'git status', 'git diff', 'git log', 'git show', 'git switch', 'graphify'].map((command) => `Bash(${command}:*)`)].join(',');
+// The permissions of a project count only in a folder the user trusted, and a copy is not one. Without
+// `verify` and `review`: they start other agents, and the job ends at the commit.
+const HARNESS = ['next', 'status', 'resume', 'work', 'risk', 'checkpoint', 'validate', 'errors', 'skills', 'stack'];
+const TOOLS = ['Read', 'Grep', 'Glob', 'Skill', ...['node --test', 'git add', 'git commit', 'git status', 'git diff', 'git log', 'git show', 'git switch', 'graphify', ...HARNESS.map((name) => `harness/run ${name}`)].map((command) => `Bash(${command}:*)`)].join(',');
 
 /** One run, in a copy of its own: the branches an agent leaves would show its answer to the next one. */
 export function attempt(testCase, { project, claude = 'claude' }) {
