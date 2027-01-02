@@ -177,3 +177,27 @@ test('setup names the guides that the worktree did not get, and is silent when i
   put('.claude/skills/interfaccia/references/ux.md', 'x');
   assert.match(create('ignorate').stderr, /guide.*\(2\)[\s\S]*\.gitignore/);
 });
+
+test('rm keeps a worktree with an ignored .env, and says which file', (t) => {
+  const r = repo(t, 'main');
+  const dir = `${r.main}-segreti`;
+  r.git(r.main, 'worktree', 'add', '-q', '-b', 'wt/segreti', dir);
+  const rm = () => spawnSync(path.join(r.main, 'harness/worktree.sh'), ['rm', 'segreti'], { cwd: r.main, encoding: 'utf8' });
+  writeFileSync(path.join(dir, '.env'), 'A=1');
+  const kept = rm();
+  assert.equal(kept.status, 1);
+  assert.match(kept.stderr, /\.env/);
+  assert.ok(existsSync(path.join(dir, '.env')));
+  rmSync(path.join(dir, '.env'));
+  assert.equal(rm().status, 0);
+  assert.equal(existsSync(dir), false);
+});
+
+test('new: a branch without the harness is named before anything is created', (t) => {
+  const r = repo(t, 'main');
+  const made = spawnSync(path.join(r.main, 'harness/worktree.sh'), ['new', 'vuoto'], { cwd: r.main, encoding: 'utf8' });
+  assert.equal(made.status, 1);
+  assert.match(made.stderr, /non contiene l'harness[\s\S]*ommit/);
+  assert.equal(existsSync(`${r.main}-vuoto`), false);
+  assert.notEqual(r.git(r.main, 'rev-parse', '--verify', '--quiet', 'refs/heads/wt/vuoto').status, 0);
+});

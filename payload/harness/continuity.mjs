@@ -79,7 +79,7 @@ export function snapshot(cwd, arg) {
     }
     return false;
   }
-  const common = path.resolve(root, git('rev-parse', '--git-common-dir'));
+  const common = path.resolve(root, git('rev-parse', '--path-format=absolute', '--git-common-dir'));
   const receipts = read(path.join(common, VERIFIER_LOG));
   const passes = passedTickets(receipts);
   const pending = [];

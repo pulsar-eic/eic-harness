@@ -741,7 +741,7 @@ function mergeGapIn(branch, dir) {
   if (git(['branch', '--show-current']).stdout?.trim() !== 'main') return [];
   const log = git(['log', '--format=%H%x1f%s', `main..${branch}`]);
   if (log.status !== 0) return [];
-  const gitDir = path.resolve(dir, git(['rev-parse', '--git-common-dir']).stdout.trim());
+  const gitDir = path.resolve(dir, git(['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim());
   const file = path.join(gitDir, VERIFIER_LOG);
   const passed = passedTickets(existsSync(file) ? readFileSync(file, 'utf8') : '');
   const commits = log.stdout
@@ -762,7 +762,7 @@ function unreviewedIn(range, dir, onMain) {
   if (onMain && git(['branch', '--show-current']).stdout?.trim() !== 'main') return [];
   const log = git(['log', '--format=%H', range]);
   if (log.status !== 0) return [];
-  const gitDir = path.resolve(dir, git(['rev-parse', '--git-common-dir']).stdout.trim());
+  const gitDir = path.resolve(dir, git(['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim());
   const read = (name) => {
     const file = path.join(gitDir, name);
     return existsSync(file) ? readFileSync(file, 'utf8') : '';
@@ -839,7 +839,7 @@ function main() {
 }
 
 export function logBlock(root, payload, reason, decision) {
-  const gitDir = spawnSync('git', ['rev-parse', '--git-common-dir'], {
+  const gitDir = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
     cwd: root,
     encoding: 'utf8',
   });

@@ -20,9 +20,9 @@ import { TICKET_PATTERN, VERIFIER_LOG, passedTickets } from './verified.mjs';
 const COMMAND = 'harness/run work';
 const COMPARE = 'harness/run intent';
 export const MAX_IDLE_BLOCKS = 3;
-const YES = String.raw`^\W*(?:(?:ok|okay|s[iì]|no|va bene|perfetto)\W+)*`;
+const YES = String.raw`^\W*(?:(?:ok|okay|s[iì]|no|va bene|perfetto|per favore|per piacere|ti prego|dai|ehi)\W+)*`;
 const PAUSE = new RegExp(
-  `${YES}(?:fermati(?!\\s+(?:solo|se|quando|dopo|appena))\\b|(?:fermo|stop|pausa|sospendi|basta)(?:\\W+(?:qui|qua|ora|adesso|per ora|cos[iì]|tutto|subito|il lavoro))?\\W*$)`,
+  `${YES}(?:(?:fermati|fermiamoci)(?!\\s+(?:solo|se|quando|dopo|appena))\\b|(?:fermo|stop|pausa|aspetta)\\s*[,.;:!]|(?:fermo|stop|pausa|sospendi|basta|aspetta)(?:\\W+(?:qui|qua|ora|adesso|per ora|per oggi|per adesso|per il momento|cos[iì]|tutto|subito|il lavoro|un (?:attimo|momento|secondo)|grazie|per favore))*\\W*$)`,
   'i',
 );
 const RESUME = new RegExp(`${YES}(?:continua|continuiamo|procedi|procediamo|prosegui|proseguiamo|riprendi|riprendiamo|riparti|vai|andiamo|avanti)(?![\\p{L}])`, 'iu');
@@ -58,7 +58,7 @@ const gitIn = (cwd) => (...args) =>
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trimEnd();
 const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
-const commonDir = (git, cwd) => path.resolve(cwd, git('rev-parse', '--git-common-dir'));
+const commonDir = (git, cwd) => path.resolve(cwd, git('rev-parse', '--path-format=absolute', '--git-common-dir'));
 
 // One file per session in the common git directory: another session, or another worktree, is never held.
 function stateFile(dir, session) {

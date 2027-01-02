@@ -30,6 +30,8 @@ printf '[project]\nname = "progetto-prova"\nversion = "0.1.0"\n' >pyproject.toml
 mkdir -p tools/conta && printf 'module conta\n\ngo 1.22\n' >tools/conta/go.mod && printf 'package conta\n\nfunc Conta(x []int) int { return len(x) }\n' >tools/conta/conta.go
 printf '# Le mie regole\n\nNon toccare questa riga.\n' >CLAUDE.md
 printf '{ "permissions": { "allow": ["Bash(make:*)"] } }\n' >.claude/settings.json
+# A file already equal to one of ours: it was there first, and it has to be there at the end.
+mkdir -p harness && cp "$repo/payload/harness/unsafe-text.mjs" harness/
 git add -A && git commit -qm "primo commit"
 
 status=0
@@ -162,6 +164,11 @@ node "$newer/bin/eic-harness.mjs" install "$work/clone-collega" --dry-run >"$wor
 grep -q 'nessun conflitto' "$work/clone.log" && grep -q 'unirei nessuno' "$work/clone.log"
 echo "clone di un collega: avvisato, e aggiornabile senza conflitti"
 
+sed -i.bak 's/"version": "[^"]*"/"version": "99.0.0"/' "$work/clone-collega/harness/installed.json"
+if node "$repo/bin/eic-harness.mjs" install "$work/clone-collega" --dry-run 2>"$work/older.log"; then exit 1; fi
+grep -q 'lo riporterebbe indietro' "$work/older.log"
+echo "pacchetto vecchio su un progetto nuovo: fermato"
+
 echo 'modifica mia' >>REVIEW.md
 if node "$repo/bin/eic-harness.mjs" install "$project" 2>"$work/clash.log"; then exit 1; fi
 grep -q 'Nessun file scritto' "$work/clash.log" && grep -q -- '- REVIEW.md' "$work/clash.log"
@@ -171,6 +178,6 @@ echo "modifica dell'utente rispettata"
 node "$repo/bin/eic-harness.mjs" uninstall "$project"
 [[ ! -e package.json && ! -e AGENTS.md && ! -e graphify-out && ! -e .atl ]]
 [[ "$(cat CLAUDE.md)" == "$(printf '# Le mie regole\n\nNon toccare questa riga.')" ]]
-[[ ! -e harness && ! -e .mcp.json && ! -e .git/hooks/post-commit && ! -e .git/hooks/pre-commit ]]
+[[ "$(ls -A harness)" == unsafe-text.mjs && ! -e .claude/settings.local.json && ! -e .mcp.json && ! -e .git/hooks/post-commit && ! -e .git/hooks/pre-commit ]]
 echo "disinstallazione: file originali ripristinati"
 echo "E2E OK"

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { writeWork } from './work.mjs';
-import { claimedLines, countBlock, errorsOnTouched, resetCounter, runLocalGates, typecheckPlan } from './stop-gates.mjs';
+import { claimedLines, countBlock, errorsOnTouched, evidenceTexts, resetCounter, runLocalGates, typecheckGate, typecheckPlan } from './stop-gates.mjs';
 
 // Synthetic transcripts only: the shapes match a real Claude Code transcript (type, origin,
 // timestamp, cwd, message.content[].tool_use), the contents are invented.
@@ -133,6 +133,7 @@ test('a Bash write to an unexpanded variable is not a touched file', (t) => {
 
 test('a package and its consumer: build the package, then check both', (t) => {
   const f = fixture(t);
+  writeFileSync(path.join(f.root, 'pnpm-lock.yaml'), '');
   f.write([
     human(),
     toolUse(f.root, 'Edit', { file_path: path.join(f.root, 'packages/schemas/src/s.ts') }),
@@ -435,4 +436,62 @@ test('open work blocks after the other gates; a ticket worker, a verifier child 
   writeFileSync(path.join(f.gitDir, 'harness-work', `${SESSION}.json`), '{');
   assert.deepEqual(f.gates(), { block: false });
   assert.equal(f.log().at(-1).decision, 'error');
+});
+
+test('a tsconfig that only points to others checks them, not nothing', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'solution-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'node_modules'));
+  mkdirSync(path.join(root, 'lib'));
+  const config = (text) => writeFileSync(path.join(root, 'tsconfig.json'), text);
+  const calls = [];
+  const gate = (out) =>
+    typecheckGate({
+      root,
+      touched: [path.join(root, 'src/a.ts')],
+      run: (command, args) => (calls.push(args.at(-1)), args.at(-1).includes('app') ? { status: 2, stdout: out } : { status: 0, stdout: '' }),
+    });
+  config('{\n  // the template of Vite\n  "files": [],\n  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./lib" }],\n}');
+  const red = gate('src/a.ts(1,1): error TS2322: x');
+  assert.equal(red.block, true);
+  assert.deepEqual(calls.splice(0), ['./tsconfig.app.json']);
+  assert.notEqual(gate("src/a.ts(1,1): error TS6305: Output file 'lib/b.d.ts' has not been built").block, true, 'not an error of the code');
+  assert.deepEqual(calls.splice(0), ['./tsconfig.app.json', './lib']);
+  config('{ "include": ["src"], "references": [{ "path": "./lib" }] }');
+  gate('');
+  assert.deepEqual(calls, ['tsconfig.json'], 'it has files of its own');
+});
+
+test('a package is built with the package manager of the project', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'workspaces-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'node_modules'));
+  const builds = () => {
+    const calls = [];
+    typecheckGate({
+      root,
+      dirs: ['.', 'packages/ui'],
+      hasBuild: () => true,
+      touched: [path.join(root, 'src/a.ts'), path.join(root, 'packages/ui/b.ts')],
+      run: (command, args, { cwd }) => (calls.push([command, path.relative(root, cwd)]), { status: 0, stdout: '' }),
+    });
+    return calls[0];
+  };
+  assert.deepEqual(builds(), ['npm', 'packages/ui']);
+  writeFileSync(path.join(root, 'pnpm-lock.yaml'), '');
+  assert.deepEqual(builds(), ['pnpm', '']);
+});
+
+test('the saved output of a background command counts as a proof on macOS too', () => {
+  const texts = (file) =>
+    evidenceTexts(
+      [
+        { type: 'assistant', message: { content: [{ type: 'tool_use', id: '1', name: 'Read', input: { file_path: file } }] } },
+        { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '# pass 3' }] } },
+      ],
+      '/x/s.jsonl',
+    ).join('');
+  assert.match(texts('/private/tmp/claude-501/p/s/tasks/b1.output'), /# pass 3/);
+  assert.match(texts('/tmp/claude-501/p/s/tasks/b1.output'), /# pass 3/);
+  assert.equal(texts('/x/private/tmp/claude-501/p/s/tasks/b1.output'), '');
 });

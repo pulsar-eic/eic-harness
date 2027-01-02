@@ -126,7 +126,7 @@ export function readRules(root) {
 const engineAt = (dir) => existsSync(path.join(dir, 'playwright-core/index.mjs')) && existsSync(path.join(dir, 'axe-core/axe.min.js'));
 /** The folder with playwright-core and axe-core: installed with the harness, never by the project. */
 export function engine(root) {
-  const main = path.dirname(path.resolve(root, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()));
+  const main = path.dirname(path.resolve(root, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()));
   return [process.env.HARNESS_LOOK_ENGINE, path.join(root, 'harness/.tools/look'), path.join(main, 'harness/.tools/look')].filter(Boolean).find(engineAt) ?? null;
 }
 
@@ -567,7 +567,7 @@ export async function look(cwd, args, take = shoot) {
   execFileSync('mv', [ready, dir]);
   const change = base && compare(base.pages, pages, options.agreed);
   const errors = errorsOf(pages);
-  const log = path.join(path.resolve(root, git('rev-parse', '--git-common-dir')), LOOK_LOG);
+  const log = path.join(path.resolve(root, git('rev-parse', '--path-format=absolute', '--git-common-dir')), LOOK_LOG);
   const history = (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n').flatMap((line) => {
     try {
       return line ? [JSON.parse(line)] : [];
@@ -639,12 +639,12 @@ export function blind(cwd, [a, b, ...rest], draw = () => randomInt(2)) {
     mkdirSync(path.join(dir, String(i + 1)));
     for (const { photo, pieces = [] } of report.pages) for (const file of [photo, ...pieces]) copyFileSync(path.join(root, FOLDER, report.name, file), path.join(dir, String(i + 1), file));
   }
-  appendFileSync(path.resolve(root, git('rev-parse', '--git-common-dir'), BLIND_LOG), `${JSON.stringify({ dir: path.basename(dir), order: order.map(({ name }) => name) })}\n`);
+  appendFileSync(path.resolve(root, git('rev-parse', '--path-format=absolute', '--git-common-dir'), BLIND_LOG), `${JSON.stringify({ dir: path.basename(dir), order: order.map(({ name }) => name) })}\n`);
   return dir;
 }
 
 export function unblind(cwd, name) {
-  const file = path.resolve(cwd, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd, encoding: 'utf8' }).trim(), BLIND_LOG);
+  const file = path.resolve(cwd, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' }).trim(), BLIND_LOG);
   const lines = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
   const found = lines.find(({ dir }) => dir === path.basename(name ?? ''));
   if (!found) throw new Error(`nessun confronto «${name ?? ''}»`);

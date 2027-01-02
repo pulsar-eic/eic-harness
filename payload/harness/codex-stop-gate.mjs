@@ -122,7 +122,7 @@ export function latestPluginRoot() {
 }
 
 function gitDir(cwd) {
-  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' });
   return result.status === 0 ? path.resolve(cwd, result.stdout.trim()) : null;
 }
 

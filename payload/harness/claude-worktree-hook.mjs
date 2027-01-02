@@ -79,11 +79,24 @@ function main() {
       }).status === 0;
     // `claude -w <name>` again on a kept worktree resumes it.
     if (!existsSync(path.join(target, '.git'))) {
-      run('git', addArgs(target, input, branchExists, baseOf(mainCheckout)), mainCheckout);
+      const args = addArgs(target, input, branchExists, baseOf(mainCheckout));
+      const from = args.at(-1);
+      // Installed but not committed, or an older branch: the session would open without hooks.
+      if (spawnSync('git', ['cat-file', '-e', `${from}:harness/project.mjs`], { cwd: mainCheckout }).status !== 0) {
+        process.stderr.write(`claude-worktree-hook: ${from} non contiene l'harness, nessun worktree creato. Committa i suoi file su quel ramo (git add harness .claude .agents, poi git commit) e rilancia.\n`);
+        process.exit(1);
+      }
+      run('git', args, mainCheckout);
     }
     run(path.join(mainCheckout, 'harness/worktree.sh'), ['setup', target], mainCheckout);
     process.stdout.write(`${target}\n`);
   } else if (mode === 'remove') {
+    // Git deletes the ignored files too, and an .env is nowhere else.
+    const secrets = spawnSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--', ':(glob)**/.env*', ':(exclude,glob)**/node_modules/**', ...['example', 'sample', 'template', 'dist'].map((end) => `:(exclude,glob)**/.env*.${end}`)], { cwd: target, encoding: 'utf8' }).stdout?.trim();
+    if (secrets) {
+      process.stderr.write(`claude-worktree-hook: ${target} resta: ha file ignorati da salvare (${secrets.split('\n').slice(0, 3).join(', ')})\n`);
+      process.exit(1);
+    }
     run('git', ['worktree', 'remove', target], mainCheckout);
   } else {
     process.stderr.write('Uso: claude-worktree-hook.mjs create|remove\n');

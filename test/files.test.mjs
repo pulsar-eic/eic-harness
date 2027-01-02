@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { clashText, dropNotebook, uninstall } from '../lib/commands.mjs';
-import { MERGED, conflicts, dropBlock, installState, mergeJson, mergedFiles, obstacles, ownedFiles, projectOf, putBlock, readState, seedFiles, slugOf, trackedText, userTexts, walk, write, writeState } from '../lib/files.mjs';
+import { MERGED, conflicts, downgrade, dropBlock, ignoredFiles, installState, keepOriginals, mergeJson, mergedFiles, obstacles, ownedFiles, projectOf, putBlock, readState, seedFiles, slugOf, trackedText, userTexts, walk, write, writeState } from '../lib/files.mjs';
 import { download, pluginHere, prerequisites } from '../lib/tools.mjs';
 import { PACKAGE_ROOT, sha256 } from '../lib/util.mjs';
 
@@ -529,4 +529,64 @@ test('documents name only harness files that exist after the installation', (t) 
     for (const [name] of data.toString().matchAll(/(?<!\.\.\/)\b(?:harness|docs\/(?:harness|agents))\/[\w./-]+\.(?:md|mjs|sh|json)\b/g)) if (!known.has(name)) lost.push(`${rel}: ${name}`);
   }
   assert.deepEqual([...new Set(lost)], []);
+});
+
+test('a file the project already had, equal to ours, is still there after the uninstall', (t) => {
+  const dir = repo(t);
+  write(dir, 'harness/mio.mjs', 'uguale');
+  const owned = new Map([['harness/mio.mjs', { data: Buffer.from('uguale'), mode: 0o644 }], ['harness/nuovo.mjs', { data: Buffer.from('b'), mode: 0o644 }]]);
+  const first = installState(dir);
+  const replaced = keepOriginals(dir, owned, first, 'prima');
+  assert.deepEqual(replaced, { 'harness/mio.mjs': 'prima/harness/mio.mjs' });
+  const hashes = (map) => Object.fromEntries([...map].map(([rel, { data }]) => [rel, sha256(data)]));
+  const merged = Object.fromEntries(MERGED.map((rel) => [rel, { before: null }]));
+  for (const [rel, { data, mode }] of owned) write(dir, rel, data, mode);
+  writeState(dir, { version: '1', owned: hashes(owned), merged, seeds: [], replaced });
+  // An update writes another text there: the one of the user is the first.
+  const next = new Map([['harness/mio.mjs', { data: Buffer.from('versione due'), mode: 0o644 }]]);
+  assert.deepEqual(keepOriginals(dir, next, installState(dir), 'seconda'), {});
+  write(dir, 'harness/mio.mjs', 'versione due');
+  writeState(dir, { version: '2', owned: hashes(next), merged, seeds: [], replaced });
+  assert.equal(uninstall(dir), 0);
+  assert.equal(read(dir, 'harness/mio.mjs'), 'uguale');
+});
+
+test('an older package does not take a newer project back in silence', (t) => {
+  const dir = repo(t);
+  assert.equal(downgrade(dir, '5.1.0'), undefined, 'never installed');
+  write(dir, 'harness/installed.json', trackedText('5.10.0', project, { a: 'b' }));
+  assert.equal(downgrade(dir, '5.9.9'), '5.10.0');
+  assert.equal(downgrade(dir, '5.10.0'), undefined);
+  assert.equal(downgrade(dir, '6.0.0'), undefined);
+});
+
+test('files of the harness that Git ignores are named: a colleague would not get them', (t) => {
+  const dir = repo(t);
+  write(dir, '.gitignore', '.claude/\n');
+  write(dir, '.claude/a.md', 'x');
+  write(dir, 'harness/b.mjs', 'x');
+  assert.deepEqual(ignoredFiles(dir, ['.claude/a.md', 'harness/b.mjs']), ['.claude/a.md']);
+  assert.deepEqual(ignoredFiles(dir, []), []);
+});
+
+test('uninstall switches on again the skills the harness had switched off, and no other', (t) => {
+  const dir = repo(t);
+  const state = () => writeState(dir, { version: '1', owned: {}, merged: Object.fromEntries(MERGED.map((rel) => [rel, { before: null }])), seeds: [] });
+  const off = (settings) => {
+    state();
+    write(dir, '.claude/settings.local.json', JSON.stringify(settings));
+    write(dir, '.git/harness-profile-skills.json', '["playwright","pytest"]');
+    assert.equal(uninstall(dir), 0);
+    assert.equal(existsSync(path.join(dir, '.git/harness-profile-skills.json')), false);
+  };
+  off({ model: 'opus', skillOverrides: { altra: 'off', playwright: 'off', pytest: 'on' } });
+  assert.deepEqual(json(dir, '.claude/settings.local.json'), { model: 'opus', skillOverrides: { altra: 'off', pytest: 'on' } });
+  off({ skillOverrides: { playwright: 'off' } });
+  assert.equal(existsSync(path.join(dir, '.claude/settings.local.json')), false);
+});
+
+test('the Git folder is always asked as an absolute path: from a subfolder a relative one is another place', () => {
+  const dir = path.join(PACKAGE_ROOT, 'payload/harness');
+  for (const name of walk(dir).filter((file) => file.endsWith('.mjs') && !file.endsWith('.test.mjs')))
+    for (const line of read(dir, name).split('\n')) if (/'rev-parse'.*'--git-common-dir'/.test(line)) assert.match(line, /--path-format=absolute/, name);
 });

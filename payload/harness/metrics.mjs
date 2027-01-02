@@ -340,7 +340,7 @@ function git(root, args) {
 export function collect(cwd, window) {
   if (!Number.isFinite(window) || window <= 0) throw new Error('--days vuole un numero positivo');
   const root = git(cwd, ['rev-parse', '--show-toplevel']).trim();
-  const gitDir = path.resolve(root, git(root, ['rev-parse', '--git-common-dir']).trim());
+  const gitDir = path.resolve(root, git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim());
   const sinceMs = Date.now() - window * DAY_MS;
   const sinceIso = new Date(sinceMs).toISOString();
   const read = (name) => {

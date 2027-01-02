@@ -96,7 +96,7 @@ function main(argv) {
     rmSync(cwd, { recursive: true, force: true });
   }
   appendRecord(
-    path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'])), RECOVERED_LOG),
+    path.join(path.resolve(root, git(['rev-parse', '--path-format=absolute', '--git-common-dir'])), RECOVERED_LOG),
     recoveredEntry({ ts: new Date().toISOString(), base, head, exit }),
   );
   if (exit !== 0) console.error(`harness:review: ${codex} exit ${exit}: review ancora ASSENTE`);

@@ -8,6 +8,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// Node 20 does not have it, and the gate does without.
+const sqlite = await import('node:sqlite').catch(() => null);
+
 import {
   decide,
   decisiveLine,
@@ -339,8 +342,8 @@ test('failureText reads the message of a failed task from its JSON stdout', () =
   assert.equal(failureText({ stdout: '', stderr: '' }), 'no output');
 });
 
-test('closeGateSessions ends only active sessions whose every prompt is the gate review', async (t) => {
-  const { DatabaseSync } = await import('node:sqlite');
+test('closeGateSessions ends only active sessions whose every prompt is the gate review', { skip: !sqlite && 'this Node has no node:sqlite' }, async (t) => {
+  const { DatabaseSync } = sqlite;
   const { mkdtempSync, rmSync } = await import('node:fs');
   const dir = mkdtempSync(path.join(tmpdir(), 'harness-engram-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

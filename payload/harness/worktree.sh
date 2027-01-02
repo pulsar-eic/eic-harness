@@ -55,6 +55,20 @@ missing_guides() {
   echo "Committale nel ramo di partenza (se Git le ignora, togli prima la riga da .gitignore), poi ricrea il worktree." >&2
 }
 
+# Asked before anything is created: without these files a worktree is born without hooks and commands.
+has_harness() {
+  git -C "$main" cat-file -e "$1:harness/project.mjs" 2>/dev/null && return 0
+  echo "worktree: $1 non contiene l'harness. Committa i suoi file su quel ramo (git add harness .claude .agents, poi git commit), o parti da un ramo che li ha." >&2
+  return 1
+}
+
+# The first ignored .env files: `git worktree remove` deletes them and says nothing.
+secrets_in() {
+  git -C "$1" ls-files --others --ignored --exclude-standard -- \
+    ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env*.example' \
+    ':(exclude,glob)**/.env*.sample' ':(exclude,glob)**/.env*.template' ':(exclude,glob)**/.env*.dist' | sed -n 1,3p | tr '\n' ' '
+}
+
 setup() {
   local dir
   dir="$(cd "$1" && pwd)"
@@ -154,9 +168,7 @@ clean() {
     reasons=()
     ((ahead == 0)) || reasons+=("$ahead commit non in $base")
     ((changes == 0)) || reasons+=("$changes file modificati")
-    secrets="$(git -C "$dir" ls-files --others --ignored --exclude-standard -- \
-      ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env*.example' \
-      ':(exclude,glob)**/.env*.sample' ':(exclude,glob)**/.env*.template' ':(exclude,glob)**/.env*.dist' | sed -n 1,3p | tr '\n' ' ')"
+    secrets="$(secrets_in "$dir")"
     [[ -z "$secrets" ]] || reasons+=("file ignorati da salvare: ${secrets% }")
     status=0
     pid="$(active_in "$dir")" || status=$?
@@ -193,8 +205,10 @@ case "$cmd" in
     [[ ! -e "$dir" ]] || { echo "worktree: $dir esiste gia'" >&2; exit 1; }
     # `rm` keeps the branch, so a second `new` resumes it instead of failing on `-b`.
     if git -C "$main" rev-parse -q --verify "refs/heads/wt/$arg" >/dev/null; then
+      has_harness "wt/$arg"
       git -C "$main" worktree add -q "$dir" "wt/$arg"
     else
+      has_harness "$base"
       git -C "$main" worktree add -q -b "wt/$arg" "$dir" "$base"
     fi
     setup "$dir"
@@ -209,6 +223,9 @@ case "$cmd" in
   rm)
     [[ "$arg" =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
     dir="$(dirname "$main")/$(basename "$main")-$arg"
+    secrets=""
+    [[ ! -d "$dir" ]] || secrets="$(secrets_in "$dir")"
+    [[ -z "$secrets" ]] || { echo "worktree: $dir resta: ha file ignorati da salvare (${secrets% }). Copiali altrove o cancellali, poi rilancia." >&2; exit 1; }
     git -C "$main" worktree remove "$dir"
     echo "worktree: rimosso $dir (ramo wt/$arg conservato)"
     ;;

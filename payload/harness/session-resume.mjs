@@ -108,7 +108,7 @@ function loopContext(root, source) {
   if (source !== 'startup' && source !== 'clear') return [];
   const lines = [];
   if (source === 'startup') {
-    const gitDir = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8' });
+    const gitDir = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' });
     const stamp = path.join(path.resolve(root, gitDir.stdout.trim()), 'harness-watch-last');
     const today = new Date().toISOString().slice(0, 10);
     const lastRun = existsSync(stamp) ? readFileSync(stamp, 'utf8').trim() : null;

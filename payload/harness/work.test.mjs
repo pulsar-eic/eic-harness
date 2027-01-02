@@ -171,8 +171,8 @@ test('Esc or «fermati» pauses, «continua» resumes', (t) => {
 
 test('pause words', () => {
   const paused = (text) => isPaused([{ at: 1, text }]);
-  for (const text of ['Fermati', 'ok fermati qui', 'stop', 'basta così', 'pausa.', 'fermati, devo uscire']) assert.equal(paused(text), true, text);
-  for (const text of ['non fermarti', 'basta aggiungere un campo', 'fermati solo se manca un permesso', 'stop al doppio invio del modulo'])
+  for (const text of ['Fermati', 'ok fermati qui', 'stop', 'basta così', 'pausa.', 'fermati, devo uscire', 'per favore fermati', 'aspetta', 'aspetta un attimo', 'Aspetta, ho sbagliato file', 'stop, prima spiegami', 'fermiamoci qui', 'basta così per oggi', 'basta per oggi, grazie']) assert.equal(paused(text), true, text);
+  for (const text of ['non fermarti', 'basta aggiungere un campo', 'fermati solo se manca un permesso', 'stop al doppio invio del modulo', 'aspetta che finisca il test e poi vai', 'fermiamoci solo se è rosso', 'aspettavo il totale', 'la pagina si ferma'])
     assert.equal(paused(text), false, text);
 });
 
