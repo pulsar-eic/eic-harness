@@ -35,6 +35,7 @@ test('the picture has the object, its shadow and nothing else', { timeout: 110_0
   let browser;
   try {
     tools = engine(fileURLToPath(new URL('..', import.meta.url)));
+    if (!tools) return t.skip('motore delle foto non installato');
     const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')));
     browser = await browserOf(chromium);
   } catch (error) {

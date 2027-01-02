@@ -58,6 +58,8 @@ test('a sandbox failure is ENV, not a fault, and only inside the sandbox', () =>
 test('a failing test run names its first failing test', () => {
   const output = 'ok 1 - a\nnot ok 2 - accepts the cutover\n# pass 1\n# fail 1\n# duration_ms 20\n';
   assert.equal(classify('test', { ok: false, output, sandboxed: false }).detail, 'not ok 2 - accepts the cutover');
+  const inner = "    ok 1 - a\n    not ok 2 - a slow page\n      ---\n      error: |-\n        passo 2 a 360px\n      ...\nnot ok 1 - in a browser\n  ---\n  error: '1 subtest failed'\n";
+  assert.equal(classify('test', { ok: false, output: inner, sandboxed: false }).detail, 'not ok 2 - a slow page: passo 2 a 360px');
 });
 
 test('an open Codex breaker is red until its retry time', () => {
