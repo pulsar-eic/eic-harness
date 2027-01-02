@@ -1,9 +1,10 @@
 // Data isolation contract for tables CREATED by a PostgreSQL migration, on when harness.config.json
 // names a tenantColumn. Only migrations are judged. A table shared by every customer is exempted by a
-// `-- harness-allow-no-rls: <reason>` comment on the line above its CREATE TABLE.
+// `-- harness-allow-no-rls: <reason>` comment on the line above its CREATE TABLE. Older
+// harnesses wrote another name before `-allow-no-rls`: those migrations cannot change, so any name is valid.
 const CREATE_TABLE =
   /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?\s*\(/gi;
-const OVERRIDE = 'harness-allow-no-rls';
+const OVERRIDE = /\b\w+-allow-no-rls\b/;
 
 function tableBody(text, start) {
   let depth = 0;
@@ -53,7 +54,26 @@ function withoutComments(text) {
   return code;
 }
 
-export function rlsProblems(text, column) {
+// One way to write it: small letters, no quotes around names, spaces only between words.
+const plain = (sql) => sql.toLowerCase().replaceAll('"', '').replace(/\s+/g, ' ').replace(/ ?([^\w ]) ?/g, '$1');
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether the condition of a policy compares the column with the customer of the session. Naming the
+ * column is not enough: `tenant_id IS NOT NULL` shows every customer's rows to everybody. With
+ * `expression` (tenantPolicy) only that one will do; without, a function or a query.
+ */
+function isolates(condition, column, expression) {
+  const wanted = expression && plain(expression);
+  const text = plain(wanted?.includes("'") ? condition : condition.replace(/'(?:''|[^'])*'/g, "''"));
+  const name = String.raw`(?:\w+\.)*${column}`;
+  const left = String.raw`(?<![\w.$])${name}\)*(?:::\w+)?`;
+  const cast = String.raw`(?:::\w+)?`;
+  if (wanted) return new RegExp(String.raw`${left}=\(*(?:select )?${literal(wanted)}|(?<![\w.])${literal(wanted)}\)*${cast}=${name}\b`).test(text);
+  return new RegExp(String.raw`${left}(?:=| is not distinct from | in(?=\())\(*(?:select |[\w.]+\()|(?<!\b${column})\)${cast}\)*=${name}\b`).test(text);
+}
+
+export function rlsProblems(text, column, expression = null) {
   const sql = withoutComments(text);
   const TENANT_FIRST = String.raw`\(\s*"?${column}"?\s*,`;
   const problems = [];
@@ -63,7 +83,7 @@ export function rlsProblems(text, column) {
     const lineStart = sql.lastIndexOf('\n', match.index - 1);
     const previousLine =
       lineStart < 0 ? '' : text.slice(sql.lastIndexOf('\n', lineStart - 1) + 1, lineStart);
-    if (previousLine.includes(OVERRIDE)) continue;
+    if (OVERRIDE.test(previousLine)) continue;
 
     const on = String.raw`(?:"?${schema}"?\.)?"?${table}"?`;
     // One ALTER TABLE may carry both clauses.
@@ -81,13 +101,9 @@ export function rlsProblems(text, column) {
       !new RegExp(String.raw`${alter}(?<!\bNO\s+)\bFORCE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(sql)
     )
       missing.push('FORCE ROW LEVEL SECURITY');
-    if (
-      !new RegExp(
-        String.raw`CREATE\s+POLICY[^;]*\bON\s+${on}\b[^;]*\b${column}\b`,
-        'i',
-      ).test(sql)
-    )
-      missing.push(`policy su ${column}`);
+    const policies = sql.matchAll(new RegExp(String.raw`CREATE\s+POLICY[^;]*?\bON\s+${on}(?![\w.])([^;]*)`, 'gi'));
+    if (![...policies].some(([, condition]) => isolates(condition, column, expression)))
+      missing.push(expression ? `policy con ${column} = ${expression}` : `policy che confronta ${column} con il cliente della sessione, per esempio ${column} = funzione()`);
     const composite =
       new RegExp(String.raw`(?:UNIQUE|PRIMARY\s+KEY)\s*${TENANT_FIRST}`, 'i').test(body) ||
       new RegExp(

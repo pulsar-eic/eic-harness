@@ -52,6 +52,8 @@ test('a verifier command cannot carry shell syntax or a wildcard; unknown fields
   assert.deepEqual(configProblems(project(t, { verifyCommands: ['pnpm --dir web test:unit'] })), []);
   assert.match(configProblems(project(t, { colore: 'blu' })).join('\n'), /«colore»/);
   assert.match(configProblems(project(t, { tenantColumn: 'x; drop' })).join('\n'), /tenantColumn/);
+  for (const config of [{ tenantColumn: 'org_id', tenantPolicy: '' }, { tenantColumn: 'org_id', tenantPolicy: 'f(); drop' }, { tenantPolicy: 'app.tenant()' }]) assert.match(configProblems(project(t, config)).join('\n'), /tenantPolicy/);
+  assert.doesNotMatch(configProblems(project(t, { tenantColumn: 'org_id', tenantPolicy: "current_setting('app.tenant')::uuid" })).join('\n'), /tenantPolicy/);
 });
 
 test('typescript directories are the root and the packages with a tsconfig', (t) => {

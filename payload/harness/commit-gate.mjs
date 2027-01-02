@@ -84,7 +84,7 @@ export function stagedProblems(root) {
     return new Map(names.flatMap((_, i) => (i % 3 === 0 && names[i + 2] ? [[names[i + 2], names[i + 1]]] : [])));
   });
   const names = git('diff', '--cached', '--no-renames', '--name-status', '-z').split('\0');
-  const { tenantColumn } = projectConfig(root);
+  const { tenantColumn, tenantPolicy } = projectConfig(root);
   const released = ok('rev-parse', '-q', '--verify', 'refs/heads/main') ? 'main' : 'HEAD';
   let installed = {};
   try {
@@ -119,7 +119,7 @@ export function stagedProblems(root) {
       const problem = (before) => checkConfigEdit(file, now, before) ?? testIntegrityProblem(file, now, before);
       if (problem('')) reason = problem(sides.map((side, i) => show(`${side}:${moved[i].get(file) ?? file}`)));
     }
-    if (!reason && tenantColumn && MIGRATION.test(file)) reason = checkRls(file, hunks, git('show', `:${file}`), tenantColumn);
+    if (!reason && tenantColumn && MIGRATION.test(file)) reason = checkRls(file, hunks, git('show', `:${file}`), tenantColumn, tenantPolicy);
     if (reason && !pristine(file)) found.push({ file, reason });
   }
   return found;

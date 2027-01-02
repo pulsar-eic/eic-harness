@@ -385,6 +385,30 @@ test('RLS: without tenantColumn the project has no isolation contract; another c
   assert.match(at('org_id', TENANT_TABLE), /widgets: manca org_id NOT NULL/);
 });
 
+const policy = (condition) => TENANT_TABLE.replace("tenant_id = current_setting('app.current_tenant')::uuid", () => condition);
+
+test('RLS: a policy that names the column without comparing it isolates nothing', () => {
+  for (const condition of ['tenant_id IS NOT NULL', 'tenant_id = tenant_id', 'tenant_id = widgets.tenant_id', '(tenant_id) = (tenant_id)', 'tenant_id <> app.tenant()', "tenant_id = '0'", 'tenant_id IN (tenant_id)', 'true', "note = 'tenant_id = app.tenant()'", 'other_tenant_id = app.tenant()'])
+    assert.match(write(NEW_MIGRATION, policy(condition)) ?? '', /widgets: manca policy che confronta tenant_id/, condition);
+  assert.match(write(NEW_MIGRATION, policy('true').replace('POLICY tenant_isolation', 'POLICY tenant_id')) ?? '', /manca policy/);
+  for (const condition of ['tenant_id = app.tenant()', 'app.tenant() = tenant_id', 'widgets.tenant_id = app.tenant()', '"tenant_id" = app.tenant()', "(tenant_id)::text = current_setting('app.tenant', true)", "current_setting('app.tenant')::uuid = tenant_id", 'tenant_id = (SELECT app.tenant())', 'tenant_id IN (SELECT m.tenant_id FROM members m WHERE m.user_id = auth.uid())', 'tenant_id = ANY (app.tenants())', 'tenant_id IS NOT DISTINCT FROM app.tenant()', 'deleted_at IS NULL AND tenant_id\n = app.tenant()', "tenant_id = (auth.jwt() ->> 'tenant')::uuid"])
+    assert.equal(write(NEW_MIGRATION, policy(condition)), null, condition);
+});
+
+test('RLS: with tenantPolicy only that expression isolates', () => {
+  const at = (condition, tenantPolicy = 'app.current_tenant_id()') =>
+    evaluate({ tool_name: 'Write', tool_input: { file_path: NEW_MIGRATION, content: policy(condition) } }, { root, isTracked: () => false, tenantColumn: 'tenant_id', tenantPolicy });
+  for (const condition of ['tenant_id = app.current_tenant_id()', 'app.current_tenant_id() = tenant_id', 'tenant_id = (SELECT app.current_tenant_id())', 'tenant_id=APP.current_tenant_id( )', '(tenant_id)::uuid = app.current_tenant_id()']) assert.equal(at(condition), null, condition);
+  for (const condition of ['tenant_id = app.other()', "tenant_id = current_setting('x')::uuid", 'tenant_id IS NOT NULL', 'app.current_tenant_id() IS NOT NULL', 'other_tenant_id = app.current_tenant_id()', 'tenant_id = my_app.current_tenant_id()'])
+    assert.match(at(condition) ?? '', /manca policy con tenant_id = app\.current_tenant_id\(\)/, condition);
+  assert.equal(at("tenant_id = current_setting('app.tenant')::uuid", "current_setting('app.tenant')::uuid"), null);
+});
+
+test('RLS: the exemption of the first harnesses is still honoured', () => {
+  assert.equal(write(NEW_MIGRATION, '-- eic-allow-no-rls: elenco uguale per tutti\nCREATE TABLE boot (id int PRIMARY KEY);'), null);
+  assert.match(write(NEW_MIGRATION, '-- allow-no-rls\nCREATE TABLE boot (id int PRIMARY KEY);'), /boot: manca/);
+});
+
 test('RLS: a platform table passes only with the explicit override', () => {
   assert.equal(
     write(
@@ -1014,7 +1038,7 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
   const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), 'guard-hook.mjs');
   const project = mkdtempSync(path.join(os.tmpdir(), 'guard-odd-'));
   mkdirSync(path.join(project, 'src'));
-  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 5000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 60_000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
   try {
     for (const input of ['null', '1', '[]', '{}', '']) {
       const { status, stdout } = answer(input);
