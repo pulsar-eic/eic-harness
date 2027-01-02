@@ -49,10 +49,17 @@ export function render(root, config = projectConfig(root)) {
   return `${MARKS[0]}\n${lines.join('\n')}\n${MARKS[1]}`;
 }
 
+function damaged(text) {
+  const times = MARKS.map((mark) => text.split(mark).length - 1);
+  return Math.max(...times) > 1 || times[0] !== times[1] || text.indexOf(MARKS[1]) < text.indexOf(MARKS[0]);
+}
+
+/** The text with the block in its place. Markers that do not pair are refused: between them there may be words of the user. */
 export function placed(text, block) {
+  if (damaged(text)) throw new Error(`i segni ${MARKS.join(' e ')} devono esserci una volta sola, in quest'ordine: sistemali a mano, tra l'uno e l'altro il testo viene riscritto`);
   const start = text.indexOf(MARKS[0]);
   const end = text.indexOf(MARKS[1]);
-  if (start >= 0 && end > start) return text.slice(0, start) + block + text.slice(end + MARKS[1].length);
+  if (start >= 0) return text.slice(0, start) + block + text.slice(end + MARKS[1].length);
   return `${text.trimEnd()}${text.trim() ? '\n\n' : ''}${block}\n`;
 }
 
@@ -62,7 +69,8 @@ export function outdated(root, config = projectConfig(root)) {
   const block = render(root, config);
   return FILES.filter((name) => {
     const file = path.join(root, name);
-    return !existsSync(file) || !readFileSync(file, 'utf8').includes(block);
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    return damaged(text) || !text.includes(block);
   });
 }
 
@@ -70,20 +78,34 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
   const config = projectConfig(root);
   const stale = outdated(root, config);
-  if (config.configured && !process.argv.includes('--check') && applyProfiles(root, config)) console.log('Skill del profilo aggiornate: valgono dalla prossima sessione.');
+  const skills = () => applyProfiles(root, config) && console.log('Skill del profilo aggiornate: valgono dalla prossima sessione.');
   if (!config.configured) {
     console.error('Progetto non configurato: prima la skill avvia-progetto.');
     process.exitCode = 2;
-  } else if (!stale.length) console.log('Istruzioni del progetto aggiornate.');
+  } else if (!stale.length) {
+    if (!process.argv.includes('--check')) skills();
+    console.log('Istruzioni del progetto aggiornate.');
+  }
   else if (process.argv.includes('--check')) {
     console.error(`Istruzioni del progetto da aggiornare: ${stale.join(', ')}. Esegui harness/run instructions.`);
     process.exitCode = 1;
   } else {
     const block = render(root, config);
-    for (const name of stale) {
+    // All of them are read before one is written.
+    const texts = stale.map((name) => {
       const file = path.join(root, name);
-      writeFileSync(file, placed(existsSync(file) ? readFileSync(file, 'utf8') : '', block));
+      try {
+        return [file, placed(existsSync(file) ? readFileSync(file, 'utf8') : '', block)];
+      } catch (error) {
+        console.error(`${name} non aggiornato: ${error.message}.`);
+        return null;
+      }
+    });
+    if (texts.includes(null)) process.exitCode = 1;
+    else {
+      skills();
+      for (const [file, text] of texts) writeFileSync(file, text);
+      console.log(`Aggiornati: ${stale.join(', ')}.`);
     }
-    console.log(`Aggiornati: ${stale.join(', ')}.`);
   }
 }

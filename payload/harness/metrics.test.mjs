@@ -256,6 +256,15 @@ test('a fix after the first PASS is a remedy of the review or a defect found lat
   assert.deepEqual(afterPass({ history, receipts, reviewFixes: new Set(['c3', 'c4']), sinceMs: 0 }), { passed: 2, review: 1, later: 1 });
 });
 
+test('a fix written before the PASS and merged after it is not a late one', () => {
+  const history = parseLog(log([
+    ['c3', '2026-10-06T00:00:00Z', 'feat(api): unione'],
+    ['c2', '2026-10-04T00:00:00Z', 'fix(api): in parallelo (s T1)'],
+    ['c1', '2026-10-04T12:00:00Z', 'feat(api): uno (s T1)'],
+  ]));
+  assert.deepEqual(afterPass({ history, receipts: parseReceipts(receipt('s T1', 'c1', 'PASS')), reviewFixes: new Set(), sinceMs: 0 }), { passed: 1, review: 0, later: 0 });
+});
+
 test('a fix before the first PASS, or a PASS on a commit that is gone, is not counted', () => {
   const history = parseLog(log([['c2', '2026-10-05T10:00:00Z', 'fix(api): due (s T1)'], ['c1', '2026-10-05T09:00:00Z', 'feat(api): uno (s T1)']]));
   const count = (...lines) => afterPass({ history, receipts: parseReceipts(lines.join('\n')), reviewFixes: new Set(), sinceMs: 0 });
@@ -323,7 +332,7 @@ test('the numbers after the PASS come from the log, the receipts and the errors 
   commit(1, 'fix: bottone (s T3)');
   mkdirSync(path.join(root, 'docs/slices/s'), { recursive: true });
   writeFileSync(path.join(root, 'docs/slices/s/TICKETS.md'), '## T1 — uno\nTipo: dati\n\n## T2 — due\nTipo: api\n\n## T3 — tre\nTipo: web\n');
-  const line = (key, head, verdict, checks) => JSON.stringify({ ts: new Date().toISOString(), head, key, verdict, evidence: { checks } });
+  const line = (key, head, verdict, checks) => JSON.stringify({ ts: new Date(Date.now() - 3.5 * 86_400_000).toISOString(), head, key, verdict, evidence: { checks } });
   writeFileSync(path.join(root, '.git/harness-verifier.log'), [line('s T1', first, 'PASS'), line('s T2', second, 'PASS'), line('s T2', second, 'NOT CHECKED', [{ verdict: 'NOT CHECKED', reason: 'Prova fallita: x' }])].join('\n'));
   writeFileSync(path.join(root, '.git/harness-errors.jsonl'), `${JSON.stringify({ kind: 'found', id: 'a', source: 'codex', text: 'x' })}\n${JSON.stringify({ kind: 'fixed', id: 'a', fix: remedy })}\n${JSON.stringify({ kind: 'found', id: 'b', source: 'codex', text: 'y' })}\n${JSON.stringify({ kind: 'fixed', id: 'b', fix: 'sparito' })}\n`);
   const text = report(collect(root, 14));

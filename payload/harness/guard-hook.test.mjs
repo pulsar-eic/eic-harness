@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -464,6 +464,57 @@ test('RLS: an Edit judges the whole new file but only tables it introduces', () 
       { root, isTracked: () => false, readCurrent, tenantColumn: 'tenant_id' },
     );
   assert.equal(edit('id uuid PRIMARY KEY,\n  note text,'), null);
+});
+
+test('RLS: a wrong choice of the project stops the migration instead of turning the check off', () => {
+  const at = (tenantColumn, tenantPolicy) => evaluate({ tool_name: 'Write', tool_input: { file_path: NEW_MIGRATION, content: TENANT_TABLE } }, { root, isTracked: () => false, tenantColumn, tenantPolicy });
+  assert.match(at('tenant_id', 'tenant_id = app.t()') ?? '', /tenantPolicy in harness\.config\.json non è valida/);
+  for (const column of ['', false, 'tenant_id)']) assert.match(at(column) ?? '', /tenantColumn in harness/, String(column));
+  assert.match(at(['tenant_id']) ?? '', /tenantColumn in harness\.config\.json non è valida/);
+});
+
+test('RLS: an Edit of the policy alone answers for its table, whatever the name', () => {
+  for (const name of ['widgets', '"my-widgets"', 'attività']) {
+    const good = policy('tenant_id = app.tenant()').replaceAll('widgets', name);
+    const edit = (old_string, new_string) => evaluate({ tool_name: 'Edit', tool_input: { file_path: NEW_MIGRATION, old_string, new_string } }, { root, isTracked: () => false, readCurrent: () => good, tenantColumn: 'tenant_id' });
+    const line = /CREATE POLICY[^;]*;/.exec(good)[0];
+    assert.match(edit(line, line.replace(/USING \(.*\)/s, 'USING (true)')) ?? '', /manca policy/, name);
+    assert.match(edit(line, `${line}\nALTER TABLE ${name} DISABLE ROW LEVEL SECURITY;`) ?? '', /manca ENABLE/, name);
+    for (const [from, to, what] of [['tenant_id = app.tenant()', 'true', /manca policy/], [line, '', /manca policy/], ['ENABLE', 'DISABLE', /manca ENABLE/]]) assert.match(edit(from, to) ?? '', what, `${name} ${from}`);
+    assert.equal(edit(line, `${line}\n-- detto`), null, name);
+    assert.match(write(NEW_MIGRATION, `CREATE TABLE ${name} (id uuid);`) ?? '', /manca tenant_id NOT NULL/, name);
+  }
+});
+
+test('RLS: an Edit that leaves less to do passes, one that leaves more does not', () => {
+  const half = 'CREATE TABLE loose (id uuid, tenant_id uuid);\nALTER TABLE loose ENABLE ROW LEVEL SECURITY;\n';
+  const edit = (old_string, new_string) => evaluate({ tool_name: 'Edit', tool_input: { file_path: NEW_MIGRATION, old_string, new_string } }, { root, isTracked: () => false, readCurrent: () => half, tenantColumn: 'tenant_id' });
+  assert.equal(edit('tenant_id uuid', 'tenant_id uuid NOT NULL'), null);
+  assert.match(edit('ENABLE', 'DISABLE') ?? '', /manca/);
+});
+
+test('RLS: an Edit is judged where it happens: every place of replace_all, the schema of the table', () => {
+  const edit = (current, tool_input) => evaluate({ tool_name: 'Edit', tool_input: { file_path: NEW_MIGRATION, ...tool_input } }, { root, isTracked: () => false, readCurrent: () => current, tenantColumn: 'tenant_id' });
+  const noted = `-- tenant_id = app.tenant()\n${policy('tenant_id = app.tenant()')}`;
+  assert.match(edit(noted, { old_string: 'tenant_id = app.tenant()', new_string: 'true', replace_all: true }) ?? '', /manca policy/);
+  const two = `${policy('tenant_id = app.other()').replaceAll('widgets', 'audit.widgets').replace('tenant_id = app.other()', 'true')}\n${policy('tenant_id = app.tenant()')}`;
+  assert.match(edit(two, { old_string: 'tenant_id = app.tenant()', new_string: 'true' }) ?? '', /manca policy/);
+});
+
+test('RLS: an Edit does not answer for a table of another schema, nor for what it makes better', () => {
+  const edit = (current, old_string, new_string) => evaluate({ tool_name: 'Edit', tool_input: { file_path: NEW_MIGRATION, old_string, new_string } }, { root, isTracked: () => false, readCurrent: () => current, tenantColumn: 'tenant_id' });
+  const good = policy('tenant_id = app.tenant()');
+  const line = /CREATE POLICY[^;]*;/.exec(good)[0];
+  assert.equal(edit(`CREATE TABLE audit.widgets (id uuid);\n${good}`, line, line.replace('USING', '\n  USING')), null);
+  const half = 'CREATE TABLE loose (id uuid, tenant_id uuid NOT NULL);\nALTER TABLE loose ENABLE ROW LEVEL SECURITY;\n';
+  assert.equal(edit(half, 'ALTER TABLE loose ENABLE ROW LEVEL SECURITY;', 'ALTER TABLE loose ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;'), null);
+  assert.match(edit(half, 'ALTER TABLE loose ENABLE ROW LEVEL SECURITY;', 'ALTER TABLE loose ENABLE ROW LEVEL SECURITY; -- poi') ?? '', /manca FORCE/);
+});
+
+test('test integrity: a long line with many modifiers is read in time', () => {
+  const from = Date.now();
+  evaluate({ tool_name: 'Write', tool_input: { file_path: path.join(root, 'test/long.test.js'), content: `const t = [${`"it.only('x')",`.repeat(40_000)}];` } }, { root, isTracked: () => false });
+  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
 });
 
 test('test integrity: focused or titled skips and swallowed gates are blocked', () => {
@@ -968,12 +1019,26 @@ test('a skip at run time passes behind a real condition, not behind a constant o
   const python = (head) => `def test_x():\n    ${head}\n        pytest.skip("x")\n`;
   const go = (head) => `func TestX(t *testing.T) {\n\t${head}\n\t\tt.Skip("x")\n\t}\n}\n`;
   for (const [file, text] of [
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\t// t.Skip("x")\n\tif testing.Short() { t.Log("http://a"); t.Skip("x") }\n}\n'], ['a/test_a.py', 'def test_x():\n    if OS in {1, 2}: pytest.skip("x")\n    # pytest.skip("y")\n'],
+    ['src/price_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) { RunGpuTest(); } else GTEST_SKIP();\n}\n'], ['src/price_test.cpp', 'TEST(A, B) {\n  if (!HasGpu()) GTEST_SKIP() << "x";\n}\n'], ['src/price_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) RunGpuTest(); else GTEST_SKIP();\n}\n'], ['src/price_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) RunGpuTest();\n  else GTEST_SKIP();\n}\n'], ['src/price_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) {\n    RunGpuTest();\n  } else GTEST_SKIP();\n}\n'],
+    ['src/price_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) {\n    RunGpuTest();\n  } else { GTEST_SKIP(); }\n}\n'], ['src/price_test.cpp', 'TEST(A, B) {\n  if (\n      HasGpu()\n  ) {\n    Run();\n  } else GTEST_SKIP();\n}\n'], ['test/a.test.js', "const help = \"Don't use it.only in CI\";\nrun(); // it.only('x', fn)\n/* it.skip('x', fn) */\n"], ['tests/test_d.py', 'def test_d():\n    \"\"\"Use @pytest.mark.skipif(True, reason=\'x\') to skip.\"\"\"\n    pass\n'], ['tests/test_d.py', 'def test_d():\n    \"\"\"Use @pytest.mark.skip when offline.\"\"\"\n    pass\n'], ['test/a.test.js', "test('x', () => {\n  // test.skip()\n  run(); // test.skip()\n});"], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif p == (T{1}) { t.Skip("x") }\n}\n'],
+    ['test/a.test.js', '  // it.skip("disabled", fn)\n'], ['tests/test_c.py', '# @pytest.mark.skip(reason="x")\ndef test_c(): pass\n'], ['tests/test_c.py', 'def test_c():\n    if slow():  # true\n        pytest.skip("x")\n'],
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\t/* t.Skip("x") */\n\t/*\n\tt.Skip("y")\n\t*/\n\tlog("t.Skip(")\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif err := ping(); err != nil { t.Skip("x") }\n\tif on() { log() } else { t.Skip("x") }\n}\n'],
     ['store/a_test.go', go('if testing.Short() {')], ['store/a_test.go', go('if err := ping(); err != nil {')], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tswitch runtime.GOOS {\n\tcase "windows":\n\t\tt.Skip("x")\n\t}\n}\n'],
     ['tests/test_a.py', python('if not shutil.which("docker"):')], ['tests/test_a.py', python('if (\n        not DB\n        or OFF\n    ):')], ['tests/test_a.py', 'try:\n    import numpy\nexcept ImportError:\n    pytest.skip("x", allow_module_level=True)\n'], ['tests/test_a.py', '    if not DB: pytest.skip("x")'], ['tests/test_a.py', 'def test_x(self):\n    if not DB:\n        self.skipTest("x")\n'],
     ['tests/ATest.php', "        if (! extension_loaded('redis')) {\n            $this->markTestSkipped('x');\n        }"], ['spec/a_spec.rb', '  skip "x" unless ENV["DB"]'], ['spec/a_spec.rb', '  if ENV["CI"]\n    skip "x"\n  end'], ['Tests/ATests.swift', '    guard hasNet else {\n        throw XCTSkip("x")\n    }'], ['test/a_test.cpp', '  if (!HasGpu()) {\n    GTEST_SKIP() << "x";\n  }'],
     ['test/a.test.ts', "test('x', () => {\n  if (!process.env.DB) {\n    test.skip();\n  }\n});"],
   ]) assert.equal(write(file, text), null, text);
   for (const [file, text] of [
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif testing.Short() { t.Log(1) }; t.Skip("x")\n}\n'],
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\t/* see https://example.org/issue */ t.Skip("x")\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif testing.Short() { t.Skip("short") }; t.Skip("always")\n}\n'],
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif true { log() } else { t.Skip("x") }\n}\n'], ['src/a_test.cpp', "TEST(A, B) {\n  int n = 1'000; GTEST_SKIP();\n}\n"], ['src/a_test.cpp', "TEST(A, B) {\n  int a = 1'000; GTEST_SKIP(); int b = 2'000;\n}\n"],
+    ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif true /* debug */ { t.Skip("always") }\n}\n'], ['tests/test_a.py', 'def test_a():\n    if True:  # temporary\n        pytest.skip("always")\n'], ['src/a_test.cpp', 'TEST(A, B) {\n  if (true) Run(); else GTEST_SKIP();\n}\n'],
+    ['test/a.test.js', "const u = 'http://x'; it.only('x', () => {});"], ['test/a.test.js', "test('x', () => {\n  test.skip(true /* flaky, for now */, 'temporary');\n});"], ['test/a.test.js', "test('x', () => {\n  if (true /* temporary */) test.skip();\n});"],
+    ['test/a.test.js', "test('x', () => {\n  const route = /api\\//; test.skip();\n});"], ['test/a.test.js', "test('x', () => {\n  test.skip(\n  );\n});"], ['test/a.test.js', "test('x', () => {\n  if (true /* temporarily\n    disabled */) {\n    test.skip();\n  }\n});"], ['test/a.test.js', "const r = /['\"]/; it.only('x', () => {});"],
+    // What looks like a comment inside a text of several lines hides nothing.
+    ['test/a.test.js', "const robots = `\nDisallow: /*\n`;\nit.only('x', () => {});\n/** doc */\n"], ['test/a.test.js', "const robots = `\nDisallow: /*\n`;\ntest('x', () => {\n  test.skip();\n});\n/** doc */\n"],
+    ['tests/PriceTest.php', "<?php\n# vedi src/*\nfunction testA() {\n  $this->markTestSkipped('x');\n}\n/** doc */\n"], ['tests/test_e.py', "@pytest.mark.skipif(True, reason='x')\ndef test_e(): pass\n"], ['src/a_test.cpp', 'TEST(A, B) {\n  if (true) Run();\n  else GTEST_SKIP();\n}\n'], ['tests/test_b.py', '@pytest.mark.skip(reason="# x")\ndef test_b(): pass\n'], ['src/a_test.cpp', 'TEST(A, B) {\n  if (HasGpu()) Run(); GTEST_SKIP();\n}\n'],
     ['store/a_test.go', go('if true {')], ['store/a_test.go', go('if 1 == 1 {')], ['store/a_test.go', go('for _, c := range cases {')], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tt.Skip("x")\n\tif testing.Short() {\n\t}\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tswitch {\n\tcase true:\n\t\tt.Skip("x")\n\t}\n}\n'], ['store/a_test.go', 'func TestX(t *testing.T) {\n\tif false {\n\t} else {\n\t\tt.Skip("x")\n\t}\n}\n'],
     ['tests/test_a.py', python('if True:')], ['tests/test_a.py', python('if DB or True:')], ['tests/test_a.py', python('with ctx():')], ['tests/test_a.py', 'if DB:\n    x = 1\ndef test_x():\n    pytest.skip("x")\n'],
     ['spec/a_spec.rb', '  skip "x" if true'], ['spec/a_spec.rb', '  skip "broken if slow"'], ['tests/ATest.php', '        if (true) {\n            $this->markTestSkipped();\n        }'], ['test/a.test.ts', "test('x', () => {\n  test.skip();\n});"],
@@ -1062,7 +1127,18 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
   const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), 'guard-hook.mjs');
   const project = mkdtempSync(path.join(os.tmpdir(), 'guard-odd-'));
   mkdirSync(path.join(project, 'src'));
-  const answer = (input) => spawnSync('node', [hook], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', cwd: project, timeout: 60_000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+  // From a file: with 300 KB in a pipe, macOS now and then does not tell spawnSync that it may write the
+  // rest, and the two processes wait for each other.
+  const answer = (input) => {
+    const file = path.join(project, 'input.json');
+    writeFileSync(file, typeof input === 'string' ? input : JSON.stringify(input));
+    const stdin = openSync(file);
+    try {
+      return spawnSync('node', [hook], { stdio: [stdin, 'pipe', 'pipe'], encoding: 'utf8', cwd: project, timeout: 60_000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+    } finally {
+      closeSync(stdin);
+    }
+  };
   try {
     for (const input of ['null', '1', '[]', '{}', '']) {
       const { status, stdout } = answer(input);
@@ -1072,11 +1148,13 @@ test('the hook answers whatever arrives: null, a folder as target, a very long l
     assert.match(ask.stdout, /"ask"/, ask.stderr);
     for (const [file, content] of [
       ['eslint.config.js', 'a'.repeat(300_000)], ['eslint.config.js', 'a/'.repeat(150_000)], ['src/a.ts', 'postgres://a:'.repeat(50_000)], ['test/a.test.ts', 'x ? describe : describe.skip;'.repeat(20_000)], ['test/a.test.ts', 'x ? describe : describe.skip;\n'.repeat(20_000)],
-      ['test/a.test.ts', 'it.skip('.repeat(50_000)], ['test/a.test.ts', "it('a', {".repeat(50_000)], ['test/a_test.go', '\tt.Skip("x")\n'.repeat(20_000)], ['tests/test_a.py', 'pytest.mark.skipif('.repeat(30_000)], ['package.json', 'npm test || true '.repeat(20_000)],
+      ['test/a.test.ts', 'it.skip('.repeat(50_000)], ['test/a.test.ts', "it('a', {".repeat(50_000)], ['test/a_test.go', '\tt.Skip("x")\n'.repeat(20_000)], ['tests/test_a.py', 'pytest.mark.skipif('.repeat(30_000)], ['package.json', 'npm test || true '.repeat(20_000)], ['test/a_test.go', '// ' + '\\"'.repeat(100_000) + ' t.Skip("x")'], ['test/a_test.go', 'x ' + '\\" '.repeat(80_000) + 't.Skip("x")'], ['a_test.cpp', 'if (ok) { GTEST_SKIP(); } '.repeat(12_000)], ['a_test.go', `${'/* '.repeat(100_000)}t.Skip("x")`],
     ]) {
       const from = Date.now();
       const { status, signal, error, stderr } = answer({ tool_name: 'Write', tool_input: { file_path: path.join(project, file), content } });
-      assert.equal(status, 0, `${file}: ${content.slice(0, 20).trim()} (${signal ?? status}, ${error?.code ?? 'no error'}, ${Date.now() - from} ms) ${stderr.slice(0, 300)}`);
+      // On one line, the cause first: doctor shows only the start.
+      assert.equal(status, 0, `status=${status} signal=${signal} error=${error?.code} ms=${Date.now() - from} ${file} ${JSON.stringify(content.slice(0, 20))} ${JSON.stringify((stderr ?? '').slice(-300))}`);
+      assert.ok(Date.now() - from < 10_000, `${Date.now() - from} ms ${file} ${JSON.stringify(content.slice(0, 20))}`);
     }
     for (const command of ['docker run ' + 'down '.repeat(20_000), 'aws s3 ' + 'cp '.repeat(50_000), "sed -i '" + 's/a'.repeat(50_000) + "' f"]) assert.equal(answer({ tool_name: 'Bash', tool_input: { command } }).status, 0, command.slice(0, 20));
   } finally {

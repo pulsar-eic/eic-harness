@@ -18,7 +18,7 @@ function withRepo(run) {
     git('config', 'user.email', 'test@example.invalid');
     git('config', 'user.name', 'test');
     mkdirSync(path.join(root, 'harness/.tools/bin'), { recursive: true });
-    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'models.mjs', 'review.mjs', 'verified.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs', 'skill-route.mjs', 'project.mjs', 'rls-condition.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) {
+    for (const file of ['diff-risk.sh', 'plan-drift.mjs', 'metrics.mjs', 'models.mjs', 'review.mjs', 'verified.mjs', 'errors.mjs', 'source-files.mjs', 'unsafe-text.mjs', 'skill-route.mjs', 'project.mjs', 'rls-condition.mjs', 'test-integrity.mjs', 'profiles.json', 'skills.claude.json', 'ticket-types.json']) {
       copyFileSync(path.join(path.dirname(script), file), path.join(root, 'harness', file));
     }
     const stub = (file, body) => {
@@ -155,9 +155,38 @@ test('a tidying needs tests that hold the results: its own, or the ones it names
     assert.match(none.stdout, /nothing holds the results of today in demo T1/);
     const named = step('2\n', 'Già fissati da: `src/price_test.go`');
     assert.equal(named.status, 0, named.stdout + named.stderr);
+    for (const wrong of ['src/', './src', 'tests/']) assert.match(step('2b\n', `Già fissati da: ${wrong}`).stdout, /not a test of this repository/, wrong);
     assert.match(step('3\n', 'Già fissati da: src/manca_test.go').stdout, /not a test of this repository: src\/manca_test\.go/);
     write('src/price_test.go', 'changed\n');
     assert.match(step('4\n', "Gia' fissati da: src/price_test.go").stdout, /rewrites the tests that hold/);
+    write('src/price_test.go', 'changed again\n');
+    assert.match(step('5\n', 'Già fissati da: ./src/price_test.go').stdout, /rewrites the tests that hold/);
+  });
+});
+
+test('a test that was taken away holds nothing', () => {
+  withRepo((root, run) => {
+    const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    const write = (name, text) => {
+      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      writeFileSync(path.join(root, name), text);
+    };
+    write('docs/slices/demo/FILES.md', '## Da modificare\n\n- `src/`\n');
+    write('docs/slices/demo/TICKETS.md', '## T1 — prezzo\nTipo: riordino\n');
+    write('src/price_test.go', 'held\n');
+    git('add', '.');
+    git('commit', '-qm', 'feat: inizio');
+    write('src/new_test.go', 'held\n');
+    git('add', '.');
+    git('commit', '-qm', 'test(demo): nuovo (demo T1)');
+    git('rm', '-q', 'src/price_test.go', 'src/new_test.go');
+    git('commit', '-qm', 'test(demo): via (demo T1)');
+    // A copy that nobody committed holds nothing either.
+    write('src/new_test.go', 'held\n');
+    write('src/price.go', '1\n');
+    git('add', 'src/price.go');
+    git('commit', '-qm', 'refactor(demo): in ordine (demo T1)', '-m', 'Rischio: nessuno');
+    assert.match(run().stdout, /nothing holds the results of today/);
   });
 });
 

@@ -12,6 +12,7 @@ test('a code commit of a ticket needs a "Rischio:" line; docs and tests do not',
   assert.equal(missingRisk('feat(api): x (s T1)', 'corpo\n'), true);
   assert.equal(missingRisk('feat(api): x (s T1)', 'corpo\n\nRischio: la cache\n'), false);
   assert.equal(missingRisk('fix(web): y (s T2)', 'Rischio:\n'), true);
+  assert.equal(missingRisk('fix(web): y (s T2)', 'Rischio:\nCausa: stati\n'), true);
   assert.equal(missingRisk('docs(slices): z (s T1)', ''), false);
   assert.equal(missingRisk('test(api): rosso (s T1)', ''), false);
 });
@@ -36,6 +37,10 @@ test('only backticked paths of modifiable sections are planned', () => {
     'apps/web/e2e/*.spec.ts',
     'apps/api/src/new-module/',
   ]);
+});
+
+test('a file of the root without an extension may be planned', () => {
+  assert.deepEqual(plannedPaths('## Da modificare\n- `Makefile`, `Dockerfile`, `gradlew`: `createOrder` e `listStyle`'), ['Makefile', 'Dockerfile', 'gradlew']);
 });
 
 test('a file outside the plan is reported; a read-only one counts as outside', () => {
@@ -65,10 +70,14 @@ test('a fix may not rewrite a test file of the red commit; code and other files 
     ['apps/api/src/x/__tests__/x.spec.ts'],
   );
   assert.deepEqual(redTestsTouched(['apps/api/src/x/x.service.ts'], red), []);
-  for (const file of ['pkg/price_test.go', 'spec/price_spec.rb', 'src/PriceTest.java']) assert.deepEqual(redTestsTouched([file], [file]), [file]);
+  for (const file of ['pkg/price_test.go', 'spec/price_spec.rb', 'src/PriceTest.java', 'src/price_test.cpp', 'src/PriceIT.java']) assert.deepEqual(redTestsTouched([file], [file]), [file]);
   assert.deepEqual(redTestsTouched(['apps/ai/tests/test_ocr.py'], ['apps/ai/tests/test_ocr.py']), [
     'apps/ai/tests/test_ocr.py',
   ]);
+});
+
+test('a document among the tests is not a test', () => {
+  for (const file of ['specs/contract.md', 'tests/README.md', 'test/note.txt']) assert.deepEqual(redTestsTouched([file], [file]), [], file);
 });
 
 test('a diff inside the plan is clean', () => {
@@ -111,6 +120,12 @@ test('file names with accents are compared as they are written', (t) => {
     commit(`fix: x ${fix}`, { 'test/più.test.mjs': `${fix} cambiato` });
     assert.match(drift().stdout, /rewrites the red test/, red);
   }
+  // A file moved into the plan leaves the place it had.
+  rmSync(path.join(cwd, 'docs/città.md'));
+  commit('chore: base', { 'src/vecchio.md': 'uno\ndue\ntre\n' });
+  git('mv', 'src/vecchio.md', 'docs/città.md');
+  commit('feat: sposta (demo T6)', {});
+  assert.match(drift().stdout, /1 file outside[\s\S]*src\/vecchio\.md/);
   commit('test: altro (demo T44)', { 'test/più.test.mjs': '44' });
   commit('fix: x (demo T5)', { 'test/più.test.mjs': '5' });
   assert.equal(drift().status, 0, 'the red test of another ticket');

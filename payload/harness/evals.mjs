@@ -20,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { superviseSync } from './supervise.mjs';
+
 const TIMEOUT_MS = 5 * 60 * 1000;
 // In the git common dir: the last full run, its commit and its score.
 export const EVALS_STAMP = 'harness-evals.json';
@@ -111,7 +113,7 @@ function runCodexCase(evalCase, { codex, cwd }) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'eval-codex-'));
   const last = path.join(dir, 'last.txt');
   try {
-    const result = spawnSync(
+    const result = superviseSync(
       codex,
       ['exec', '--skip-git-repo-check', '-s', 'read-only', '-o', last, evalCase.prompt],
       { cwd, encoding: 'utf8', input: '', timeout: TIMEOUT_MS, maxBuffer: 16 << 20 },
@@ -136,7 +138,7 @@ function runCodexCase(evalCase, { codex, cwd }) {
 // `broken`: the model never did the work (network, quota, no answer), so nothing was measured.
 export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIMEOUT_MS, codex = process.env.HARNESS_CODEX_BIN || 'codex' }) {
   if (evalCase.runtime === 'codex') return runCodexCase(evalCase, { codex, cwd });
-  const result = spawnSync(
+  const result = superviseSync(
     claude,
     [
       '-p',
@@ -164,11 +166,15 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 256 << 20 },
   );
   // A run stopped by --max-turns still ends with a result event: judge what it did.
-  const { answer, calls } = parseStream(result.stdout ?? '');
-  // It may have finished and never left: what it said and what it cost are there.
-  if (result.error) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`], answer: answer ?? '', calls, ...spent(result.stdout ?? '') };
+  const { answer, calls, said } = parseStream(result.stdout ?? '');
+  // An ending without words does not hide what was said before it.
+  const words = answer || said;
+  // The limit of the subscription comes first: a program that says so and never leaves was not slow.
   const refused = refusal(result.stdout ?? '');
-  if (refused) return { ok: false, broken: true, failures: [refused], answer: answer ?? '', calls, ...spent(result.stdout ?? '') };
+  if (refused) return { ok: false, broken: true, failures: [refused], answer: words, calls, ...spent(result.stdout ?? '') };
+  // It finished and never left: the work is there, and is judged like any other.
+  const finished = answer !== null && result.error?.code === 'ETIMEDOUT';
+  if (result.error && !finished) return { ok: false, broken: true, timedOut: result.error.code === 'ETIMEDOUT', failures: [`${claude}: ${result.error.message}`], answer: words, calls, ...spent(result.stdout ?? '') };
   if (evalCase.model) {
     const events = (result.stdout ?? '')
       .trim()
@@ -183,7 +189,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     const responses = events.filter((event) => event.type === 'assistant');
     const last = events.at(-1);
     if (
-      result.status !== 0 ||
+      (result.status !== 0 && !finished) ||
       !responses.length ||
       responses.some(
         (event) => !event.message?.model?.startsWith('claude-' + evalCase.model + '-'),
@@ -199,26 +205,17 @@ export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIM
     }
   }
   if (answer === null) {
-    // Cut before its end: what the agent had said so far.
-    const said = (result.stdout ?? '').split('\n').flatMap((line) => {
-      try {
-        const event = JSON.parse(line);
-        return event.type === 'assistant' ? (event.message?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text) : [];
-      } catch {
-        return [];
-      }
-    });
     const why = result.status !== 0 ? `exit ${result.status}` : 'nessuna riga result nello stream';
     return {
       ok: false,
       broken: true,
       failures: [`${why}: ${(result.stderr || result.stdout).trim().slice(0, 200)}`],
-      answer: said.join('\n'),
+      answer: words,
       calls,
     };
   }
-  const failures = judge(answer, evalCase.expect ?? {}, calls);
-  return { ok: failures.length === 0, failures, answer, calls, ...spent(result.stdout ?? '') };
+  const failures = judge(words, evalCase.expect ?? {}, calls);
+  return { ok: failures.length === 0, failures, answer: words, calls, ...spent(result.stdout ?? '') };
 }
 
 // A skill that loads only sometimes is a defect too: `runs: n` repeats the case and passes only if
@@ -266,6 +263,7 @@ function refusal(stdout) {
 export function parseStream(stdout) {
   let answer = null;
   const calls = [];
+  const said = [];
   for (const line of stdout.split('\n')) {
     let event;
     try {
@@ -275,6 +273,7 @@ export function parseStream(stdout) {
     }
     if (event.type === 'assistant') {
       for (const block of event.message?.content ?? []) {
+        if (block.type === 'text') said.push(block.text);
         if (block.type === 'tool_use')
           calls.push(`${block.name}:${JSON.stringify(block.input ?? {})}`);
       }
@@ -282,7 +281,7 @@ export function parseStream(stdout) {
       answer = String(event.result ?? '');
     }
   }
-  return { answer, calls };
+  return { answer, calls, said: said.join('\n') };
 }
 
 async function main(argv) {
@@ -306,7 +305,8 @@ async function main(argv) {
     }
   };
   for (const evalCase of cases) {
-    const outcome = evalCase.check || evalCase.files ? alone(evalCase) : runRepeated(evalCase, { claude, cwd: root });
+    // What the case starts ends with it: a graph left halfway would stay old in the project.
+    const outcome = evalCase.check || evalCase.files ? alone(evalCase) : runRepeated(evalCase, { claude, cwd: root, env: { ...process.env, HARNESS_GRAPH_REFRESH: '0' } });
     if (outcome.ok) passed += 1;
     const runs = outcome.runs > 1 ? ` (${outcome.passed}/${outcome.runs})` : '';
     console.log(

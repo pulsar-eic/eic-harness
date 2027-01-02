@@ -9,7 +9,7 @@ const WORDS = new Set('and or not in is as on from where select exists any all s
 /** They say of a value only what the value says: a call of theirs knows nothing of the session. */
 const THROUGH = new Set(['any', 'all', 'some', 'array', 'cast', 'coalesce', 'nullif', 'in', 'exists', 'and', 'or', 'not', 'select', 'where', 'on', 'from', 'when', 'then', 'else', 'case', 'is', 'as', 'join', 'using']);
 /** Functions of PostgreSQL that take a value and know nothing of who is asking. */
-const PLAIN = /^(?:lower|upper|length|char_length|md5|abs|isfinite|trim|btrim|ltrim|rtrim|left|right|substr|substring|concat|concat_ws|replace|to_char|to_json|to_jsonb|greatest|least|row|quote_literal|quote_ident|hashtext|uuid|text|round|floor|ceil|mod|sign|num_nulls|num_nonnulls|starts_with|octet_length|bit_length|ascii|reverse|initcap|overlay|translate|position|strpos|cardinality|array_length|pg_typeof|encode|decode|sha256|hashtextextended|format|json_build_object|jsonb_build_object|to_number)$/;
+const PLAIN = /^(?:lower|upper|length|char_length|md5|abs|isfinite|trim|btrim|ltrim|rtrim|left|right|substr|substring|concat|concat_ws|replace|to_char|to_json|to_jsonb|greatest|least|row|quote_literal|quote_ident|hashtext|uuid|text|round|floor|ceil|mod|sign|num_nulls|num_nonnulls|starts_with|octet_length|bit_length|ascii|reverse|initcap|overlay|translate|position|strpos|cardinality|array_length|pg_typeof|encode|decode|sha256|hashtextextended|format|json_build_object|jsonb_build_object|to_number|now|clock_timestamp|random|gen_random_uuid|uuid_generate_v4)$/;
 /** Of these, the ones that keep two different customers different. */
 const WHOLE = /^(?:pg_catalog\.)?(?:lower|upper|concat|concat_ws|trim|btrim|text|uuid|md5|sha256)$/;
 /** They give a row even when they find none. */
@@ -25,7 +25,9 @@ const knowsNothing = (name) => PLAIN.test(name.replace(/^pg_catalog\./, ''));
 const cuts = (type, length) => type === 'boolean' || type === 'bool' || (/^(?:pg_catalog\.)?(?:"char"|char|character|character varying|varchar|bpchar|bit|name)$/.test(type) && (length === null ? /char"?$|character$|bit$/.test(type) && !/varchar$|bpchar$/.test(type) : length < 36));
 const isCall = (nodes, i) => word(nodes[i]) && nodes[i + 1]?.type === 'group' && nodes[i + 1].open === '(' && !THROUGH.has(nodes[i].text);
 const SETS = ['union', 'intersect', 'except'];
-const isQuery = (nodes) => nodes.some((node) => node.type === 'word' && SETS.includes(node.text)) || ((word(nodes[0], 'select') || word(nodes[0], 'with')) && nodes.some((node) => word(node, 'from')));
+const isQuery = (nodes) => nodes.some((node) => node.type === 'word' && SETS.includes(node.text)) || ((word(nodes[0], 'select') || word(nodes[0], 'with')) && nodes.some((node) => word(node, 'from') || word(node, 'where')));
+
+const constant = (node) => word(node, 'true') || word(node, 'false') || word(node, 'null') || /^'(?:t|f|true|false)'$/i.test(node?.type === 'text' ? node.text : '');
 
 /** What a list of nodes holds: the column outside subqueries, something the session decides, something that loses a part of the value. */
 function holds(nodes, { column }) {
@@ -63,8 +65,8 @@ function parse(sql, names) {
     if (token === '::') {
       let type = next((i += 1)) ?? '';
       if ((type === 'character' && next(i + 1) === 'varying') || (type === 'double' && next(i + 1) === 'precision')) type += ` ${next((i += 1))}`;
-      // Two customers that a cast makes equal: what is left is not the column any more.
-      if (cuts(type, next(i + 1) === '(' ? Number(next(i + 2)) : null)) nodes.push({ type: 'sign', text: '::' });
+      // Two customers that a cast makes equal: what is left is not the column any more. true::boolean is true.
+      if (!(/^bool(?:ean)?$/.test(type) && constant(nodes.at(-1))) && cuts(type, next(i + 1) === '(' ? Number(next(i + 2)) : null)) nodes.push({ type: 'sign', text: '::' });
       if (next(i + 1) === '(') while (i + 1 < tokens.length && next((i += 1)) !== ')');
       if (['with', 'without'].includes(next(i + 1)) && next(i + 2) === 'time') i += 3;
       while (next(i + 1) === '[') while (i + 1 < tokens.length && next((i += 1)) !== ']');
@@ -80,6 +82,14 @@ function parse(sql, names) {
       // "user" is a column with that name, not who is asking.
       if (token[0] === '"' && (ROLES.has(text) || WORDS.has(text) || THROUGH.has(text))) nodes.push({ type: 'word', text: `"${text}"` });
       else if (text === 'collate') i += 1;
+      else if (text === 'operator' && tokens[i + 1] === '(') {
+        // OPERATOR(pg_catalog.=) is =.
+        const end = tokens.indexOf(')', i);
+        if (end > i) {
+          nodes.push({ type: 'sign', text: tokens[end - 1].replace(/^\./, '') });
+          i = end;
+        }
+      }
       else if (text === 'case') stack.push({ open: 'case', nodes: [] });
       else if (text === 'end' && stack.at(-1).open === 'case') close();
       else nodes.push({ type: 'word', text });
@@ -116,6 +126,7 @@ function conditionsOf(nodes) {
   let joins = [];
   let where = [];
   let to = [];
+  let using = [];
   let kind = null;
   nodes.forEach((node, i) => {
     const text = node.type === 'word' && !isCall(nodes, i) ? node.text : null;
@@ -123,11 +134,12 @@ function conditionsOf(nodes) {
       if (text === 'join') {
         // Here also the rows found so far may be missing.
         if (kind === 'right' || kind === 'full') joins = [];
-        joins.push({ kind, source: [], on: [] });
+        joins.push({ kind, source: [], on: [], using: [] });
         to = joins.at(-1).source;
         kind = null;
       } else if (text !== 'outer') kind = text;
     } else if (text === 'on' && joins.length) to = joins.at(-1).on;
+    else if (text === 'using' && joins.length) to = joins.at(-1).using;
     else if (text === 'where') to = where;
     else if (['group', 'order', 'limit', 'having', 'offset', 'fetch', 'for'].includes(text)) to = [];
     else to.push(node);
@@ -141,7 +153,7 @@ function conditionsOf(nodes) {
     return (sides.length === 2 && sides.some((side) => of(bare(side)))) || (own.length === 4 && of(own.slice(0, 1)) && ['is', 'not', 'null'].every((text, at) => word(own[at + 1], text)));
   });
   const holding = joins.filter(({ kind: how, source }) => how === null || how === 'inner' || (how === 'left' && source.length && wanted(last(source.at(-1).text ?? ''))));
-  return [where, ...holding.map(({ on }) => on)].filter((own) => own.length);
+  return { conditions: [where, ...holding.map(({ on }) => on)].filter((own) => own.length), using: holding.flatMap((join) => join.using) };
 }
 
 /** ((a)) is a, (SELECT a AS b) is a, CAST(a AS text) is a. A list stays a list. */
@@ -153,6 +165,7 @@ function bare(nodes) {
     else if (word(nodes[0], 'select') && !isQuery(nodes)) nodes = split(nodes.slice(1), 'as')[0];
     else if (nodes.length === 2 && word(nodes[0], 'cast') && nodes[1].type === 'group') {
       const [value, type = []] = split(nodes[1].nodes, 'as');
+      if (value.length === 1 && constant(value[0])) return value;
       const size = type.find((node) => node.type === 'group');
       if (cuts(type.filter((node) => node.type === 'word').map(({ text }) => text).join(' '), size ? Number(size.nodes[0]?.text) : null)) return nodes;
       nodes = value;
@@ -161,15 +174,38 @@ function bare(nodes) {
   }
 }
 
+/** A query as people write it: PostgreSQL prints profiles.id for id, and a parenthesis around each condition. */
+function asWritten(nodes) {
+  const from = isQuery(nodes) ? nodes.findIndex((node) => word(node, 'from')) : -1;
+  if (from < 0) return nodes;
+  const after = nodes.findIndex((node, i) => i > from && word(node) && ['where', 'group', 'order', 'limit', 'having', 'offset', 'fetch', 'for', ...SETS].includes(node.text));
+  const source = nodes.slice(from + 1, after < 0 ? nodes.length : after);
+  let own = nodes;
+  if (source.length === 1 && word(source[0]) && !nodes.some((node) => node.type === 'word' && SETS.includes(node.text))) {
+    const prefix = `${last(source[0].text)}.`;
+    const strip = (node) => (node.type === 'group' ? (node.query ? node : { ...node, nodes: node.nodes.map(strip) }) : word(node) && node !== source[0] && node.text.startsWith(prefix) ? { ...node, text: node.text.slice(prefix.length) } : node);
+    own = nodes.map(strip);
+  }
+  const where = own.findIndex((node) => word(node, 'where'));
+  if (where < 0) return own;
+  const stop = own.findIndex((node, i) => i > where && word(node) && ['group', 'order', 'limit', 'having', 'offset', 'fetch', 'for', ...SETS].includes(node.text));
+  const end = stop < 0 ? own.length : stop;
+  const condition = bare(own.slice(where + 1, end));
+  const parts = split(condition, 'or').length > 1 ? [condition] : split(condition, 'and').map((part) => (split(bare(part), 'or').length > 1 ? part : bare(part)));
+  return [...own.slice(0, where + 1), ...parts.flatMap((part, i) => (i ? [{ type: 'word', text: 'and' }, ...part] : part)), ...own.slice(end)];
+}
+
 /** One way to write an expression, to compare two. Too deep to be read, it is equal to nothing: it throws. */
 function written(nodes, depth = 0) {
   if (depth > DEEP) throw new RangeError('expression too deep');
-  const own = bare(nodes);
+  const own = asWritten(bare(nodes));
   return own.map((node, i) => {
-    if (node.type !== 'group') return node.text;
+    if (node.type !== 'group') return node.type === 'word' ? node.text.replace(/^public\./, '') : node.text;
     if (word(own[i - 1]) && !WORDS.has(own[i - 1].text)) return `(${split(node.nodes, ',').map((part) => written(part, depth + 1)).join(',')})`;
     if (node.open === '[') return `[${written(node.nodes, depth + 1)}]`;
     if (node.open === 'case') return `case(${written(node.nodes, depth + 1)})`;
+    const items = split(node.nodes, ',');
+    if (items.length > 1 && !node.query) return `(${items.map((part) => written(part, depth + 1)).join(',')})`;
     const inner = bare([node]);
     // (a -> 'b') ->> 'c' is read from the left anyway: pg_dump writes the parenthesis, people do not.
     const arrows = (nodes) => nodes.filter(({ type }) => type === 'sign').every(({ text }) => /^->>?$/.test(text));
@@ -194,11 +230,27 @@ function always(nodes, depth = 0) {
   return (own.length === 1 && (word(own[0], 'true') || /^'(?:t|true)'$/i.test(own[0].text ?? ''))) || (sides.length === 2 && same(bare(sides[0]), bare(sides[1])));
 }
 
+/** A name that PostgreSQL takes without quotes, and that can stand in an expression as it is. */
+export const isColumnName = (name) => typeof name === 'string' && /^[a-z_][a-z0-9_]*$/.test(name);
+
 /** Whether `expression` may stand for the customer of the session: something says who is asking, and it is not the row. */
 export function namesSession(expression, column) {
   const nodes = parse(expression, { column });
   const { column: row, session } = holds(nodes, { column });
-  return session && !row;
+  const own = bare(nodes);
+  // A value, not a comparison; the one inside a subquery is its own business.
+  return session && !row && (isQuery(own) || !own.some(({ type, text }) => type === 'sign' && /^(?:[=<>]|[<>!]=|<>)$/.test(text)));
+}
+
+/** app.is_admin() OR app.is_support(): nothing but answers of functions of the project, which a reading does not know; false opens nothing. */
+export function asksProject(condition) {
+  const asks = (nodes, depth = 0) => {
+    const own = bare(nodes);
+    const parts = split(own, 'and', 'or');
+    if (parts.length > 1) return depth < DEEP && parts.every((part) => asks(part, depth + 1));
+    return no(own) || (own.length === 2 && isCall(own, 0) && !own[0].text.startsWith('pg_catalog.') && !knowsNothing(own[0].text));
+  };
+  return asks(parse(condition, { column: null }));
 }
 
 /**
@@ -208,7 +260,7 @@ export function namesSession(expression, column) {
 export function isolates(condition, { column, table }, expression) {
   const names = { column, table };
   if (expression && !namesSession(expression, column)) return false;
-  const wanted = expression && written(parse(expression, names));
+  let wanted = null;
 
   const columnOf = (nodes) => (nodes.length === 1 && word(nodes[0]) && !WORDS.has(nodes[0].text) && !ROLES.has(nodes[0].text) ? nodes[0].text : null);
   const ownRow = (name) => name !== null && last(name) === column && (!name.includes('.') || last(name.slice(0, name.lastIndexOf('.'))) === table);
@@ -251,18 +303,43 @@ export function isolates(condition, { column, table }, expression) {
   // app.is_member(tenant_id): a function of the project that is told whose row it is.
   const answers = (nodes, inside) => !wanted && (!inside || inside.linked) && nodes.length === 2 && isCall(nodes, 0) && !nodes[0].text.startsWith('pg_catalog.') && !knowsNothing(nodes[0].text) && nodes[1].column;
 
-  function query(nodes, depth, outer = false) {
+  // (SELECT count(*) = 0 …) finds the members and lets in the others: it has to say yes only to a row found.
+  const affirms = (nodes) => branches(nodes).parts.every((part) => {
+    const given = selected(part);
+    if (!given.length || no(given)) return false;
+    if (given.some((node) => word(node, 'not') || word(node, 'or'))) return false;
+    if (!given.some((node, i) => isCall(given, i) && TOTALS.test(node.text))) return true;
+    return part.some((node) => word(node, 'group')) || someRows(given) || /^(?:bool_or|bool_and|every)$/.test(given[0].text) && given.length === 2;
+  });
+
+  // The parent of the row and a member of its customer, put together on the column of the customer.
+  const throughParent = (conditions, using, known) => {
+    const sides = conditions.flatMap((own) => split(bare(own), 'and')).map((part) => bare(part)).filter((part) => !part.some((node) => word(node, 'or') || word(node, 'not'))).map((part) => split(part, '=').map((side) => bare(side))).filter((pair) => pair.length === 2);
+    const joined = using.some((node) => node.column) || sides.some(([a, b]) => {
+      const names = [columnOf(a), columnOf(b)];
+      return names.every((name) => name?.includes('.') && !ownRow(name)) && names.some((name) => last(name) === column) && names[0].split('.').at(-2) !== names[1].split('.').at(-2);
+    });
+    return joined && (known || sides.some(([a, b]) => [[a, b], [b, a]].some(([mine, who]) => columnOf(mine) !== null && !ownRow(columnOf(mine)) && columnOf(who) === null && holds(who, names).session && !holds(who, names).column)));
+  };
+
+  // `outer`: the rows are of this row already; `parent`: the query around is of its parent; `known`: what comes out is compared with who is asking.
+  function query(nodes, depth, { outer = false, parent = false, known = false } = {}) {
     const { parts, one } = branches(nodes);
     return parts[one ? 'some' : 'every']((part) => {
       const from = part.findIndex((node) => word(node, 'from'));
-      if (from < 0) return false;
+      if (from < 0) {
+        // SELECT 1 WHERE …: no other table, the column is the one of this row.
+        const where = part.findIndex((node) => word(node, 'where'));
+        return where >= 0 && judge(part.slice(where + 1), null, depth + 1);
+      }
       // The same table again: the row finds itself, and everybody sees it.
       const again = part.some((node, i) => i > from && word(node) && last(node.text) === table && (['from', 'join'].includes(part[i - 1].text) || part[i - 1].text === ','));
       // Without GROUP BY, HAVING makes one row of no rows: NOT EXISTS in other words.
       const having = part.findIndex((node) => word(node, 'having'));
       if (having >= 0 && !part.some((node) => word(node, 'group')) && !someRows(part.slice(having + 1))) return false;
-      const conditions = conditionsOf(part.slice(from));
+      const { conditions, using } = conditionsOf(part.slice(from));
       const linked = outer || conditions.some((own) => links(own));
+      if (!wanted && (linked || parent) && throughParent(conditions, using, known)) return true;
       return conditions.some((own) => judge(own, { itself: again, linked }, depth + 1));
     });
   }
@@ -275,7 +352,8 @@ export function isolates(condition, { column, table }, expression) {
     if (sign === '?') return isColumn(b, inside) && holds(a, names).session;
     // How many, or how much: app.role_level(tenant_id) >= 2, (SELECT count(*) …) > 0.
     if (sign === '>' || sign === '>=') return !other.column && !session && (answers(a, inside) || (isQuery(a) && written(b) === (sign === '>' ? '0' : '1') && query(a, depth + 1)));
-    if (sign !== '=' && sign !== 'in') return word(a[0], 'array') && Boolean(a[1]?.column) && session;
+    // ARRAY[column] @> nobody is true: only what is contained in the session, or meets it, isolates.
+    if (sign !== '=' && sign !== 'in') return sign !== '@>' && ['array', 'to_jsonb', 'jsonb_build_array'].includes(a[0]?.text) && Boolean(a[1]?.column) && session;
     if (isColumn(a, inside) && session) return true;
     const list = a.length === 1 && a[0].type === 'group' ? split(a[0].nodes, ',') : [];
     const values = b.length === 1 && b[0].type === 'group' ? split(b[0].nodes, ',') : [];
@@ -294,14 +372,15 @@ export function isolates(condition, { column, table }, expression) {
       if (sign === '=' && values.length === list.length && compare(bare(list[at]), bare(values[at]), '=', inside, depth + 1)) return true;
     }
     // From the side of the user: who is asking is among the members of the customer of this row.
-    const rows = a.length === 2 && word(a[0], 'any') && a[1].type === 'group' ? a[1].nodes : a;
-    return isQuery(rows) && (session || columnOf(b) !== null) && query(rows, depth + 1, columnOf(b) !== null);
+    let rows = a.length === 2 && word(a[0], 'any') && a[1].type === 'group' ? a[1].nodes : a;
+    if (rows !== a && rows.length === 2 && word(rows[0], 'array') && rows[1].query) rows = rows[1].nodes;
+    return isQuery(rows) && (session || columnOf(b) !== null) && query(rows, depth + 1, { outer: columnOf(b) !== null, known: session && columnOf(b) === null });
   }
 
   function judge(nodes, inside, depth) {
     const own = bare(nodes);
     if (depth > DEEP || !own.length) return false;
-    if (isQuery(own)) return query(own, depth + 1);
+    if (isQuery(own)) return affirms(own) && query(own, depth + 1);
     if (own.length === 1 && own[0].open === 'case') {
       // [when, then, when, then…], and the else: each answer with what it takes to get it.
       const [whens, otherwise] = split(own[0].nodes, 'else');
@@ -346,13 +425,14 @@ export function isolates(condition, { column, table }, expression) {
       if (sign === '=' && always(right)) return judge(left, inside, depth + 1);
       if (sign === '=' && always(left)) return judge(right, inside, depth + 1);
       if (['?', '>', '>='].includes(sign)) return !wanted && compare(left, right, sign, inside, depth);
-      return compare(left, right, sign, inside, depth) || compare(right, left, sign, inside, depth);
+      const turned = { '@>': '<@', '<@': '@>' }[sign] ?? sign;
+      return compare(left, right, sign, inside, depth) || compare(right, left, turned, inside, depth);
     }
     if (own.length !== 2 || own[1].type !== 'group') return false;
     if (word(own[0], 'exists')) {
       const rows = own[1].nodes;
-      const total = selected(rows).some((node, i, all) => isCall(all, i) && TOTALS.test(node.text)) && !rows.some((node) => word(node, 'group'));
-      return isQuery(rows) && !total && query(rows, depth + 1);
+      const total = selected(rows).some((node, i, all) => isCall(all, i) && TOTALS.test(node.text)) && !rows.some((node) => word(node, 'group')) && !someRows(rows.slice(rows.findIndex((node) => word(node, 'having')) + 1));
+      return isQuery(rows) && !total && query(rows, depth + 1, { parent: Boolean(inside?.linked) });
     }
     if (word(own[0], 'coalesce')) {
       const values = split(own[1].nodes, ',');
@@ -362,6 +442,7 @@ export function isolates(condition, { column, table }, expression) {
   }
 
   try {
+    if (expression) wanted = written(parse(expression, names));
     return judge(parse(condition, names), null, 0);
   } catch (error) {
     if (error instanceof RangeError) return false;

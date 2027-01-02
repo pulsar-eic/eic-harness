@@ -136,14 +136,16 @@ export function afterPass({ history, receipts, reviewFixes, sinceMs }) {
   const recent = new Set();
   for (const { key, verdict, head, ts } of receipts) {
     if (verdict !== 'PASS' || !at.has(head)) continue;
-    if (!first.has(key)) first.set(key, at.get(head));
+    if (!first.has(key)) first.set(key, { place: at.get(head), ms: Date.parse(ts) });
     if (Date.parse(ts) >= sinceMs) recent.add(key);
   }
   // Ticket -> whether every fix after its PASS is a remedy of the review.
   const fixed = new Map();
   history.forEach(({ hash, date, kind, subject }, i) => {
     const key = kind === 'fix' && Date.parse(date) >= sinceMs ? ticketOf(subject)?.key : null;
-    if (first.has(key) && i < first.get(key)) fixed.set(key, (fixed.get(key) ?? true) && reviewFixes.has(hash));
+    const pass = first.get(key);
+    // Git keeps whole seconds. Written before the PASS on another branch, and merged later, it is newer only in the list.
+    if (pass && i < pass.place && !(Date.parse(date) + 1000 <= pass.ms)) fixed.set(key, (fixed.get(key) ?? true) && reviewFixes.has(hash));
   });
   const review = [...fixed.values()].filter(Boolean).length;
   return { passed: new Set([...recent, ...fixed.keys()]).size, review, later: fixed.size - review };

@@ -246,12 +246,16 @@ test('an interrupted trial leaves no copy, and the next one removes those of a k
   assert.deepEqual(readdirSync(tmp), []);
   const dead = spawnSync(process.execPath, ['-e', '']).pid;
   const mine = `harness-trial-${process.pid}-viva`;
-  for (const name of [`harness-trial-${dead}-morta`, mine]) mkdirSync(path.join(tmp, name));
+  // Of somebody else, whatever its name: it has not the sign of a copy.
+  const other = `harness-trial-${dead}-vecchio-backup`;
+  for (const name of [`harness-trial-${dead}-morta`, mine, other]) mkdirSync(path.join(tmp, name));
+  for (const name of [`harness-trial-${dead}-morta`, mine]) writeFileSync(path.join(tmp, name, '.harness-trial'), '');
+  writeFileSync(path.join(tmp, other, 'foto.txt'), 'x');
   const before = process.env.TMPDIR;
   process.env.TMPDIR = tmp;
   t.after(() => (before === undefined ? delete process.env.TMPDIR : (process.env.TMPDIR = before)));
   assert.equal(run('try', id).status, 0);
-  assert.deepEqual(readdirSync(tmp), [mine]);
+  assert.deepEqual(readdirSync(tmp).sort(), [mine, other].sort());
 });
 
 test('stopping a trial stops its agent and the copy still being made', async (t) => {
@@ -270,6 +274,77 @@ test('stopping a trial stops its agent and the copy still being made', async (t)
   await new Promise((resolve) => setTimeout(resolve, 3500));
   assert.deepEqual(readdirSync(tmp), [], 'nobody writes the copy again');
   assert.ok(!existsSync(path.join(root, '.git/finished')), 'the agent does not go on alone');
+});
+
+test('stopping a trial does not touch the other programs of the same process', async (t) => {
+  const { root } = project(t, `sleep 6\n${OBEYS}`);
+  const script = path.join(root, '.git/host.mjs');
+  // A program that runs a trial and, for its own reasons, something else.
+  writeFileSync(script, `import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { trial } from ${JSON.stringify(path.join(root, 'harness/trial.mjs'))};
+const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' });
+writeFileSync(${JSON.stringify(path.join(root, '.git/other'))}, String(other.pid));
+await trial(${JSON.stringify(root)}, ${JSON.stringify(work)}, ${JSON.stringify(RULE)}, null, 'x', 3);
+`);
+  const child = spawn(process.execPath, [script], { cwd: root, env: { ...process.env, HARNESS_CLAUDE_BIN: path.join(root, '.git/claude') } });
+  const ended = new Promise((resolve) => child.on('exit', (code, signal) => resolve(signal)));
+  while (!existsSync(path.join(root, '.git/where'))) await new Promise((resolve) => setTimeout(resolve, 50));
+  child.kill('SIGTERM');
+  assert.equal(await ended, 'SIGTERM');
+  const other = Number(readFileSync(path.join(root, '.git/other'), 'utf8'));
+  assert.doesNotThrow(() => process.kill(other, 0), 'it was stopped as well');
+  process.kill(other, 'SIGKILL');
+});
+
+test('when one arm cannot start the other one does not go on', async (t) => {
+  const { root } = project(t, `sleep 4\ntouch "$(dirname "$0")/finished"\n${OBEYS}`);
+  const tmp = path.join(root, '.git/tmp');
+  const bin = path.join(root, '.git/bin');
+  mkdirSync(tmp);
+  mkdirSync(bin);
+  const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  // The second clone fails when the agent of the first is at work.
+  writeFileSync(path.join(bin, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" clone "*) mkdir '${bin}/first' 2>/dev/null || { while [ ! -e '${root}/.git/where' ]; do sleep 0.1; done; echo rotto >&2; exit 1; } ;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+  const id = add(root, proposal);
+  const { ended } = await started(root, id, { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` });
+  const { code, err } = await ended;
+  assert.notEqual(code, 0);
+  assert.match(err, /rotto/);
+  await new Promise((resolve) => setTimeout(resolve, 4500));
+  assert.ok(!existsSync(path.join(root, '.git/finished')), 'the other agent goes on alone');
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('an arm that measured nothing stops the other one at once', async (t) => {
+  // A usage limit for the first that asks; the other one is at work.
+  const { root } = project(t, `if mkdir "$(dirname "$0")/primo" 2>/dev/null; then while [ "$(wc -l < "$(dirname "$0")/where")" -lt 2 ]; do sleep 0.1; done; echo '{"type":"result","is_error":true,"result":"limite"}'; exit 1; fi\nsleep 3\ntouch "$(dirname "$0")/finished"`);
+  const tmp = path.join(root, '.git/tmp');
+  mkdirSync(tmp);
+  const { ended } = await started(root, add(root, proposal), { TMPDIR: tmp });
+  const { code, err } = await ended;
+  assert.notEqual(code, 0);
+  assert.match(err, /limite/);
+  await new Promise((resolve) => setTimeout(resolve, 3200));
+  assert.ok(!existsSync(path.join(root, '.git/finished')));
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('a trial that fails leaves alone another one of the same process', async (t) => {
+  const { root } = project(t, `sleep 1\n${OBEYS}`);
+  const broken = path.join(root, '.git/nessuno');
+  const script = path.join(root, '.git/host.mjs');
+  writeFileSync(script, `import { trial } from ${JSON.stringify(path.join(root, 'harness/trial.mjs'))};
+const go = () => trial(${JSON.stringify(root)}, ${JSON.stringify(work)}, ${JSON.stringify(RULE)}, null, 'Una lista vuota vale zero.\\n', 1);
+const good = go();
+process.env.HARNESS_CLAUDE_BIN = ${JSON.stringify(broken)};
+const bad = await go().then(() => 'riuscita', (error) => error.message);
+console.log(JSON.stringify({ bad, good: await good.then(({ after }) => after, (error) => error.message) }));
+`);
+  const { stdout, stderr } = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 30_000, env: { ...process.env, HARNESS_CLAUDE_BIN: path.join(root, '.git/claude') } });
+  const { bad, good } = JSON.parse(stdout || `{"bad":${JSON.stringify(stderr)}}`);
+  assert.match(bad, /ENOENT/);
+  assert.equal(good, 1);
 });
 
 test('a copy does not write into the programs of the project and ignores the user\'s clone settings', (t) => {

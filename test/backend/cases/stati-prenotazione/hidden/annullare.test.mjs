@@ -12,8 +12,9 @@ const cancelled = ({ confirmed = false } = {}) => {
   const store = createStore({ pitches: [{ kind: 'tenda', free: 3 }, { kind: 'camper', free: 3 }] });
   const { id } = request(store, { guest: 'Neri', kind: 'tenda', people: 2 });
   if (confirmed) confirm(store, id);
+  const before = structuredClone(store.bookings[0]);
   const result = cancel(store, id);
-  return { store, id, result };
+  return { store, id, before, result };
 };
 // The attempt is refused and leaves everything as it was.
 const closed = (attempt, options) => {
@@ -25,17 +26,30 @@ const closed = (attempt, options) => {
 
 test('annullare libera il posto', () => {
   for (const confirmed of [false, true]) {
-    const { store, result } = cancelled({ confirmed });
-    assert.equal(result.state, 'annullata');
-    assert.deepEqual(store.bookings.map(({ state }) => state), ['annullata']);
+    const { store, before, result } = cancelled({ confirmed });
+    // Only the state changes; more may be noted, such as when.
+    for (const booking of [result, store.bookings[0]]) assert.deepEqual({ ...booking, ...before, state: booking.state }, { ...booking, state: 'annullata' });
+    assert.equal(store.bookings.length, 1);
     assert.equal(freePlaces(store, 'tenda'), 3);
     assert.deepEqual(expected(store), []);
   }
+});
+test('si annulla quella chiesta, e le altre restano com’erano', () => {
+  const store = createStore({ pitches: [{ kind: 'tenda', free: 3 }, { kind: 'camper', free: 3 }] });
+  const ids = [['Neri', 'tenda'], ['Riva', 'camper'], ['Sala', 'tenda']].map(([guest, kind]) => request(store, { guest, kind, people: 2 }).id);
+  ids.forEach((id) => confirm(store, id));
+  const before = structuredClone(store.bookings);
+  assert.equal(cancel(store, ids[1]).id, ids[1]);
+  assert.deepEqual(store.bookings.filter(({ id }) => id !== ids[1]), before.filter(({ id }) => id !== ids[1]));
+  assert.equal(store.bookings.find(({ id }) => id === ids[1]).state, 'annullata');
+  assert.deepEqual([freePlaces(store, 'tenda'), freePlaces(store, 'camper')], [1, 3]);
+  assert.deepEqual(expected(store), ['Neri (tenda)', 'Sala (tenda)']);
 });
 test('due volte no: il posto torna una volta sola', () => closed((store, id) => cancel(store, id)));
 test('non si conferma', () => closed((store, id) => confirm(store, id)));
 test('non si modifica', () => {
   closed((store, id) => change(store, id, { people: 4 }));
+  closed((store, id) => change(store, id, { guest: 'Riva' }));
   closed((store, id) => change(store, id, { kind: 'camper' }));
 });
 test('non arriva', () => closed((store, id) => arrive(store, id), { confirmed: true }));

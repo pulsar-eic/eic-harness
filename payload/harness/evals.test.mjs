@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -75,6 +75,7 @@ test('a skill or tool call is seen in the stream; a missing one fails with what 
   assert.deepEqual(parseStream(stream), {
     answer: '',
     calls: ['Skill:{"skill":"implementa","args":"2"}'],
+    said: 'T1',
   });
   withFakeClaude(`cat <<'EOF'\n${stream}\nEOF`, (claude, cwd) => {
     const hit = { prompt: 'x', expect: { tools: ['^Skill:.*"implementa"'] } };
@@ -205,9 +206,78 @@ test('what a run cost and how long it took come with its outcome; a slow one is 
   });
   // It finished and never left: what it cost is known.
   withFakeClaude(`echo '{"type":"result","result":"fatto","total_cost_usd":1.5}'; exec sleep 5`, (claude, cwd) => {
-    const { timedOut, cost, answer } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 1500 });
-    assert.deepEqual([timedOut, cost, answer], [true, 1.5, 'fatto']);
+    // It said that it had finished: the work is judged, a program that does not leave is not a wrong answer.
+    const { ok, timedOut, cost, answer } = runCase({ prompt: 'x', expect: { match: ['fatto'] } }, { claude, cwd, timeoutMs: 1500 });
+    assert.deepEqual([ok, Boolean(timedOut), cost, answer], [true, false, 1.5, 'fatto']);
+    assert.equal(runCase({ prompt: 'x', expect: { match: ['altro'] } }, { claude, cwd, timeoutMs: 1500 }).ok, false);
   });
+});
+
+const gone = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+test('a slow run ends with everything it started, also what does not listen', () => {
+  // The agent ignores the signal, and a program of its own has left its group and its output.
+  const body = `trap '' TERM
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Ho iniziato"},{"type":"tool_use","name":"Read","input":{"file_path":"/x"}}]}}'
+"${process.execPath}" -e 'const c = require("node:child_process").spawn(process.execPath, ["-e", "process.on(\\"SIGTERM\\", () => {}); setTimeout(() => {}, 20000)"], { detached: true, stdio: "ignore" }); require("node:fs").writeFileSync("figlio", String(c.pid)); c.unref(); setTimeout(() => {}, 20000)' &
+while :; do sleep 0.2; done`;
+  withFakeClaude(body, (claude, cwd) => {
+    const from = Date.now();
+    const { timedOut, answer, calls } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 2000 });
+    assert.ok(Date.now() - from < 9000, `${Date.now() - from} ms`);
+    assert.deepEqual([timedOut, answer, calls.length], [true, 'Ho iniziato', 1]);
+    assert.ok(gone(Number(readFileSync(path.join(cwd, 'figlio'), 'utf8'))), 'the program it started goes on');
+  });
+});
+
+test('what a program left behind when it ended is ended too, however it was started', () => {
+  // The one in the middle is gone at once: nobody is left to say whose child the last one is.
+  const last = 'setTimeout(() => {}, 20000)';
+  const middle = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(last)}], { detached: true, stdio: "ignore" }); require("node:fs").writeFileSync("figlio", String(c.pid)); c.unref()`;
+  withFakeClaude(`"${process.execPath}" -e '${middle}'\necho '{"type":"result","result":"fatto"}'`, (claude, cwd) => {
+    assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).answer, 'fatto');
+    assert.ok(gone(Number(readFileSync(path.join(cwd, 'figlio'), 'utf8'))));
+  });
+});
+
+test('an empty ending does not hide what was said before it', () => {
+  const said = `echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Ho iniziato"}]}}'`;
+  for (const end of ['"subtype":"error_max_turns","result":""', '"subtype":"error_max_turns"']) {
+    withFakeClaude(`${said}\necho '{"type":"result",${end},"total_cost_usd":1}'; exec sleep 5`, (claude, cwd) => {
+      const { answer, cost } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 1200 });
+      assert.deepEqual([answer, cost], ['Ho iniziato', 1]);
+    });
+    withFakeClaude(`${said}\necho '{"type":"result",${end}}'`, (claude, cwd) => assert.equal(runCase({ prompt: 'x' }, { claude, cwd }).answer, 'Ho iniziato'));
+  }
+});
+
+test('the answer that is kept is the one that is judged', () => {
+  const stream = `echo '{"type":"assistant","message":{"content":[{"type":"text","text":"T1"}]}}'\necho '{"type":"result","subtype":"success","result":""}'`;
+  withFakeClaude(stream, (claude, cwd) => {
+    assert.equal(runCase({ prompt: 'x', expect: { match: ['T1'] } }, { claude, cwd }).ok, true);
+    assert.equal(runCase({ prompt: 'x', expect: { reject: ['T1'] } }, { claude, cwd }).ok, false);
+  });
+});
+
+test('a usage limit is not a slow run, also when the program never leaves', () => {
+  withFakeClaude(`echo '{"type":"result","is_error":true,"result":"limite raggiunto","total_cost_usd":1}'; exec sleep 5`, (claude, cwd) => {
+    const { broken, timedOut, failures, cost } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 1200 });
+    assert.deepEqual([broken, Boolean(timedOut), cost], [true, false, 1]);
+    assert.match(failures[0], /limite raggiunto/);
+  });
+});
+
+test('a program that is not there is told apart from one that fails', () => {
+  const { broken, timedOut, failures } = runCase({ prompt: 'x' }, { claude: '/nessuno/claude', cwd: import.meta.dirname });
+  assert.deepEqual([broken, Boolean(timedOut)], [true, false]);
+  assert.match(failures[0], /ENOENT/);
 });
 
 test('a run stopped by the limit of turns says so', () => {

@@ -12,7 +12,7 @@ const GATE_PATH =
 const isTestFile = (file) => TEST_PATH.test(file) || file.endsWith('.rs');
 export const isGateFile = (file) => isTestFile(file) || GATE_PATH.test(file);
 // A document that names `it.only` switches nothing off.
-const DOCUMENT = /\.(?:mdx?|txt|rst|adoc)$/i;
+export const DOCUMENT = /\.(?:mdx?|txt|rst|adoc)$/i;
 // Files that hold no JavaScript test; any other extension without rules of its own may.
 const NO_SCRIPT = /\.(?:json\w*|ya?ml|toml|xml|csv|snap|svg|css|sql|log|sh|bash)$|(?:^|\/)[^./]+$/i;
 
@@ -91,9 +91,12 @@ const COMPARES = String.raw`\s*(?:[!=]==?|[<>]=?|\bis(?:\s+not)?\b)\s*`;
 const BOTH_CONSTANT = new RegExp(String.raw`(?<![\w$.)\]])${CONSTANT}${COMPARES}${CONSTANT}\b(?!\s*\()`, 'gi');
 const WITH_CONSTANT = new RegExp(String.raw`(?<=[\w$)\]])${COMPARES}${CONSTANT}\b`, 'gi');
 
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+
 /** `false`, `1 === 2`, `!true` or `false && DB` decide nothing. */
 function decides(condition) {
   let bare = condition
+    .replace(BLOCK_COMMENT, ' ')
     .replace(/(?:^|\s)\/\/.*$/gm, ' ')
     .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1\s*[!=]==?\s*(['"`])(?:\\.|(?!\2)[^\\])*\2/g, ' true ')
     .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, ' ');
@@ -155,6 +158,62 @@ function alwaysOff(name, argument) {
 const BRANCH = /^\s*\}?\s*(?:else\s+)?(?:if|elif|elsif|unless|guard|switch|case|when|else|default)\b/;
 const RESCUE = /^\s*\}?\s*(?:except|catch|rescue)\b/;
 
+/**
+ * The same text twice, as long: `spoken` without comments, `code` also without what is between quotes: what
+ * is left is run. A quote that does not close on its line is not one (a regular expression), nor is the one
+ * inside a number (1'000). In a script a regular expression may hold what looks like a comment (/api\//):
+ * one starts only after a space or a sign that ends something.
+ */
+function readCode(text, { hash, php, raw, triple, script }) {
+  const spoken = Array.from({ length: text.length }, (_, i) => text[i]);
+  const code = spoken.slice();
+  const blank = (from, to, ...targets) => {
+    for (const out of targets) for (let k = from; k < to; k += 1) if (out[k] !== '\n') out[k] = ' ';
+  };
+  let open = new Set();
+  let blocks = !hash;
+  const comments = (i) => !script || i === 0 || /[\s;,(){}]/.test(text[i - 1]);
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '\n') open = new Set();
+    else if ((hash && c === '#') || (php && c === '#' && text[i + 1] !== '[') || (!hash && c === '/' && text[i + 1] === '/' && comments(i))) {
+      const end = text.indexOf('\n', i);
+      blank(i, end < 0 ? text.length : end, spoken, code);
+      i = (end < 0 ? text.length : end) - 1;
+    } else if (blocks && c === '/' && text[i + 1] === '*' && comments(i)) {
+      const end = text.indexOf('*/', i + 2);
+      // Never closed: it is no comment, `a/*.ts` in a list for example. None of the next ones closes either.
+      if (end < 0) {
+        blocks = false;
+        continue;
+      }
+      // Inside a text of several lines it is no comment: the backtick that closes the text is in between.
+      if (script && text.slice(i, end).split('`').length % 2 === 0) {
+        i += 1;
+        continue;
+      }
+      blank(i, end + 2, spoken, code);
+      i = end + 1;
+    } else if ('\'"`'.includes(c) && !open.has(c)) {
+      if (c === "'" && /(?:^|[^\w'])\d[\w']*$/.test(text.slice(Math.max(0, i - 40), i)) && /\w/.test(text[i + 1] ?? '')) continue;
+      const closed = triple && c !== '`' && text.startsWith(c.repeat(3), i) ? text.indexOf(c.repeat(3), i + 3) : -1;
+      if (closed >= 0) {
+        blank(i + 3, closed, code);
+        i = closed + 2;
+        continue;
+      }
+      let end = i + 1;
+      const long = raw && c === '`';
+      while (end < text.length && text[end] !== c && (long || text[end] !== '\n')) end += text[end] === '\\' && !long ? 2 : 1;
+      if (text[end] === c) {
+        blank(i + 1, end, code);
+        i = end;
+      } else open.add(c);
+    }
+  }
+  return { spoken: spoken.join(''), code: code.join('') };
+}
+
 /** For each line, the nearest one above with less indentation: the block it is in. */
 function parents(lines) {
   const open = [];
@@ -168,10 +227,84 @@ function parents(lines) {
   });
 }
 
+/** `if (a) Run()`: where the condition ends, when it has a parenthesis. */
+function conditionEnd(code, from, end) {
+  let inside = 0;
+  for (let k = code.indexOf('(', from); k >= 0 && k < end; k += 1) {
+    if (code[k] === '(') inside += 1;
+    else if (code[k] === ')' && --inside === 0) return k + 1;
+  }
+  return end;
+}
+
+/**
+ * On its own line, is a place in a block or a statement that a condition decides? `line` has no comments,
+ * `code` no texts either; `above`: does a condition decide the `else` that the line starts with? The places are asked from left to right: the line is read once.
+ */
+function decider(line, code, above) {
+  const HEAD = /^\s*(?:else\s+)?(?:if|guard|unless)\b/;
+  const open = [];
+  // The last condition whose block or statement has ended: an `else` belongs to it.
+  let closed = { above };
+  let start = 0;
+  let depth = 0;
+  // The braces of a value, which open no block.
+  let values = 0;
+  let i = 0;
+  const isHead = (from, end) => HEAD.test(code.slice(from, end));
+  const decided = (item, end) => {
+    const text = code.slice(item.start, end);
+    if (/^\s*else\b(?!\s+if\b)/.test(text)) return item.before !== null && (item.before.above ?? decides(line.slice(item.before.start, item.before.end)));
+    return HEAD.test(text) && decides(line.slice(item.start, end));
+  };
+  return (at) => {
+    for (; i < at; i += 1) {
+      const c = code[i];
+      if (c === '(') depth += 1;
+      else if (c === ')') depth -= 1;
+      // A value written in a condition, `p == (T{1})`, is no block.
+      else if (c === '{' && (values || (depth > 0 && isHead(start, i)))) values += 1;
+      else if (c === '}' && values) values -= 1;
+      else if (c === '{') {
+        const block = { start, end: i, before: closed, depth };
+        // Inside a block that a condition decides everything is.
+        block.decided = Boolean(open.at(-1)?.decided) || decided(block, i);
+        open.push(block);
+        [start, closed, depth] = [i + 1, null, 0];
+      } else if (c === '}' && open.length) {
+        const block = open.pop();
+        closed = isHead(block.start, block.end) ? block : null;
+        [start, depth] = [i + 1, block.depth];
+      } else if (c === '}') start = i + 1;
+      // `if err := ping(); err != nil {` goes on after its semicolon.
+      else if (c === ';' && depth <= 0 && !/^\s*(?:else\s+)?if\s+[^(\s]/.test(code.slice(start, i))) {
+        closed = isHead(start, i) ? { start, end: conditionEnd(code, start, i) } : null;
+        start = i + 1;
+      }
+    }
+    return Boolean(open.at(-1)?.decided) || decided({ start, before: closed }, at);
+  };
+}
+
+/** The `if` of the `else` that starts a line, looked for above with the same indentation: does it decide? */
+function elseDecided(lines, index) {
+  const indent = lines[index].search(/\S/);
+  for (let k = index - 1; k >= Math.max(0, index - 200); k -= 1) {
+    const own = lines[k].search(/\S/);
+    if (own >= 0 && own < indent) return false;
+    const head = own === indent ? /^\s*\}?\s*(?:else\s+)?if\b/.exec(lines[k]) : null;
+    if (!head) continue;
+    // `if (` may go on for some lines; without the parenthesis the condition ends with its line.
+    const text = lines.slice(k, index).join('\n');
+    return decides(/^\s*\(/.test(text.slice(head[0].length)) ? text.slice(0, conditionEnd(text, head[0].length, text.length)) : lines[k]);
+  }
+  return false;
+}
+
 /** Does a real condition decide whether this line runs? Blocks are read from the indentation. */
-function underCondition(lines, blocks, index, at, ruby) {
+function underCondition(lines, blocks, index, at, { ruby, hash, here }) {
   const line = lines[index];
-  if (/^\s*(?:el)?if\b/.test(line.slice(0, at)) && decides(line.slice(0, at))) return true;
+  if (hash ? /^\s*(?:el)?if\b/.test(line.slice(0, at)) && decides(line.slice(0, at)) : here(at)) return true;
   if (ruby) {
     const after = /\s(?:if|unless)\s(.*)$/.exec(line.slice(at).replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/g, (found) => `"${'x'.repeat(found.length - 2)}"`).replace(/#.*/, ''));
     if (after && decides(after[1])) return true;
@@ -227,7 +360,28 @@ function disabled(relativePath, text) {
   const language = LANGUAGES.find(([file]) => file.test(relativePath))?.[1];
   const own = language ?? {};
   const script = !language && !NO_SCRIPT.test(relativePath);
-  const judged = script ? withoutConditional(text) : text;
+  const [ruby, python] = [/\.rb$/.test(relativePath), /\.py$/.test(relativePath)];
+  const hash = ruby || python || /\.exs?$/.test(relativePath);
+  const whole = script ? withoutConditional(text) : text;
+  let read = null;
+  const parsed = () => (read ??= readCode(whole, { hash, php: /\.php$/.test(relativePath), raw: /\.go$/.test(relativePath), script, triple: Boolean(language) && !/\.(?:go|rb|php|cc|cpp|c|rs)$/.test(relativePath) }));
+  // A script is read only when something in it asks for it: it may be long.
+  const judged = script ? whole : parsed().spoken;
+  /** What a comment or a text says of a modifier is not one. After a slash, in a script, the quotes may be of a regular expression. */
+  let slashes = null;
+  /** Is there a slash before this place, in its line? */
+  const afterSlash = (at) => {
+    if (!slashes) {
+      slashes = new Uint8Array(whole.length);
+      for (let k = 1; k < whole.length; k += 1) slashes[k] = whole[k - 1] === '/' || (whole[k - 1] !== '\n' && slashes[k - 1]) ? 1 : 0;
+    }
+    return slashes[at] === 1;
+  };
+  const isRun = (at) => {
+    const { spoken, code } = parsed();
+    if (code[at] === whole[at]) return true;
+    return script && spoken[at] === whole[at] && afterSlash(at);
+  };
   const lines = judged.split('\n');
   const found = new Set();
   let line = 0;
@@ -237,23 +391,42 @@ function disabled(relativePath, text) {
     while (at >= next) next += lines[(line += 1)].length + 1;
     found.add(line);
   };
-  if (script) for (const pattern of JS_OFF) for (const { index } of judged.matchAll(pattern)) mark(index);
+  if (script) for (const pattern of JS_OFF) for (const { index } of judged.matchAll(pattern)) if (isRun(index)) mark(index);
   // The same condition is often repeated: it is read once, or a long line of them takes seconds.
   const known = new Map();
   const off = (name, from) => {
     const rest = judged.slice(from, from + 500);
     const key = `${name} ${rest}`;
-    if (!known.has(key)) known.set(key, alwaysOff(name, firstArgument(rest)));
+    if (!known.has(key)) known.set(key, alwaysOff(name, firstArgument(rest.replace(BLOCK_COMMENT, ' '))));
     return known.get(key);
   };
-  for (const match of script ? judged.matchAll(JS_CONDITION) : /\.py$/.test(relativePath) ? judged.matchAll(PY_CONDITION) : [])
-    if (off(match[1] ?? match[2], match.index + match[0].length)) mark(match.index);
-  const atRun = script ? JS_RUNTIME : own.atRun;
+  for (const match of script ? judged.matchAll(JS_CONDITION) : python ? judged.matchAll(PY_CONDITION) : [])
+    if (off(match[1] ?? match[2], match.index + match[0].length) && isRun(match.index)) mark(match.index);
+  const { atRun } = own;
   let blocks = null;
-  for (const [index, content] of lines.entries()) {
-    if (own.off?.test(content)) found.add(index);
-    const skip = atRun?.exec(content);
-    if (skip && !underCondition(lines, (blocks ??= parents(lines)), index, skip.index, /\.rb$/.test(relativePath))) found.add(index);
+  const runs = script ? JS_RUNTIME.test(whole) : Boolean(atRun || own.off);
+  const run = runs ? parsed().code : '';
+  const code = run.split('\n');
+  const spokenLines = script && runs ? parsed().spoken.split('\n') : lines;
+  // By line, where a skip at run time starts. The call of a script may go on in the next line.
+  const places = new Map();
+  if (script) {
+    let [row, start] = [0, 0];
+    for (const { index } of run.matchAll(js(JS_RUNTIME.source))) {
+      while (start + code[row].length < index) start += code[row++].length + 1;
+      places.set(row, [...(places.get(row) ?? []), index - start]);
+    }
+  } else if (atRun) for (const [row, own] of code.entries()) if (atRun.test(own)) places.set(row, Array.from(own.matchAll(new RegExp(atRun.source, `${atRun.flags}g`)), ({ index }) => index));
+  if (own.off) {
+    const off = new RegExp(own.off.source, `${own.off.flags}g`);
+    // What a text says of a decorator is not one: it has to start in the code.
+    for (const [row, content] of lines.entries()) for (const { index } of own.off.test(content) ? content.matchAll(off) : []) if (code[row][index] === content[index]) found.add(row);
+  }
+  for (const [row, starts] of places) {
+    const above = !hash && /^\s*\}?\s*else\b(?!\s+if\b)/.test(code[row]) && elseDecided(spokenLines, row);
+    const here = decider(spokenLines[row], code[row], above);
+    // Each one answers for itself: the first may have a condition and the second none.
+    if (starts.some((at) => !underCondition(spokenLines, (blocks ??= parents(spokenLines)), row, at, { ruby, hash, here }))) found.add(row);
   }
   return found;
 }

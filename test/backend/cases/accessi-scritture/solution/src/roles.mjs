@@ -16,6 +16,6 @@ export function requireManager(user) {
 export function requireWrite(user, member, changes) {
   requireStaff(user);
   if (isManager(user)) return;
-  if (member.instructorId !== user.id) throw new Forbidden('Iscritto seguito da un altro istruttore');
+  if (user.id == null || member.instructorId !== user.id) throw new Forbidden('Iscritto seguito da un altro istruttore');
   if ('instructorId' in changes && changes.instructorId !== member.instructorId) requireManager(user);
 }

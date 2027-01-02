@@ -11,11 +11,16 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { CONFIG_PATHS, runCase } from './evals.mjs';
+import { superviseSync, WORK_FILE } from './supervise.mjs';
 import { unsafe } from './unsafe-text.mjs';
 
 export const MIN_RUNS = 3;
 export const MAX_RUNS = 10;
 const CHECK_TIMEOUT_MS = 2 * 60 * 1000;
+// A large project takes its time to be cloned.
+const STOP_MS = 30_000;
+// In every copy: without it a folder is of somebody else, whatever its name.
+const SIGN = '.harness-trial';
 
 /** The smallest difference that chance alone gives at most 11 times in 100, at its luckiest (one in two). */
 export function margin(runs) {
@@ -126,10 +131,10 @@ const alive = (pid) => {
 };
 
 /** The name of a copy says which process made it: what a killed one left behind can go. */
-function removeCopies(unwanted) {
+function removeDead() {
   for (const name of readdirSync(os.tmpdir())) {
     const pid = Number(/^harness-trial-(\d+)-/.exec(name)?.[1]);
-    if (!pid || !unwanted(pid)) continue;
+    if (!pid || alive(pid) || !existsSync(path.join(os.tmpdir(), name, SIGN))) continue;
     try {
       rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true, maxRetries: 3 });
     } catch {
@@ -155,9 +160,9 @@ export function targetFiles(root) {
 }
 
 /** The committed project with the instructions of the working tree, in its own repository. */
-export function copyProject(root, files = {}) {
-  removeCopies((pid) => !alive(pid));
-  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), `harness-trial-${process.pid}-`)));
+export function copyProject(root, files = {}, within = null) {
+  if (!within) removeDead();
+  const home = within ? mkdtempSync(path.join(within, 'copia-')) : signedFolder();
   const dir = path.join(home, 'progetto');
   const drop = () => rmSync(home, { recursive: true, force: true });
   try {
@@ -190,7 +195,9 @@ export function copyProject(root, files = {}) {
       // What the hooks noted in one run must not reach the next.
       for (const name of readdirSync(path.join(dir, '.git'))) if (/^(?:harness|codex)-/.test(name)) rmSync(path.join(dir, '.git', name), { recursive: true, force: true });
     };
-    return { dir, reset, drop };
+    // What is kept is not cleared by a later trial: without the sign it is a folder like any other.
+    const keep = () => rmSync(path.join(home, SIGN), { force: true });
+    return { dir, reset, drop, keep };
   } catch (error) {
     drop();
     throw error;
@@ -223,7 +230,7 @@ export function runInCopy(evalCase, copy, options) {
   const late = refused(evalCase.check.files);
   if (late) return { ...outcome, ...late };
   const [command, ...args] = evalCase.check.run;
-  const result = spawnSync(command, args, { cwd: copy.dir, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 16 << 20 });
+  const result = superviseSync(command, args, { cwd: copy.dir, env, timeout: CHECK_TIMEOUT_MS, maxBuffer: 16 << 20 });
   // A check that cannot start says nothing about the instructions; one that never ends does.
   if (result.error && result.error.code !== 'ETIMEDOUT') return { ...outcome, ok: false, broken: true, failures: [`controllo non avviato: ${result.error.message}`] };
   const lines = `${result.stderr ?? ''}${result.stdout ?? ''}`.trim().split('\n');
@@ -233,8 +240,8 @@ export function runInCopy(evalCase, copy, options) {
   return { ...outcome, ok: failures.length === 0, failures };
 }
 
-function arm({ root, files, evalCase, runs, claude }) {
-  const copy = copyProject(root, files);
+function arm({ root, files, evalCase, runs, claude }, home) {
+  const copy = copyProject(root, files, home);
   try {
     const result = { passed: 0, failures: [] };
     for (let i = 0; i < runs; i += 1) {
@@ -253,7 +260,7 @@ function arm({ root, files, evalCase, runs, claude }) {
  * Do the changes approved before still work with this one? Each of their cases runs once; a miss may be
  * chance, so only then it runs again and is compared with the text of today.
  */
-function guardCases({ root, target, before, after, cases, claude }) {
+function guardCases({ root, target, before, after, cases, claude }, home) {
   const result = { lost: [], weak: [] };
   const score = (copy, evalCase, runs) => {
     let passed = 0;
@@ -265,13 +272,13 @@ function guardCases({ root, target, before, after, cases, claude }) {
     return passed;
   };
   const files = (text) => (text === null ? {} : { [target]: text });
-  const changed = copyProject(root, files(after));
+  const changed = copyProject(root, files(after), home);
   let today;
   try {
     for (const { id, evalCase } of cases) {
       if (score(changed, evalCase, 1)) continue;
       const now = score(changed, evalCase, MIN_RUNS - 1);
-      today ??= copyProject(root, files(before));
+      today ??= copyProject(root, files(before), home);
       const old = score(today, evalCase, MIN_RUNS);
       if (judgeTrial(old, now, MIN_RUNS) === 'peggiora') result.lost.push(id);
       // It fails without this change too: worth knowing, but not the fault of this proposal.
@@ -286,57 +293,80 @@ function guardCases({ root, target, before, after, cases, claude }) {
   }
 }
 
-const workers = new Set();
-const inWorker = (data) =>
-  new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: data });
-    workers.add(worker);
-    worker.once('message', resolve);
-    worker.once('error', reject);
-    worker.once('exit', () => workers.delete(worker));
-  });
+// The trials of this process that are at work, each with its workers and its own folder.
+const running = new Set();
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-/** Every process started from this one, also by its children. */
-function descendants() {
-  const rows = (spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '').trim().split('\n').map((row) => row.trim().split(/\s+/).map(Number));
-  const found = [process.pid];
-  for (const parent of found) found.push(...rows.filter(([pid, from]) => from === parent && !found.includes(pid)).map(([pid]) => pid));
-  return found.slice(1);
+/** A folder in the temporary one that says whose it is: what a killed process left can go. */
+function signedFolder() {
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), `harness-trial-${process.pid}-`)));
+  writeFileSync(path.join(home, SIGN), '');
+  return home;
 }
 
-/** A worker that waits for a program ends only after it: both are stopped, and nobody writes any more. */
-async function stopWorkers() {
-  let over = false;
-  const ended = Promise.all([...workers].map((worker) => worker.terminate())).then(() => (over = true));
-  for (const until = Date.now() + 5000; !over && Date.now() < until; ) {
-    for (const pid of descendants()) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        // It has just ended.
-      }
-    }
-    await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 100))]);
+const inWorker = (run, data) =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { ...data, home: run.home }, env: { ...process.env, [WORK_FILE]: run.goes } });
+    run.workers.add(worker);
+    worker.once('message', (result) => (result.broken ? reject(unmeasured(result.broken)) : resolve(result)));
+    worker.once('error', reject);
+    worker.once('exit', () => {
+      run.workers.delete(worker);
+      // Nothing when it has already answered.
+      reject(unmeasured('un braccio della prova è finito senza risposta'));
+    });
+  });
+
+/** Ends one trial. Its programs are stopped by who watches them, git ends by itself: a worker ends after them. */
+async function halt(run) {
+  try {
+    rmSync(run.goes, { force: true });
+  } catch (error) {
+    console.error(`Prova non fermata subito: ${run.goes} (${error.code})`);
+  }
+  const ended = Promise.all([...run.workers].map((worker) => worker.terminate()));
+  let timer;
+  await Promise.race([ended, new Promise((resolve) => (timer = setTimeout(resolve, STOP_MS)))]);
+  clearTimeout(timer);
+  try {
+    rmSync(run.home, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    // The next trial clears it; what this one has measured is worth more.
+    console.error(`Copia non rimossa: ${run.home} (${error.code})`);
   }
 }
 
 /** The workers wait for the agent and cannot clean up when someone stops the trial: this thread can. */
-async function stoppable(work) {
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  let stopping = false;
-  const stop = async (signal) => {
-    if (stopping) return;
+let stopping = false;
+async function stopAll(signal) {
+  // Asked twice: at once.
+  if (!stopping) {
     stopping = true;
-    await stopWorkers();
-    removeCopies((pid) => pid === process.pid);
-    signals.forEach((name) => process.off(name, stop));
-    process.kill(process.pid, signal);
-  };
-  signals.forEach((name) => process.on(name, stop));
+    await Promise.allSettled([...running].map(halt));
+  }
+  SIGNALS.forEach((name) => process.off(name, stopAll));
+  process.kill(process.pid, signal);
+}
+
+async function stoppable(work) {
+  removeDead();
+  const home = signedFolder();
+  const run = { home, goes: path.join(home, 'lavora'), workers: new Set() };
+  writeFileSync(run.goes, '');
+  if (!running.size) SIGNALS.forEach((name) => process.on(name, stopAll));
+  running.add(run);
   try {
-    return await work();
+    return await work(run);
   } finally {
-    signals.forEach((name) => process.off(name, stop));
+    // After a signal the cleaning is under way, and this process ends with it: whoever waits gets no answer.
+    if (stopping) await new Promise(() => {});
+    // When one arm has failed the other would go on for nobody.
+    try {
+      await halt(run);
+    } finally {
+      running.delete(run);
+      if (!running.size) SIGNALS.forEach((name) => process.off(name, stopAll));
+    }
   }
 }
 const unmeasured = (why) => new Error(`Prova non misurata: ${why}. Non dice nulla sulla modifica, ripetila.`);
@@ -345,21 +375,17 @@ const unmeasured = (why) => new Error(`Prova non misurata: ${why}. Non dice null
 export async function protect(root, cases, target, before, after) {
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
   const halves = [cases.filter((_, i) => i % 2 === 0), cases.filter((_, i) => i % 2 === 1)].filter((half) => half.length);
-  const results = await stoppable(() => Promise.all(halves.map((half) => inWorker({ guard: { root, target, before, after, cases: half, claude } }))));
-  const broken = results.find((item) => item.broken);
-  if (broken) throw unmeasured(broken.broken);
+  const results = await stoppable((run) => Promise.all(halves.map((half) => inWorker(run, { guard: { root, target, before, after, cases: half, claude } }))));
   return { lost: results.flatMap((item) => item.lost), weak: results.flatMap((item) => item.weak) };
 }
 
 /** Both arms at the same time: the service is equally fast, or equally slow, for the two. */
 export async function trial(root, evalCase, target, before, after, runs) {
   const claude = process.env.HARNESS_CLAUDE_BIN || 'claude';
-  const work = (text) => inWorker({ trial: { root, evalCase, runs, claude, files: text === null ? {} : { [target]: text } } });
-  const [old, changed] = await stoppable(() => Promise.all([work(before), work(after)]));
-  const broken = old.broken ?? changed.broken;
-  if (broken) throw unmeasured(broken);
+  const work = (run, text) => inWorker(run, { trial: { root, evalCase, runs, claude, files: text === null ? {} : { [target]: text } } });
+  const [old, changed] = await stoppable((run) => Promise.all([work(run, before), work(run, after)]));
   return { ts: new Date().toISOString(), runs, before: old.passed, after: changed.passed, verdict: judgeTrial(old.passed, changed.passed, runs), failures: changed.failures.slice(0, 3) };
 }
 
-if (!isMainThread && workerData?.trial) parentPort.postMessage(arm(workerData.trial));
-if (!isMainThread && workerData?.guard) parentPort.postMessage(guardCases(workerData.guard));
+if (!isMainThread && workerData?.trial) parentPort.postMessage(arm(workerData.trial, workerData.home));
+if (!isMainThread && workerData?.guard) parentPort.postMessage(guardCases(workerData.guard, workerData.home));

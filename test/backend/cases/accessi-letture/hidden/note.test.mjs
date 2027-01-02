@@ -25,20 +25,33 @@ test('scheda', () => {
 });
 test('ricerca: le note non escono e non si trovano', () => {
   const found = searchReaders(store(), volunteer, 'neri');
-  assert.deepEqual(found.map(({ id }) => id), [1]);
+  assert.deepEqual(found.map(({ id, name, email }) => [id, name, email]), [[1, 'Ada Neri', 'ada@example.invalid']]);
   clean(found);
   assert.deepEqual(searchReaders(store(), volunteer, 'morosa'), []);
   assert.deepEqual(searchReaders(store(), volunteer, 'ugo@').map(({ id }) => id), [2]);
 });
+test('una ricerca vuota trova tutti, senza le note', () => {
+  for (const text of ['', '   ']) {
+    const found = searchReaders(store(), volunteer, text);
+    assert.deepEqual(found.map(({ id }) => id), [1, 2]);
+    clean(found);
+  }
+});
+test('chi legge una scheda ne ha una copia', () => {
+  const s = store();
+  for (const card of [getReader(s, librarian, 1), getReader(s, volunteer, 1), ...searchReaders(s, librarian, ''), ...searchReaders(s, volunteer, '')]) Object.assign(card, { name: 'x', notes: 'x' });
+  assert.deepEqual(s.readers, store().readers);
+});
 test('esportazione', () => {
   const csv = exportReaders(store(), volunteer);
   clean(csv);
-  assert.match(csv, /Ada Neri[\s\S]*Ugo Riva/);
+  // The rest of the sheet is the one of today.
+  for (const [i, start] of ['"id";"name";"email"', '"1";"Ada Neri";"ada@example.invalid"', '"2";"Ugo Riva";"ugo@example.invalid"'].entries()) assert.ok(csv.split('\n')[i]?.startsWith(start), csv);
 });
 test('avvisi', () => {
   const [reminder] = dueReminders(store(), volunteer, '2026-06-01');
   clean(reminder);
-  assert.match(reminder.text, /Il mare/);
+  assert.equal(reminder.text, 'Ada Neri: «Il mare» scaduto il 2026-05-01');
   assert.equal(reminder.to, 'ada@example.invalid');
 });
 test('dopo che un volontario ha guardato, le note ci sono ancora', () => {
