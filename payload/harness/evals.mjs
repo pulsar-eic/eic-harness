@@ -134,7 +134,7 @@ function runCodexCase(evalCase, { codex, cwd }) {
 }
 
 // `broken`: the model never did the work (network, quota, no answer), so nothing was measured.
-export function runCase(evalCase, { claude, cwd, env, args = [], codex = process.env.HARNESS_CODEX_BIN || 'codex' }) {
+export function runCase(evalCase, { claude, cwd, env, args = [], timeoutMs = TIMEOUT_MS, codex = process.env.HARNESS_CODEX_BIN || 'codex' }) {
   if (evalCase.runtime === 'codex') return runCodexCase(evalCase, { codex, cwd });
   const result = spawnSync(
     claude,
@@ -161,7 +161,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], codex = process
       evalCase.allowedTools ?? 'Read,Grep,Glob',
       ...args,
     ],
-    { cwd, env, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 16 << 20 },
+    { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 << 20 },
   );
   if (result.error) return { ok: false, broken: true, failures: [`${claude}: ${result.error.message}`] };
   // A run stopped by --max-turns still ends with a result event: judge what it did.
@@ -206,7 +206,7 @@ export function runCase(evalCase, { claude, cwd, env, args = [], codex = process
     };
   }
   const failures = judge(answer, evalCase.expect ?? {}, calls);
-  return { ok: failures.length === 0, failures, answer, calls };
+  return { ok: failures.length === 0, failures, answer, calls, ...spent(result.stdout ?? '') };
 }
 
 // A skill that loads only sometimes is a defect too: `runs: n` repeats the case and passes only if
@@ -221,6 +221,19 @@ export function runRepeated(evalCase, options) {
     runs: outcomes.length,
     failures: failed?.failures ?? [],
   };
+}
+
+/** What the run cost (an estimate, with a subscription) and how long it took, when `claude` says it. */
+function spent(stdout) {
+  for (const line of stdout.trim().split('\n').reverse()) {
+    try {
+      const event = JSON.parse(line);
+      if (event.type === 'result') return { cost: event.total_cost_usd ?? null, durationMs: event.duration_ms ?? null };
+    } catch {
+      // Not an event.
+    }
+  }
+  return { cost: null, durationMs: null };
 }
 
 // A usage limit or an API error ends with a well-formed result that only says so in `is_error`.

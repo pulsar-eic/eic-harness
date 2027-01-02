@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Gives an agent the jobs of cases/ in a project where the harness is installed, and judges them with
+// the hidden tests. Every run spends the user's subscription: see README.md.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+import { copyProject, runInCopy } from '../../payload/harness/trial.mjs';
+import { loadCases, testCommand } from './cases.mjs';
+
+const TIMEOUT_MS = 20 * 60 * 1000;
+const MAX_TURNS = 80;
+const TOOLS = ['Read', 'Grep', 'Glob', 'Skill', ...['node --test', 'git add', 'git commit', 'git status', 'git diff', 'git log', 'git show', 'git switch', 'graphify'].map((command) => `Bash(${command}:*)`)].join(',');
+
+/** One run, in a copy of its own: the branches an agent leaves would show its answer to the next one. */
+export function attempt(testCase, { project, claude = 'claude' }) {
+  const copy = copyProject(project, testCase.project);
+  try {
+    copy.reset();
+    // The hooks send the agent to the graph: an empty one would not be the harness people use.
+    const graph = path.join(copy.dir, 'harness/refresh-graphs.sh');
+    if (existsSync(graph)) {
+      const built = spawnSync(graph, ['--wait'], { cwd: copy.dir, encoding: 'utf8', timeout: 5 * 60 * 1000 });
+      if (built.status !== 0) return { ok: false, broken: true, failures: [`grafo non costruito: ${(built.stderr || built.error?.message || '').trim().slice(-200)}`] };
+    }
+    const { prompt, hidden } = testCase;
+    return runInCopy({ prompt, maxTurns: MAX_TURNS, allowedTools: TOOLS, check: { files: hidden, run: [process.execPath, ...testCommand(hidden)] } }, copy, { claude, timeoutMs: TIMEOUT_MS });
+  } finally {
+    copy.drop();
+  }
+}
+
+/** `runs` rounds over the cases. What is already in `out` is kept: a round can be stopped and go on. */
+export async function runAll({ harness, cases, runs, out, run }) {
+  const state = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { harness, runs: [] };
+  if (state.harness !== harness) throw new Error(`${out} è della versione ${state.harness}, il progetto ha la ${harness}: usa un altro file`);
+  for (let n = 1; n <= runs; n += 1) {
+    for (const testCase of cases) {
+      if (state.runs.some((item) => item.case === testCase.name && item.n === n)) continue;
+      const outcome = await run(testCase);
+      const late = outcome.broken && /ETIMEDOUT/.test(outcome.failures.join());
+      // Nothing was measured: a usage limit is not a wrong answer.
+      if (outcome.broken && !late) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
+      const failures = late ? ['tempo scaduto'] : (outcome.failures ?? []);
+      state.runs.push({ case: testCase.name, n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? null, answer: outcome.answer ?? '' });
+      // Whole or not at all: a file cut short would lose the runs already paid.
+      writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
+      renameSync(`${out}.tmp`, out);
+    }
+  }
+  const names = new Set(cases.map(({ name }) => name));
+  return state.runs.filter((item) => names.has(item.case) && item.n <= runs);
+}
+
+export function summary(results) {
+  const sum = (key) => results.reduce((total, item) => total + (item[key] ?? 0), 0);
+  const byCase = {};
+  for (const name of new Set(results.map((item) => item.case))) {
+    const own = results.filter((item) => item.case === name);
+    byCase[name] = `${own.filter(({ ok }) => ok).length}/${own.length}`;
+  }
+  return { passed: results.filter(({ ok }) => ok).length, total: results.length, cost: Math.round(sum('cost') * 100) / 100, minutes: Math.round(sum('durationMs') / 6000) / 10, byCase };
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { project: { type: 'string' }, out: { type: 'string' }, only: { type: 'string' }, runs: { type: 'string', default: '3' } } });
+  const runs = Number(values.runs);
+  if (!values.project || !values.out || !Number.isInteger(runs) || runs < 1) throw new Error('Uso: node test/backend/run.mjs --project <cartella> --out <file> [--only <caso>] [--runs 3]');
+  const project = realpathSync(values.project);
+  const all = loadCases(fileURLToPath(new URL('./cases', import.meta.url)));
+  const cases = all.filter(({ name }) => !values.only || name === values.only);
+  if (!cases.length) throw new Error(`Caso sconosciuto: ${values.only}. Ci sono: ${all.map(({ name }) => name).join(', ')}`);
+  const harness = JSON.parse(readFileSync(path.join(project, 'harness/installed.json'), 'utf8')).version;
+  const results = await runAll({
+    harness, cases, runs, out: path.resolve(values.out),
+    run: (testCase) => {
+      const outcome = attempt(testCase, { project });
+      console.log(`${outcome.ok ? 'PASS' : 'FAIL'} ${testCase.name}${outcome.ok ? '' : `: ${outcome.failures.join('; ')}`}`);
+      return outcome;
+    },
+  });
+  console.log(JSON.stringify(summary(results), null, 1));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

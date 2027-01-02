@@ -187,3 +187,19 @@ test('local edits, new cases and missing fingerprints invalidate a green run', a
     assert.equal(currentEvals(stamp, configDigest(cwd), 1), false);
   });
 });
+
+test('what a run cost and how long it took come with its outcome; a slow one is stopped', () => {
+  withFakeClaude(`echo '{"type":"result","result":"ok","total_cost_usd":0.42,"duration_ms":61000}'`, (claude, cwd) => {
+    const { ok, cost, durationMs } = runCase({ prompt: 'x' }, { claude, cwd });
+    assert.deepEqual([ok, cost, durationMs], [true, 0.42, 61000]);
+  });
+  withFakeClaude(`echo '{"type":"result","result":"ok"}'`, (claude, cwd) => {
+    const { cost, durationMs } = runCase({ prompt: 'x' }, { claude, cwd });
+    assert.deepEqual([cost, durationMs], [null, null]);
+  });
+  withFakeClaude('exec sleep 5', (claude, cwd) => {
+    const { ok, broken, failures } = runCase({ prompt: 'x' }, { claude, cwd, timeoutMs: 200 });
+    assert.deepEqual([ok, broken], [false, true]);
+    assert.match(failures[0], /ETIMEDOUT/);
+  });
+});

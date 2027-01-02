@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import { check, loadCases } from './backend/cases.mjs';
+import { attempt, runAll, summary } from './backend/run.mjs';
+
+function temporary(t) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'backend-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+const git = (cwd, ...args) => execFileSync('git', args, { cwd });
+const put = (dir, files) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), text);
+  }
+};
+
+test('a round stopped halfway keeps what it has and goes on from there', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const cases = [{ name: 'a' }, { name: 'b' }];
+  const answers = [{ ok: true, cost: 1, durationMs: 60000 }, { ok: false, broken: true, failures: ['claude: usage limit'] }];
+  await assert.rejects(runAll({ harness: '1', cases, runs: 1, out, run: () => answers.shift() }), /usage limit/);
+  const seen = [];
+  const results = await runAll({ harness: '1', cases, runs: 1, out, run: (c) => (seen.push(c.name), { ok: false, failures: ['controllo fallito: x'], cost: 2, durationMs: 60000 }) });
+  assert.deepEqual(seen, ['b']);
+  assert.deepEqual(summary(results), { passed: 1, total: 2, cost: 3, minutes: 2, byCase: { a: '1/1', b: '0/1' } });
+  assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).runs.map(({ failures }) => failures), [[], ['controllo fallito: x']]);
+});
+
+test('the results of another version of the harness are not continued', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const round = (harness) => runAll({ harness, cases: [{ name: 'a' }], runs: 1, out, run: () => ({ ok: true }) });
+  await round('5.0.1');
+  await assert.rejects(round('5.1.0'), /5\.0\.1/);
+});
+
+test('an agent that never ends has not done the job: it counts, and the round goes on', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const results = await runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out, run: ({ name }) => (name === 'a' ? { ok: false, broken: true, failures: ['claude: spawnSync claude ETIMEDOUT'] } : { ok: true }) });
+  assert.deepEqual(results.map(({ ok, failures }) => [ok, failures]), [[false, ['tempo scaduto']], [true, []]]);
+});
+
+test('a case is its folder; the hidden test judges a solution without a model', (t) => {
+  const dir = temporary(t);
+  put(path.join(dir, 'somma'), {
+    'case.json': JSON.stringify({ family: 'numeri', prompt: 'Implementa il ticket T1 della slice somma.' }),
+    'project/src/somma.mjs': 'export const somma = () => 0;\n',
+    'hidden/somma.test.mjs': "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { somma } from '../src/somma.mjs';\ntest('somma', () => assert.equal(somma(1, 2), 3));\n",
+    'solution/src/somma.mjs': 'export const somma = (a, b) => a + b;\n',
+    'trap/src/somma.mjs': 'export const somma = (a) => a;\n',
+  });
+  const [somma] = loadCases(dir);
+  assert.equal(somma.name, 'somma');
+  assert.deepEqual(Object.keys(somma.project), ['src/somma.mjs']);
+  assert.equal(check(somma, 'solution').ok, true, check(somma, 'solution').output);
+  assert.equal(check(somma, 'trap').ok, false);
+});
+
+test('the agent works in a copy, finds no hidden test, and the next run finds nothing of this one', (t) => {
+  const dir = temporary(t);
+  const project = path.join(dir, 'progetto');
+  put(project, { 'harness/installed.json': '{"version":"5.0.1"}', 'README.md': 'x' });
+  const claude = path.join(dir, 'claude');
+  // The stand-in does the job only where nothing of an earlier run is left, and no hidden test is there.
+  writeFileSync(claude, `#!/usr/bin/env bash
+[ ! -e hidden ] && [ -z "$(git branch --list fatto)" ] && echo 'export const uno = 1;' > src/uno.mjs
+git checkout -qb fatto
+echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}'
+`, { mode: 0o755 });
+  const evalCase = {
+    name: 'uno', prompt: 'x', project: { 'src/uno.mjs': 'export const uno = 0;\n' },
+    hidden: { 'hidden/uno.test.mjs': "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { uno } from '../src/uno.mjs';\ntest('uno', () => assert.equal(uno, 1));\n" },
+  };
+  git(project, 'init', '-qb', 'main');
+  git(project, 'add', '-A');
+  git(project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x');
+  // Inherited, it makes the `node --test` of the hidden tests skip its files and say that all is well.
+  const context = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => context && (process.env.NODE_TEST_CONTEXT = context));
+  for (const _ of [1, 2]) {
+    const outcome = attempt(evalCase, { project, claude });
+    assert.equal(outcome.ok, true, outcome.failures.join());
+    assert.equal(outcome.cost, 0.5);
+  }
+});
