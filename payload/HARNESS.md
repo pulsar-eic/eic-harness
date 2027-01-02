@@ -24,6 +24,7 @@ costruisce, il design system, le lingue, la tecnologia e le regole da non violar
 | `docs/ux/studio/<nome>/` | che cosa hanno capito visitatore e analista, e le tue risposte: il disegno parte da lì |
 | `docs/ux/leggi/<slug>-<Tn>.md` | l'esito delle venti leggi della UX per quel ticket, con la prova di ciascuna |
 | `docs/ux/revisione-ux.md`, `docs/ux/revisione-ui.md` | l'ultima revisione di come funziona e di come si presenta: difetti con prova, e quali sono stati corretti |
+| `docs/ux/lezioni.md` | che cosa ogni mestiere ha imparato qui; `harness/run look` riconosce un difetto già corretto che torna e chiede di scriverne la lezione |
 | `docs/ux/regole.json` | le tue correzioni che si possono misurare: `harness/run look` le controlla a ogni foto |
 
 Il profilo (`gestionale`, `app-mobile`, `sito`, `api`, `documenti-ai`, anche più di uno) decide i tipi di

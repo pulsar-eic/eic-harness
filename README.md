@@ -118,6 +118,9 @@ harness/run propose show <id>
 harness/run propose rollback <id>
 ```
 
+Anche le schermate imparano: se un difetto già corretto torna, `harness/run look` se ne accorge e chiede la lezione. Gli agenti la leggono
+prima del lavoro successivo, e ciò che si può misurare diventa un controllo.
+
 Guardie, permessi, verifier e test non possono essere modificati in questo modo.
 
 ## Che cosa installa

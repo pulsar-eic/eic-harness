@@ -52,7 +52,7 @@ Di' all'utente in una riga chi entra e perché. Se la squadra corta si ferma due
 
 ## Migliorare a ogni lavoro
 
-Alla fine, sempre, due minuti. Una lezione nasce solo da un fatto: l'utente ha corretto, un controllore ha rimandato indietro, una misura è fallita, una bozza ha perso. Va in `docs/ux/lezioni.md`, sotto il suo padrone:
+Alla fine, sempre, due minuti. Una lezione nasce solo da un fatto: l'utente ha corretto, un controllore ha rimandato indietro, una misura è fallita, una bozza ha perso, `look` dice che un difetto corretto è tornato. Va in `docs/ux/lezioni.md`, sotto il suo padrone:
 
 ```markdown
 ## visual-designer

@@ -9,7 +9,7 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LOOK_LOG, lookEvidence, noPhotos, showsScreen } from './look-evidence.mjs';
-import { address, blind, coherence, compare, engine, look, parseArgs, readRules, readSteps, summary, unblind } from './look.mjs';
+import { address, blind, coherence, comeback, compare, engine, look, parseArgs, readRules, readSteps, summary, unblind } from './look.mjs';
 import { gather, lostControls, stateFindings, widthsFor } from './look-stress.mjs';
 import { LAWS, lawEvidence } from './ux-laws.mjs';
 import { pathCriteria, pathProblems } from './ux-path.mjs';
@@ -200,6 +200,15 @@ test('two versions reach the judge in an order that only the log knows', async (
   assert.ok(existsSync(path.join(folder, '1/0.png')) && existsSync(path.join(folder, '2/1.png')) && !existsSync(path.join(folder, '1/report.json')));
   assert.throws(() => blind(dir, ['prima', 'altra']), /non mostrano le stesse pagine/);
   assert.throws(() => unblind(dir, 'cieca-boh'), /nessun confronto/);
+});
+
+test('a fault that comes back after its correction asks for a lesson, a new one and a lasting one do not', () => {
+  const entry = (...faults) => ({ faults, photos: [{ page: '/x', width: 360 }] });
+  const now = [shot('/x', 360, { found: [{ level: 'errore', rule: 'scorre-di-lato', law: 1, text: 'scorre', on: 'main' }] })];
+  const fault = '/x|360|scorre-di-lato';
+  const other = { faults: [], photos: [{ page: '/y', width: 360 }] };
+  assert.deepEqual(comeback([entry(fault), entry()], now).map(({ page, rule }) => [page, rule]), [['/x', 'scorre-di-lato']]);
+  for (const history of [[], [entry()], [entry(fault)], [entry(), entry(fault)], [entry(fault), other], [entry(fault), { photos: [{ page: '/x', width: 360 }] }]]) assert.deepEqual(comeback(history, now), [], JSON.stringify(history));
 });
 
 test('a screen is known by its type or its files, and an excuse needs a reason', () => {

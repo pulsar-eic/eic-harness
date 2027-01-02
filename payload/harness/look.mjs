@@ -408,6 +408,18 @@ export function compare(before, after, agreed = []) {
   return { introduced: minus(now, old), solved: minus(old, now), lost, missing, opening };
 }
 
+const faultsOf = (pages) => [...new Set(errorsOf(pages.filter(({ sweep }) => !sweep)).map(({ page, width, rule }) => `${page}|${width}|${rule}`))];
+/** The faults of now that had already gone away from the same page at the same width: a correction that taught nothing. */
+export function comeback(history, pages) {
+  const back = faultsOf(pages).filter((fault) => {
+    const [page, width] = fault.split('|');
+    const seen = history.filter(({ faults, photos }) => faults && photos.some((item) => item.page === page && String(item.width) === width)).map(({ faults }) => faults.includes(fault));
+    return seen.includes(true) && seen.lastIndexOf(false) > seen.indexOf(true);
+  });
+  return pages.flatMap(({ page, width, found }) => found.filter(({ rule }) => back.includes(`${page}|${width}|${rule}`)).map(({ rule, text }) => ({ page, width, rule, text })))
+    .filter((item, i, all) => all.findIndex(({ page, rule }) => page === item.page && rule === item.rule) === i);
+}
+
 /** The same thing with two looks on two pages: which value where. At least two pages photographed at one width. */
 export function coherence(pages) {
   const seen = new Map();
@@ -486,16 +498,25 @@ export async function look(cwd, args, take = shoot) {
   execFileSync('mv', [ready, dir]);
   const change = base && compare(base.pages, pages, options.agreed);
   const errors = errorsOf(pages);
-  appendRecord(path.join(path.resolve(root, git('rev-parse', '--git-common-dir')), LOOK_LOG), `${JSON.stringify({
+  const log = path.join(path.resolve(root, git('rev-parse', '--git-common-dir')), LOOK_LOG);
+  const history = (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n').flatMap((line) => {
+    try {
+      return line ? [JSON.parse(line)] : [];
+    } catch {
+      return [];
+    }
+  });
+  const back = report.measured ? comeback(history, pages) : [];
+  appendRecord(log, `${JSON.stringify({
     ts: report.ts, name: report.name, key: report.ticket, head: at.head, clean: at.clean, measured: report.measured,
     base: base && { head: base.head, clean: base.clean, measured: base.measured },
-    errors: errors.length, blocking: (change ? change.introduced : errors).length, lost: change ? change.lost.map(({ part }) => part) : [], missing: change?.missing ?? [], agreed: options.agreed,
+    errors: errors.length, blocking: (change ? change.introduced : errors).length, lost: change ? change.lost.map(({ part }) => part) : [], missing: change?.missing ?? [], agreed: options.agreed, ...(report.measured && { faults: faultsOf(pages) }),
     photos: pages.map(({ page, width, photo, sha256 }) => ({ page, width, file: path.join(FOLDER, options.name, photo), sha256 })),
   })}\n`);
-  return { report, change, errors, dir };
+  return { report, change, errors, dir, back };
 }
 
-export function summary({ report, change, errors, dir }) {
+export function summary({ report, change, errors, dir, back = [] }) {
   const lines = [`Foto: ${path.join(dir, 'index.html')}`];
   const sound = report.pages.filter(({ sweep, found }) => sweep && !found.length);
   for (const name of new Set(sound.map(({ page }) => page))) lines.push(`\n${name}, nessun difetto che comincia a: ${sound.filter(({ page }) => page === name).map(({ width }) => `${width}px`).join(', ')} (foto da guardare)`);
@@ -525,6 +546,7 @@ export function summary({ report, change, errors, dir }) {
     if (change.lost.length) lines.push(`Non più sulla pagina (dillo all’utente, o ripeti con --agreed "<parte>"):\n${change.lost.slice(0, 30).map(({ page, width, part }) => `  ${page} a ${width}px: ${part}`).join('\n')}`);
     if (change.missing.length) lines.push(`Non rifotografate: ${change.missing.join(', ')}`);
   }
+  if (back.length) lines.push(`\nGià corretto una volta, è tornato:\n${back.slice(0, 5).map(({ page, width, text }) => `  ${page} a ${width}px: ${text}`).join('\n')}\nCorreggi la causa, poi scrivi che cosa insegna in docs/ux/lezioni.md, sotto il mestiere che lo ha rifatto; se si misura, un controllo in docs/ux/regole.json.`);
   if (!report.clean) lines.push('\nCodice non ancora committato: queste foto non valgono come prova del ticket.');
   const blocking = change ? change.introduced.length : errors.length;
   const old = report.pages.flatMap(({ found }) => found).filter(({ level }) => level === 'errore').length;

@@ -11,7 +11,7 @@ L'utente non deve dire due volte la stessa cosa. Ciò che si impara resta in **q
 | approva una schermata | una riga in «Gusto»: quale, commit, che cosa la rende giusta |
 | scarta una proposta | una riga con il motivo **che ha dato**. Se non l'ha dato scrivi «motivo non detto» |
 | tu noti uno schema («sceglie sempre la più fitta») | è una deduzione: chiedi, e scrivi solo dopo il sì |
-| lo stesso difetto torna una seconda volta | diventa un controllo in `regole.json`, se si può misurare |
+| lo stesso difetto torna una seconda volta (`look` lo dice da solo: «già corretto una volta, è tornato») | diventa un controllo in `regole.json`, se si può misurare; altrimenti una riga in `lezioni.md` |
 
 Le lezioni di lavoro di ogni mestiere stanno in `docs/ux/lezioni.md` (`staffetta.md`); qui il gusto dell'utente e i controlli.
 
