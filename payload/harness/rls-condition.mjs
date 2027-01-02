@@ -183,7 +183,7 @@ export function isolates(condition, { column, table }, expression) {
     const list = a.length === 1 && a[0].type === 'group' ? split(a[0].nodes, ',') : [];
     const values = b.length === 1 && b[0].type === 'group' ? split(b[0].nodes, ',') : [];
     if (answers(a, inside) && !other.column && !no(b) && !values.some((value) => no(bare(value)))) return true;
-    // One role for each customer, or the same name in small letters: 'tenant_' || tenant_id = current_user.
+    // One role for each customer, or the same name in small letters, when the name of the role is made from the column.
     const own = holds(a, names);
     if (sign === '=' && !inside && a.length > 1 && own.column && !own.session && session && !word(a[0], 'array') && !word(a[0], 'coalesce')) return true;
     if (inside && !inside.itself) {
