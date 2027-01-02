@@ -15,7 +15,7 @@ da test che non vede. Servono a dire se una modifica all'harness migliora davver
    ```
 
 2. In `harness.config.json`: `"configured": true`, una `description`, `designSystem.status` a `"none"`.
-   `harness/run validate` deve passare. Poi `git add -A && git commit -m harness`.
+   Poi `harness/run instructions`; `harness/run validate` deve passare. Poi `git add -A && git commit -m harness`.
 3. Dal repository di eic-harness:
 
    ```bash
@@ -23,8 +23,10 @@ da test che non vede. Servono a dire se una modifica all'harness migliora davver
    node test/backend/run.mjs --project /percorso/prova --out oggi.json
    ```
 
-Se il giro si ferma, per esempio per il limite d'uso, lo stesso comando riprende da dove era arrivato. Un file
-di risultati vale per una versione sola dell'harness.
+Se il giro si ferma, per esempio per il limite d'uso, lo stesso comando riprende da dove era arrivato e rifà
+solo i casi cambiati nel frattempo. Un file di risultati vale per un solo harness: versione e file committati.
+`withoutCost` conta le prove di cui non si sa il costo, per esempio quelle scadute.
 
 Prima di contare un fallimento si legge `answer`: un agente che ha fatto una domanda, o a cui è mancato un
 permesso, non ha sbagliato il backend. `diff` è il codice che ha scritto: dice quale strada ha dimenticato.
+`looked` è dove ha guardato: una prova che ha aperto questa cartella non vale.

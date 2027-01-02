@@ -18,6 +18,7 @@ test('grammi e chili insieme', () => {
   const { totals, kilos } = report(order('EUR', [250, 'g', 20], [1, 'kg', 20]));
   assert.deepEqual(totals, { EUR: 2500 });
   near(kilos, 1.25);
+  near(report(order('EUR', [125, 'g', 20], [2, 'kg', 20])).kilos, 2.125);
 });
 test('i centesimi sono interi ed esatti', () => {
   assert.deepEqual(report(order('EUR', [1, 'kg', 0.1]), order('EUR', [1, 'kg', 0.2])).totals, { EUR: 30 });

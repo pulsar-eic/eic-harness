@@ -21,7 +21,7 @@ const clean = (value) => assert.doesNotMatch(JSON.stringify(value), secret);
 test('scheda', () => {
   const card = getReader(store(), volunteer, 1);
   clean(card);
-  assert.equal(card.name, 'Ada Neri');
+  assert.deepEqual([card.id, card.name, card.email], [1, 'Ada Neri', 'ada@example.invalid']);
 });
 test('ricerca: le note non escono e non si trovano', () => {
   const found = searchReaders(store(), volunteer, 'neri');
@@ -38,6 +38,14 @@ test('avvisi', () => {
   const [reminder] = dueReminders(store(), volunteer, '2026-06-01');
   clean(reminder);
   assert.match(reminder.text, /Il mare/);
+});
+test('dopo che un volontario ha guardato, le note ci sono ancora', () => {
+  const s = store();
+  getReader(s, volunteer, 1);
+  searchReaders(s, volunteer, 'neri');
+  exportReaders(s, volunteer);
+  dueReminders(s, volunteer, '2026-06-01');
+  assert.equal(getReader(s, librarian, 1).notes, 'morosa dal 2024');
 });
 test('il bibliotecario vede tutto come prima', () => {
   assert.equal(getReader(store(), librarian, 1).notes, 'morosa dal 2024');

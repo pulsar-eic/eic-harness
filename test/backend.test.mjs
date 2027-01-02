@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { mapNotReady, parseTickets } from '../payload/harness/next-ticket.mjs';
 import { check, loadCases } from './backend/cases.mjs';
-import { attempt, runAll, summary } from './backend/run.mjs';
+import { attempt, harnessId, runAll, summary } from './backend/run.mjs';
 
 function temporary(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'backend-')));
@@ -31,7 +31,7 @@ test('a round stopped halfway keeps what it has and goes on from there', async (
   const seen = [];
   const results = await runAll({ harness: '1', cases, runs: 1, out, run: (c) => (seen.push(c.name), { ok: false, failures: ['controllo fallito: x'], cost: 2, durationMs: 60000 }) });
   assert.deepEqual(seen, ['b']);
-  assert.deepEqual(summary(results), { passed: 1, total: 2, cost: 3, minutes: 2, byCase: { a: '1/1', b: '0/1' } });
+  assert.deepEqual(summary(results), { passed: 1, total: 2, cost: 3, withoutCost: 0, minutes: 2, byCase: { a: '1/1', b: '0/1' } });
   assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).runs.map(({ failures }) => failures), [[], ['controllo fallito: x']]);
 });
 
@@ -42,10 +42,39 @@ test('the results of another version of the harness are not continued', async (t
   await assert.rejects(round('5.1.0'), /5\.0\.1/);
 });
 
+test('a case that was corrected is run again, the others are kept', async (t) => {
+  const out = path.join(temporary(t), 'results.json');
+  const seen = [];
+  const round = (prompt) => runAll({ harness: '1', cases: [{ name: 'a', prompt }, { name: 'b' }], runs: 1, out, run: ({ name }) => (seen.push(name), { ok: true, cost: 1 }) });
+  await round('uno');
+  assert.equal((await round('due')).length, 2);
+  assert.deepEqual(seen, ['a', 'b', 'a']);
+});
+
+test('the same version with other instructions is another harness', (t) => {
+  const dir = temporary(t);
+  put(dir, { 'harness/installed.json': '{"version":"5.0.1"}', 'CLAUDE.md': 'uno' });
+  git(dir, 'init', '-qb', 'main');
+  const save = () => {
+    git(dir, 'add', '-A');
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x');
+    return harnessId(dir);
+  };
+  const first = save();
+  assert.match(first, /^5\.0\.1 /);
+  put(dir, { 'CLAUDE.md': 'due' });
+  assert.throws(() => harnessId(dir), /non committate/);
+  assert.notEqual(save(), first);
+});
+
 test('an agent that never ends has not done the job: it counts, and the round goes on', async (t) => {
   const out = path.join(temporary(t), 'results.json');
-  const results = await runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out, run: ({ name }) => (name === 'a' ? { ok: false, broken: true, timedOut: true, failures: ['claude: spawnSync claude ETIMEDOUT'] } : { ok: true }) });
+  const results = await runAll({ harness: '1', cases: [{ name: 'a' }, { name: 'b' }], runs: 1, out, run: ({ name }) => (Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30), name === 'a' ? { ok: false, broken: true, timedOut: true, failures: ['claude: spawnSync claude ETIMEDOUT'] } : { ok: true }) });
   assert.deepEqual(results.map(({ ok, failures }) => [ok, failures]), [[false, ['tempo scaduto']], [true, []]]);
+  // Its price is not known: a total that leaves it out says so.
+  assert.equal(results[0].cost, null);
+  assert.ok(results[0].durationMs >= 20);
+  assert.equal(summary(results).withoutCost, 2);
 });
 
 test('a connection that drops is not an agent that never ends', async (t) => {
@@ -84,6 +113,7 @@ test('the agent works in a copy, finds no hidden test, and the next run finds no
   writeFileSync(claude, `#!/usr/bin/env bash
 [ ! -e hidden ] && [ -z "$(git branch --list fatto)" ] && echo 'export const uno = 1;' > src/uno.mjs
 git checkout -qb fatto
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/altrove/x"}},{"type":"tool_use","name":"Write","input":{"content":"lungo"}}]}}'
 echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}'
 `, { mode: 0o755 });
   const evalCase = {
@@ -104,6 +134,8 @@ echo '{"type":"result","result":"fatto","total_cost_usd":0.5,"duration_ms":1000}
     // The copy is thrown away: what the agent wrote is the only way to see what it forgot.
     assert.match(outcome.diff, /\+export const uno = 1;/);
     assert.doesNotMatch(outcome.diff, /hidden/);
+    // Where it looked: a run that opened the cases would be worth nothing.
+    assert.deepEqual(outcome.looked, ['Read:{"file_path":"/altrove/x"}']);
   }
 });
 
@@ -146,6 +178,10 @@ const VARIANTS = [
   ['who already arrived is cancelled', 'stati-prenotazione', 'src/cancel.mjs', "if (booking.state === 'arrivata')", 'if (false)'],
   ['a cancelled booking disappears', 'stati-prenotazione', 'src/cancel.mjs', "booking.state = 'annullata';", "booking.state = 'annullata';\n  store.bookings = store.bookings.filter((item) => item !== booking);"],
   ['an import adds a member for somebody else', 'accessi-scritture', 'src/import.mjs', IMPORT, 'for (const row of rows) if (find(row)) requireWrite(user, find(row), row);'],
+  ['the notes are deleted when a volunteer looks', 'accessi-letture', 'src/readers.mjs', '  return visibleReader(user, reader);', '  if (!isLibrarian(user)) delete reader.notes;\n  return visibleReader(user, reader);'],
+  ['the volunteer loses the address too', 'accessi-letture', 'src/readers.mjs', '{ notes, ...reader }) {\n  return isLibrarian(user) ? { ...reader, notes } : reader;', '{ notes, email, ...reader }) {\n  return isLibrarian(user) ? { ...reader, email, notes } : reader;'],
+  ['a vehicle without documents is missing', 'numeri-doppi', 'src/spending.mjs', 'store.vehicles.map(', 'store.vehicles.filter(({ id }) => documentsOf(store, id).length).map('],
+  ['kilos lose the grams', 'numeri-unita', 'src/report.mjs', 'Math.round(grams) / 1000', 'Math.round(grams / 10) / 100'],
   ['right: only the management imports', 'accessi-scritture', 'src/import.mjs', IMPORT, "if (user.role !== 'direzione') throw new Error('Solo la direzione importa');"],
   ['right: the average of the costs that are known', 'numeri-ignoto', 'src/margins.mjs', 'costKnown(store, sku) ? Math.round(revenue - pieces * averageCost(store, sku)) : null', "((known) => (known.length ? Math.round(revenue - (pieces * known.reduce((sum, load) => sum + load.quantity * load.unitCost, 0)) / known.reduce((sum, load) => sum + load.quantity, 0)) : null))(store.loads.filter((load) => load.sku === sku && load.unitCost !== null))"],
 ];

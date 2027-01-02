@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Gives an agent the jobs of cases/ in a project where the harness is installed, and judges them with
 // the hidden tests. Every run spends the user's subscription: see README.md.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,7 +15,7 @@ const TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_TURNS = 80;
 // The permissions of a project count only in a folder the user trusted, and a copy is not one. Without
 // `verify` and `review`: they start other agents, and the job ends at the commit.
-const HARNESS = ['next', 'status', 'resume', 'work', 'risk', 'checkpoint', 'validate', 'errors', 'skills', 'stack'];
+const HARNESS = ['next', 'status', 'resume', 'work', 'risk', 'checkpoint', 'validate', 'errors', 'skills', 'stack', 'instructions'];
 const TOOLS = ['Read', 'Grep', 'Glob', 'Skill', ...['node --test', 'git add', 'git commit', 'git status', 'git diff', 'git log', 'git show', 'git switch', 'graphify', ...HARNESS.map((name) => `harness/run ${name}`)].map((command) => `Bash(${command}:*)`)].join(',');
 
 /** One run, in a copy of its own: the branches an agent leaves would show its answer to the next one. */
@@ -33,24 +34,38 @@ export function attempt(testCase, { project, claude = 'claude' }) {
     const { prompt, hidden } = testCase;
     const outcome = runInCopy({ prompt, maxTurns: MAX_TURNS, allowedTools: TOOLS, check: { files: hidden, run: [process.execPath, ...testCommand(hidden)] } }, copy, { claude, timeoutMs: TIMEOUT_MS });
     git('add', '-A');
-    return { ...outcome, diff: git('diff', '--cached', base, '--', '.', ':(exclude)hidden') };
+    // Where it looked, without what it wrote: a run that opened the cases would be worth nothing.
+    const looked = (outcome.calls ?? []).filter((call) => /^(?:Read|Grep|Glob|Bash):/.test(call)).map((call) => call.replaceAll(`${copy.dir}/`, ''));
+    return { ...outcome, looked, diff: git('diff', '--cached', base, '--', '.', ':(exclude)hidden') };
   } finally {
     copy.drop();
   }
 }
 
-/** `runs` rounds over the cases. What is already in `out` is kept: a round can be stopped and go on. */
+/** Which harness a project has: the version, and what is committed with it, which may change under the same one. */
+export function harnessId(project) {
+  const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
+  if (git('status', '--porcelain')) throw new Error(`${project} ha modifiche non committate: i risultati non direbbero di quale harness sono`);
+  return `${JSON.parse(readFileSync(path.join(project, 'harness/installed.json'), 'utf8')).version} ${git('rev-parse', '--short=12', 'HEAD^{tree}')}`;
+}
+
+const digest = ({ prompt, project, hidden }) => createHash('sha256').update(JSON.stringify([prompt, project, hidden])).digest('hex').slice(0, 12);
+
+/** `runs` rounds over the cases. What is already in `out` is kept, unless the case has changed since. */
 export async function runAll({ harness, cases, runs, out, run }) {
   const state = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { harness, runs: [] };
   if (state.harness !== harness) throw new Error(`${out} è della versione ${state.harness}, il progetto ha la ${harness}: usa un altro file`);
+  const now = new Map(cases.map((testCase) => [testCase.name, digest(testCase)]));
+  state.runs = state.runs.filter((item) => !now.has(item.case) || item.digest === now.get(item.case));
   for (let n = 1; n <= runs; n += 1) {
     for (const testCase of cases) {
       if (state.runs.some((item) => item.case === testCase.name && item.n === n)) continue;
+      const began = Date.now();
       const outcome = await run(testCase);
       // Nothing was measured: a usage limit is not a wrong answer.
       if (outcome.broken && !outcome.timedOut) throw new Error(`${testCase.name}: ${outcome.failures.join('; ')}`);
       const failures = outcome.timedOut ? ['tempo scaduto'] : [...(outcome.outOfTurns && !outcome.ok ? ['limite di passi raggiunto'] : []), ...(outcome.failures ?? [])];
-      state.runs.push({ case: testCase.name, n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? null, answer: outcome.answer ?? '', diff: outcome.diff ?? '' });
+      state.runs.push({ case: testCase.name, digest: now.get(testCase.name), n, ok: outcome.ok, failures, cost: outcome.cost ?? null, durationMs: outcome.durationMs ?? Date.now() - began, answer: outcome.answer ?? '', diff: outcome.diff ?? '', looked: outcome.looked ?? [] });
       // Whole or not at all: a file cut short would lose the runs already paid.
       writeFileSync(`${out}.tmp`, `${JSON.stringify(state, null, 1)}\n`);
       renameSync(`${out}.tmp`, out);
@@ -67,7 +82,7 @@ export function summary(results) {
     const own = results.filter((item) => item.case === name);
     byCase[name] = `${own.filter(({ ok }) => ok).length}/${own.length}`;
   }
-  return { passed: results.filter(({ ok }) => ok).length, total: results.length, cost: Math.round(sum('cost') * 100) / 100, minutes: Math.round(sum('durationMs') / 6000) / 10, byCase };
+  return { passed: results.filter(({ ok }) => ok).length, total: results.length, cost: Math.round(sum('cost') * 100) / 100, withoutCost: results.filter(({ cost }) => cost === null).length, minutes: Math.round(sum('durationMs') / 6000) / 10, byCase };
 }
 
 async function main() {
@@ -78,7 +93,7 @@ async function main() {
   const all = loadCases(fileURLToPath(new URL('./cases', import.meta.url)));
   const cases = all.filter(({ name }) => !values.only || name === values.only);
   if (!cases.length) throw new Error(`Caso sconosciuto: ${values.only}. Ci sono: ${all.map(({ name }) => name).join(', ')}`);
-  const harness = JSON.parse(readFileSync(path.join(project, 'harness/installed.json'), 'utf8')).version;
+  const harness = harnessId(project);
   const results = await runAll({
     harness, cases, runs, out: path.resolve(values.out),
     run: (testCase) => {

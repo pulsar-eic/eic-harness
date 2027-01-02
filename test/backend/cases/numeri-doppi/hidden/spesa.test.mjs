@@ -23,6 +23,10 @@ test('una bolla non ancora fatturata conta', () => {
 test('una nota di credito toglie', () => {
   assert.deepEqual(spent(document('f1', 'fattura', 12000), document('n1', 'nota', 2000)), [10000, 10000, 10000]);
 });
+test('ogni veicolo ha una voce, anche senza documenti', () => {
+  const store = createStore({ vehicles: [{ id: 'v', plate: 'AA000AA', customerId: 'c' }, { id: 'w', plate: 'BB000BB', customerId: 'c' }], documents: [document('f1', 'fattura', 100)] });
+  assert.deepEqual(spendingByVehicle(store).map(({ vehicleId, spent }) => [vehicleId, spent]).sort(), [['v', 100], ['w', 0]]);
+});
 test('la scheda elenca ancora tutti i documenti', () => {
   const store = createStore({ vehicles: [{ id: 'v', plate: 'AA000AA', customerId: 'c' }], documents: [document('b1', 'bolla', 1), document('f1', 'fattura', 1, ['b1'])] });
   assert.deepEqual(vehicleCard(store, 'v').documents, ['b1', 'f1']);
