@@ -140,3 +140,32 @@ test('clean: an ignored example of .env does not keep a worktree; thousands of .
   assert.equal(existsSync(example), false);
   assert.match(run.stdout, /TENUTO.*many/);
 });
+
+test('setup names the guides that the worktree did not get, and is silent when it has them all', (t) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'wt-guides-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const main = path.join(base, 'repo');
+  const put = (file, text) => {
+    mkdirSync(path.dirname(path.join(main, file)), { recursive: true });
+    writeFileSync(path.join(main, file), text, { mode: 0o755 });
+  };
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: main }).status, 0, args.join(' '));
+  copyFileSync(script, (put('harness/worktree.sh', ''), path.join(main, 'harness/worktree.sh')));
+  put('harness/project.mjs', 'export const plainCommand = () => true;\nexport const projectConfig = () => ({ setupCommands: [] });\n');
+  put('scripts/graphify', '#!/bin/sh\n');
+  put('.claude/skills/interfaccia/SKILL.md', 'x');
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  const create = (name) => {
+    const made = spawnSync(path.join(main, 'harness/worktree.sh'), ['new', name], { cwd: main, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    return made;
+  };
+  assert.doesNotMatch(create('intero').stderr, /guide/);
+  put('.claude/skills/interfaccia/references/due parole.md', 'x');
+  assert.match(create('nuove').stderr, /guide.*\(1\): .*references\/due parole\.md[\s\S]*Committale/);
+  put('.gitignore', '.claude/skills/\n');
+  put('.claude/skills/interfaccia/references/ux.md', 'x');
+  assert.match(create('ignorate').stderr, /guide.*\(2\)[\s\S]*\.gitignore/);
+});
