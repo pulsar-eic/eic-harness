@@ -5,7 +5,6 @@ export const production = [
   'database-architect',
   'devops-engineer',
   'frontend-engineer',
-  'qa-engineer',
 ];
 export const models = {
   ...Object.fromEntries(production.map((name) => [name, 'opus'])),
@@ -22,9 +21,6 @@ export const models = {
   verifier: 'sonnet',
   'security-verifier': 'sonnet',
   'security-reviewer': 'opus',
-  'minimalism-checker': 'opus',
-  'silent-failure-hunter': 'opus',
-  'type-design-analyzer': 'opus',
 };
 export function choices(type) {
   if (type === 'fork') return [];

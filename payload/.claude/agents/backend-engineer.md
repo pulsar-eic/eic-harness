@@ -32,8 +32,10 @@ If the graph has no answer, say so in your report.
    proves the refusal.
 4. Exact decimals for money, quantities, percentages and measures.
 5. Slow work goes to a job or a queue when the project has one, never silently inside a request.
-6. Errors are propagated or logged with context, never swallowed. No secrets or personal data in logs.
-7. Text shown to users is in `userLanguage`.
+6. The same request twice, two at once, or a stop half way leave the data right: a constraint or a
+   transaction holds it, not a check before writing. A list has a limit and no query for each row.
+7. Errors are propagated or logged with context, never swallowed. No secrets or personal data in logs.
+8. Text shown to users is in `userLanguage`.
 
 ## When done
 

@@ -98,7 +98,8 @@ Per azzerare le statistiche basta rimuovere quel file locale.
 
 [Supabase Postgres](https://github.com/supabase/agent-skills/tree/main/skills/supabase-postgres-best-practices).
 Verifica filtri e indici sulle query reali. Confronta
-piani su fixture sintetiche, controlla lock e transazioni. Se i dati di
+piani su fixture sintetiche, controlla lock e transazioni. Una regola che due richieste insieme possono
+rompere la tiene il database (vincolo unico, condizione nell'`UPDATE`, blocco della riga), non un controllo prima di scrivere. Se i dati di
 più clienti sono separati verifica policy e test negativo tra due clienti. Nessuna
 migration già applicata va riscritta.
 
@@ -131,6 +132,10 @@ indipendenti, import costosi e rendering ripetuti. Mantieni il design system di 
 Confronta struttura, validazione, permessi e risposte col modulo più vicino.
 Prova gli errori con il modulo reale. Non introdurre librerie per imitare
 esempi di un'altra versione.
+Un errore non sparisce: niente `catch` vuoto, niente lista vuota o zero al posto di una chiamata fallita,
+niente «riuscito» su un lavoro a metà. Ogni chiamata esterna ha un tempo massimo e dice se è andata, è stata
+rifiutata o non si sa; un job che fallisce si ripete o resta visibile. Ciò che va scritto insieme sta in una transazione.
+Le domande da chiudere prima del codice sono nella scheda del ticket (skill `to-tickets`, punto 4).
 
 ### security
 

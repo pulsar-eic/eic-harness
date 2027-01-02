@@ -81,7 +81,7 @@ Claude apre la sessione su un ticket, per esempio T1, non sulla feature intera:
 6. dopo il verde fa una sola passata di semplificazione;
 7. crea un commit convenzionale, uno per ticket, con `(<slug> T1)` in fondo
    al soggetto, e lancia `harness/run risk`: i file fuori da `FILES.md`
-   entrano in `FILES.md` nello stesso commit o escono dal diff;
+   entrano in `FILES.md` o escono dal diff, in un commit nuovo;
 8. avvia la review unica nella stessa sessione Claude, secondo `REVIEW.md`,
    senza chiudere il turno;
 9. salva esito e file toccati in Engram.
@@ -174,12 +174,12 @@ graphify extract . --code-only
 ## Arresto
 
 Durante l'implementazione Claude non rilancia Wayfinder. Se un file assegnato
-non esiste o un invariante della mappa e' falso, sospende quel ticket, riapre una
-decisione `D1` in `MAP.md` con dieci righe di fatti verificati, la registra con
-`harness/run work ask` (il worker del coordinatore la riporta e si ferma) e prosegue con i ticket che non ne dipendono. Una decisione di architettura, sicurezza, soldi, permessi o
+non esiste o un invariante della mappa e' falso, sospende quel ticket: riga `In attesa: <domanda>` nella sua sezione di `TICKETS.md`, al più dieci righe di fatti verificati in
+`decisions/D1.md`, e `harness/run work ask` (il worker del coordinatore la riporta e si ferma) e prosegue con i ticket che non ne dipendono. Una decisione di architettura, sicurezza, soldi, permessi o
 distruzione dati torna all'utente.
 
-Un subagent senior e' ammesso soltanto se un ticket attraversa almeno due
+Il codice lo scrive la sessione, con le regole dell'agente che `harness/run next` nomina per quel tipo.
+Un subagent di quel tipo e' ammesso soltanto se un ticket attraversa almeno due
 bounded context. Usa lo stesso `FILES.md`; non apre review reciproche.
 
 ## Verifica e rapporto

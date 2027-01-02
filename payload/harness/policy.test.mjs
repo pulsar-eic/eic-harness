@@ -324,3 +324,20 @@ test('denied checks and failed auxiliary tools block otherwise positive runs', (
     'NOT CHECKED',
   );
 });
+
+test('money and personal data in the changed lines raise the level; a page that shows them does not', () => {
+  const level = (line, file = 'src/orders/service.ts') => riskLevel(['src/orders/service.ts', file], `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n${line}\n`);
+  for (const line of ['+  const totalAmount = rows.reduce(sum, 0);', '-  return unit_price * quantity;', '+  importo: number;', '+  refundCents += 1;', '+  iban: string;', '+  codiceFiscale: z.string(),', '+  birth_date DATE,', '+  await salaries.find(id);', '+  prezzi.push(x);', '+const MAX_AMOUNT = 10;', '+  this.#price = x;', '+  const IBANCode = x;'])
+    assert.equal(level(line), 'sensitive', line);
+  for (const line of ['+  const count = rows.length;', '+  // the amount is shown elsewhere', '+  const paramount = 1;', '+  enterprise = true;', '   const amount = 1;', '+  const ivan = 1;'])
+    assert.equal(level(line), 'ordinary', line);
+  assert.equal(level('+  <b>{order.totalAmount}</b>', 'src/orders/Total.tsx'), 'ordinary');
+  assert.equal(riskLevel(['src/a.ts'], 'diff --git "a/src/citt\\303\\240.tsx" "b/src/citt\\303\\240.tsx"\n+++ "b/src/citt\\303\\240.tsx"\n+<b>{price}</b>\n'), 'ordinary');
+  assert.equal(level('+  @Public()', 'src/orders/Total.tsx'), 'sensitive', 'who may call counts everywhere');
+});
+
+test('a minified line does not slow the choice of the level', () => {
+  const { user } = process.cpuUsage();
+  assert.equal(riskLevel(['src/a.ts'], `+++ b/src/a.ts\n+${'a1B2'.repeat(500_000)}\n`), 'ordinary');
+  assert.ok(process.cpuUsage().user - user < 2_000_000);
+});

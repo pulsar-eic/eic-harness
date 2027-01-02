@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'n
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { openSheets } from './backend-sheet.mjs';
 import { intentProblems, mustFollow } from './intent.mjs';
 import { models } from './models.mjs';
 import { indexRows, parseTickets, ticketTypes } from './next-ticket.mjs';
@@ -116,7 +117,10 @@ export function problems(root) {
       if (name === 'TICKETS.md' && open(entry.name))
         for (const type of unknownTypes(text)) found.push(`${dir}/${name}: tipo sconosciuto «${type}», usa ${Object.keys(TYPES).join(', ')}`);
     }
-    if (open(entry.name)) found.push(...pathProblems(root, files, parseTickets(files['TICKETS.md']).map(({ id }) => id)).map((problem) => `${dir}: ${problem}`));
+    if (open(entry.name)) {
+      const tickets = parseTickets(files['TICKETS.md']);
+      found.push(...[...pathProblems(root, files, tickets.map(({ id }) => id)), ...openSheets(root, files, tickets)].map((problem) => `${dir}: ${problem}`));
+    }
   }
   return [...new Set(found)];
 }

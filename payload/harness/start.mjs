@@ -15,12 +15,14 @@ function inspect(cwd, arg) {
   const last = currentCheckpoint(cwd);
   const done = new Set(state.passed);
   const unfinished = last?.phase !== 'COMPLETED' && last?.ticket;
-  const allowed = (t) => t.blockedBy.every((id) => done.has(id));
+  const allowed = (t) => !t.waits && t.blockedBy.every((id) => done.has(id));
   const waiting = state.tickets.find((t) => state.pending.includes(t.id) && allowed(t));
   const resume = state.tickets.find(
     (t) => t.id === unfinished && allowed(t) && (!done.has(t.id) || last.due || last.phase === 'REVIEWING'),
   );
-  const target = resume ?? (state.pending.length ? waiting : nextTicket(state.tickets, done));
+  // A delivered ticket that waits for the user holds only the ones that need it.
+  const stuck = state.pending.filter((id) => !state.tickets.find((t) => t.id === id)?.waits);
+  const target = resume ?? (stuck.length ? waiting : nextTicket(state.tickets, done));
   const ticket = target?.id;
   const phase = done.has(ticket)
     ? 'REVIEWING'
@@ -28,6 +30,7 @@ function inspect(cwd, arg) {
       ? 'VERIFYING'
       : 'IMPLEMENTING';
   const text = [state.text, done.size + '/' + state.tickets.length + ' PASS registrati.'];
+  text.push(...state.tickets.filter((t) => t.waits).map((t) => `${t.id} aspetta una risposta: ${t.waits}`));
   if (!state.ready) text.push('Avvio sospeso. Controlla piano, stato, ramo e review.');
   else if (ticket) text.push('Passo operativo ' + phase + ' ' + ticket + '.');
   else text.push('Nessun ticket avviabile. Controlla dipendenze, review e chiusura.');

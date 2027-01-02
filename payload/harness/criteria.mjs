@@ -71,16 +71,21 @@ function idsOf(line) {
 }
 const ofTicket = (id, ticket) => id.replace(/^T-/, 'T').split(/[./]/)[0] === ticket.replace(/^T-/, 'T');
 
+// Lines the runner asks for, whatever the plan says.
+const OF_RUNNER = /^(?:STRADE|PROVA)$/;
+
 /** «Non verificabile T1.2, T1.3: <reason>». A line that starts so and cannot be read is given back, never ignored. */
-function unprovable(text) {
+function unprovable(text, ticket) {
   const gaps = new Map();
   const unread = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/[*`]/g, '').replace(/^[\s>+-]*(?:\[[ xX]\]\s*)?/, '').trim();
     if (!/^Non verificabil[ei]\b/i.test(line)) continue;
     const [, names, reason] = /^Non verificabil[ei]\s+(.+?)(?::|\s[—–]\s)\s*(\S.{9,})$/i.exec(spread(line)) ?? [];
-    const ids = (names ?? '').replace(/\([^)]*\)/g, ' ').split(/[\s,;]+/).filter((word) => /^[A-Za-z0-9][\w./-]*$/.test(word) && /\d/.test(word));
-    if (ids.length) for (const id of ids) gaps.set(id, reason.trim());
+    const ids = (names ?? '').replace(/\([^)]*\)/g, ' ').split(/[\s,;]+/).filter((word) => /^[A-Za-z0-9][\w./-]*$/.test(word) && (/\d/.test(word) || OF_RUNNER.test(word)));
+    // STRADE and PROVA have no ticket in their name: in brackets, or for all of them.
+    const named = (names?.match(/\([^)]*\)/g)?.join().match(/\bT-?\d+[a-z]?\b/g) ?? []).map((name) => name.replace('-', ''));
+    if (ids.length) for (const id of ids) (!OF_RUNNER.test(id) || !named.length || named.includes(ticket)) && gaps.set(id, reason.trim());
     else unread.push(line.slice(0, 120));
   }
   return { gaps, unread };
@@ -93,7 +98,7 @@ export function ticketCriteria(exit, ticket) {
   const lines = spread(text);
   return {
     ids: [...new Set([...ids, ...pathCriteria(text, ticket)])],
-    ...unprovable(text),
+    ...unprovable(text, ticket),
     // An id of the plan that the text no longer has, or one of another ticket, asks for nothing here.
     foreign: (id) => (new RegExp(`^${ID}$`).test(id) ? !ofTicket(id, ticket) || !idsIn(lines).includes(id) : /\/P\d+$/.test(id)),
   };
@@ -106,12 +111,12 @@ const SCREEN = new Set(['FOTO', 'LEGGI']);
  * The criteria that a PASS would leave without a proof and that the plan did not declare. `known`: what
  * earlier runs named, because only one of those can have been taken out of the plan since.
  */
-export function unproven({ ids, gaps, foreign }, judged, known = new Map()) {
+export function unproven({ ids, gaps, foreign, also = [] }, judged, known = new Map()) {
   const status = new Map(judged.map((item) => [item.id, item.status]));
   const gone = ({ id, text }) => known.has(id) && /^\W*tolto\b/i.test(text);
   const named = judged.filter(({ id }) => !SCREEN.has(id));
   const open = named.filter((item) => item.status !== 'OK' && !ids.includes(item.id) && !gaps.has(item.id) && !foreign(item.id) && !gone(item)).map(({ id }) => id);
-  const missing = [...ids.filter((id) => status.get(id) !== 'OK' && !gaps.has(id)), ...open];
+  const missing = [...new Set([...[...ids, ...also].filter((id) => status.get(id) !== 'OK' && !gaps.has(id)), ...open])];
   return missing.length || ids.length || named.some((item) => item.status === 'OK') ? missing : ['nessuno elencato'];
 }
 
