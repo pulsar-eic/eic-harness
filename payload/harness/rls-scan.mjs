@@ -2,6 +2,8 @@
 // names a tenantColumn. Only migrations are judged. A table shared by every customer is exempted by a
 // `-- harness-allow-no-rls: <reason>` comment on the line above its CREATE TABLE. Older
 // harnesses wrote another name before `-allow-no-rls`: those migrations cannot change, so any name is valid.
+import { isolates } from './rls-condition.mjs';
+
 const CREATE_TABLE =
   /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?([a-z0-9_]+)"?\.)?"?([a-z0-9_]+)"?\s*\(/gi;
 const OVERRIDE = /\b\w+-allow-no-rls\b/;
@@ -54,13 +56,8 @@ function withoutComments(text) {
   return code;
 }
 
-const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const CAST = /::(?:\w+\.)*(?:character varying|double precision|time(?:stamp)?(?:\(\d\))? with(?:out)? time zone|\w+)(?:\(\d+(?:,\d+)?\))?(?:\[\])?/g;
 // Quoted text says nothing of what a condition does; the length stays, so that positions do.
 const hidden = (sql) => sql.replace(/'(?:''|[^'])*'/g, (text) => `'${'_'.repeat(text.length - 2)}'`);
-
-// One way to write it: small letters, no quotes around names, spaces only between words, no casts.
-const plain = (sql) => sql.toLowerCase().replaceAll('"', '').replace(/\s+/g, ' ').replace(/ ?([^\w ]) ?/g, '$1').replace(CAST, '');
 
 /** Where the parenthesis opened at `start` closes; the end of the text when it does not. */
 function closing(text, start) {
@@ -72,72 +69,25 @@ function closing(text, start) {
   return text.length;
 }
 
-function opening(text, end) {
-  let depth = 0;
-  for (let i = end; i >= 0; i -= 1) {
-    if (text[i] === ')') depth += 1;
-    if (text[i] === '(' && --depth === 0) return i;
+/** What the policy whose clauses start at `from` lets read: its USING, or the WITH CHECK of one that only writes. */
+function readable(sql, from) {
+  const quotes = (text) => text.split("'").length - 1;
+  let policy;
+  // A semicolon inside quotes does not end it: the parenthesis would stay open.
+  for (let end = from - 1, tries = 0; tries < 5; tries += 1) {
+    const next = sql.indexOf(';', end + 1);
+    end = next < 0 ? sql.length : next;
+    policy = sql.slice(from, end);
+    // One quote too many closes the text of an EXECUTE, where every other quote is doubled.
+    if (quotes(policy) % 2 && /\)\s*'[^']*$/.test(policy)) policy = policy.replace(/'([^']*)$/, '$1').replaceAll("''", "'");
+    const text = hidden(policy);
+    const clause = /\bUSING\s*\(/i.exec(text) ?? /\bWITH\s+CHECK\s*\(/i.exec(text);
+    if (!clause) return '';
+    const start = clause.index + clause[0].length - 1;
+    const close = closing(text, start);
+    if (close < text.length || next < 0) return policy.slice(start + 1, close);
   }
-  return 0;
-}
-
-/** What a policy lets read: its USING, or the WITH CHECK of one that only writes. */
-function readable(policy) {
-  const text = hidden(policy);
-  const clause = /\bUSING\s*\(/i.exec(text) ?? /\bWITH\s+CHECK\s*\(/i.exec(text);
-  if (!clause) return '';
-  const start = clause.index + clause[0].length - 1;
-  return policy.slice(start + 1, closing(text, start));
-}
-
-/**
- * Whether the condition of a policy ties the column to the customer of the session. Naming the column
- * is not enough: `tenant_id IS NOT NULL` shows every customer's rows to everybody. With `expression`
- * (tenantPolicy) only that one will do; without, a function, a query, or the role of the database.
- * It reads the text, it does not prove it: what an OR or a function lets through is for the review.
- */
-function isolates(condition, column, expression) {
-  const wanted = expression && plain(expression).replace(/^\(select (.*?)(?: as \w+)?\)$/, '$1');
-  let text = plain(wanted?.includes("'") ? condition : hidden(condition));
-  const name = String.raw`(?:\w+\.)*${column}\b`;
-  text = text.replace(new RegExp(String.raw`\bcast\((${name}) as [^()]*(?:\([^()]*\))?\)`, 'g'), '$1');
-  // (tenant_id) is tenant_id, unless the parenthesis is that of a function.
-  const wrapped = new RegExp(String.raw`(?:(?<![\w])|(?<=\b(?:and|or|not|on|where)))\((\(*)(${name})(\)*)\)`, 'g');
-  text = text.replace(wrapped, (_, open, inner, close) => {
-    const extra = open.length - close.length;
-    return `${extra > 0 ? '('.repeat(extra) : ' '}${inner}${')'.repeat(Math.max(0, -extra))}`;
-  }).replace(/(\W) /g, '$1').trim();
-  // What is denied protects nothing.
-  for (let at = text.search(/\bnot\(/); at >= 0; at = text.search(/\bnot\(/)) text = `${text.slice(0, at)}false${text.slice(closing(text, at + 3) + 1)}`;
-  if (/\bor[ (]\(*true\b|(?:^|\()true\)*\s?or\b/.test(text)) return false;
-
-  const left = String.raw`(?<![\w.$])${name}`;
-  if (wanted) return new RegExp(String.raw`${left}=\(*(?:select )?${literal(wanted)}|(?<![\w.])${literal(wanted)}(?: as \w+)?\)*=${name}`).test(text);
-
-  const named = new RegExp(String.raw`\b${column}\b(?!\()`);
-  const session = (args) => /\bselect /.test(args) || !named.test(args);
-  for (const { index, 0: found } of text.matchAll(new RegExp(String.raw`${left}\)*(?:=| is not distinct from | in(?=\())\(*`, 'g'))) {
-    const rest = text.slice(index + found.length, index + found.length + 200);
-    if (/^(?:select |(?:current_user|session_user|current_role)\b)/.test(rest)) return true;
-    const call = /^[\w.]+(?=\()/.exec(rest);
-    const start = index + found.length + (call?.[0].length ?? 0);
-    if (call && session(text.slice(start, closing(text, start)))) return true;
-    // The row of another table, which has its own isolation: who is a member, the parent of this row.
-    const other = new RegExp(String.raw`^(\w+\.)+\w+\b(?!\()`).exec(rest)?.[0];
-    if (other && other !== found.replace(/\W*$/, '') && /\bexists\(\(*select /.test(text.slice(0, index))) return true;
-  }
-  for (const { index, 0: found } of text.matchAll(new RegExp(String.raw`(?:\)|\b(?:current_user|session_user|current_role)\b)\)*=${name}`, 'g'))) {
-    const end = index + found.lastIndexOf('=') - 1;
-    if (text[end] !== ')' || session(text.slice(opening(text, end), end))) return true;
-  }
-  if (new RegExp(String.raw`\((?:[^()]*,)?${name}(?:,[^()]*)?\)in\(select `).test(text)) return true;
-  // A function that answers yes or no about the customer of the row: app.is_member(tenant_id).
-  for (const { index, 0: found } of text.matchAll(/(?<=^|\(|\band |\bor |\bselect )(?!select\b|exists\b|and\b|or\b)[\w.]+\(/g)) {
-    const start = index + found.length - 1;
-    const end = closing(text, start);
-    if (new RegExp(String.raw`(?:^|[(,])${name}(?:$|,)`).test(text.slice(start + 1, end)) && /^(?:$|\)|and\b|or\b| as )/.test(text.slice(end + 1, end + 6))) return true;
-  }
-  return false;
+  return policy.slice(policy.search(/\(/) + 1);
 }
 
 export function rlsProblems(text, column, expression = null) {
@@ -168,8 +118,8 @@ export function rlsProblems(text, column, expression = null) {
       !new RegExp(String.raw`${alter}(?<!\bNO\s+)\bFORCE\s+ROW\s+LEVEL\s+SECURITY`, 'i').test(sql)
     )
       missing.push('FORCE ROW LEVEL SECURITY');
-    const policies = sql.matchAll(new RegExp(String.raw`CREATE\s+POLICY[^;]*?\bON\s+${on}(?![\w.])([^;]*)`, 'gi'));
-    if (![...policies].some(([, policy]) => isolates(readable(policy), column, expression)))
+    const policies = sql.matchAll(new RegExp(String.raw`CREATE\s+POLICY[^;]*?\bON\s+${on}(?![\w.])`, 'gi'));
+    if (![...policies].some(({ index, 0: found }) => isolates(readable(sql, index + found.length), { column: column.toLowerCase(), table: table.toLowerCase() }, expression)))
       missing.push(expression ? `policy con ${column} = ${expression}` : `policy che confronta ${column} con il cliente della sessione, per esempio ${column} = funzione()`);
     const composite =
       new RegExp(String.raw`(?:UNIQUE|PRIMARY\s+KEY)\s*${TENANT_FIRST}`, 'i').test(body) ||
