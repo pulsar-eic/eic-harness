@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { add, approve, list, reject, rollback } from './propose.mjs';
-import { caseProblems, copyProject, judgeTrial, margin } from './trial.mjs';
+import { caseProblems, copyProject, judgeTrial, margin, runInCopy } from './trial.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RULE = '.claude/rules/zero.md';
@@ -274,4 +274,27 @@ test('a copy does not write into the programs of the project and ignores the use
   assert.ok(existsSync(path.join(copy.dir, '.claude/skills/clonata/SKILL.md')));
   assert.deepEqual(readdirSync(path.join(root, 'harness/.tools/bin')), ['node']);
   assert.deepEqual(readdirSync(path.join(copy.dir, 'harness/.tools/bin')), ['node'], 'each run finds the same programs');
+});
+
+test('a case cannot write outside its copy, by a path or through a link', (t) => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'put-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'copia');
+  mkdirSync(path.join(home, 'fuori'));
+  mkdirSync(path.join(dir, 'dentro'), { recursive: true });
+  symlinkSync(path.join(home, 'fuori'), path.join(dir, 'porta'));
+  symlinkSync(path.join(home, 'nuovo.txt'), path.join(dir, 'pende'));
+  symlinkSync(path.join(dir, 'dentro'), path.join(dir, 'qui'));
+  const claude = path.join(home, 'claude');
+  writeFileSync(claude, '#!/bin/sh\necho \'{"type":"result","subtype":"success","is_error":false,"result":"fatto"}\'\n', { mode: 0o755 });
+  const run = (more) => runInCopy({ prompt: 'x', expect: {}, ...more }, { dir, reset() {} }, { claude });
+  for (const name of ['../scritto.txt', 'a/../../scritto.txt', path.join(home, 'scritto.txt'), 'porta/scritto.txt', 'porta/sotto/scritto.txt', 'pende', '.git/hooks/x'])
+    for (const more of [{ files: { [name]: 'x' } }, { check: { files: { [name]: 'x' }, run: ['true'] } }]) {
+      const outcome = run(more);
+      assert.deepEqual([outcome.ok, outcome.broken], [false, true], name);
+      assert.match(outcome.failures.join(), /fuori dalla copia/, name);
+    }
+  assert.deepEqual([readdirSync(path.join(home, 'fuori')), readdirSync(home).sort()], [[], ['claude', 'copia', 'fuori']]);
+  assert.equal(run({ files: { 'a/b.txt': 'x', 'qui/c.txt': 'y' } }).ok, true);
+  assert.equal(readFileSync(path.join(dir, 'dentro/c.txt'), 'utf8'), 'y');
 });

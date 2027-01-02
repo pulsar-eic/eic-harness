@@ -105,4 +105,13 @@ test('file names with accents are compared as they are written', (t) => {
   assert.equal(drift().status, 0, drift().stdout);
   commit('fix: x (demo T1)', { 'test/più.test.mjs': '2', 'altro/perché.md': '1' });
   assert.match(drift().stdout, /rewrites the red test[\s\S]*test\/più\.test\.mjs[\s\S]*1 file outside[\s\S]*altro\/perché\.md/);
+  // T-2 is another way to write T2, and a squash merge adds its number.
+  for (const [red, fix] of [['(demo T-2)', '(demo T-2)'], ['(demo T-3)', '(demo T3)'], ['(demo T4) (#12)', '(demo T4)']]) {
+    commit(`test: rosso ${red}`, { 'test/più.test.mjs': red });
+    commit(`fix: x ${fix}`, { 'test/più.test.mjs': `${fix} cambiato` });
+    assert.match(drift().stdout, /rewrites the red test/, red);
+  }
+  commit('test: altro (demo T44)', { 'test/più.test.mjs': '44' });
+  commit('fix: x (demo T5)', { 'test/più.test.mjs': '5' });
+  assert.equal(drift().status, 0, 'the red test of another ticket');
 });

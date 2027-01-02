@@ -236,3 +236,55 @@ test('an attempt noted after a torn line is still found', (t) => {
   assert.equal(retry('demo', 'T1').status, 0);
   assert.match(retry('--results').stdout, /1 su 5 tentativi previsti, 1 chiusi/);
 });
+
+test('from another branch --restore touches nothing and says where to go', (t) => {
+  const { cwd, git, base, old, retry, text, write } = fixture(t);
+  const log = path.join(cwd, '.git/harness-retries.jsonl');
+  const started = (root) => writeFileSync(log, `${JSON.stringify({ kind: 'started', key: 'demo T1', root, branch: 'wt/demo', base, old })}\n`);
+  git('reset', '-q', '--hard', base);
+  git('switch', '-qc', 'altro');
+  write('.gitignore', 'demo.mjs\n');
+  write('demo.mjs', 'my data');
+  write('mine.txt', 'mine');
+  for (const root of [cwd, `${cwd}-gone`]) {
+    started(root);
+    const run = retry('--restore');
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /altro[\s\S]*git switch wt\/demo/);
+    assert.deepEqual([git('branch', '--show-current'), text('demo.mjs'), text('mine.txt'), git('branch', '--list', 'retry/*')], ['altro', 'my data', 'mine', '']);
+  }
+});
+
+test('when the worktree of the attempt is gone, work found here is not of the attempt', (t) => {
+  const { cwd, base, old, retry, text, write } = fixture(t);
+  writeFileSync(path.join(cwd, '.git/harness-retries.jsonl'), `${JSON.stringify({ kind: 'started', key: 'demo T1', root: `${cwd}-gone`, branch: 'wt/demo', base, old })}\n`);
+  write('mine.txt', 'mine');
+  const run = retry('--restore');
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /non committate/);
+  assert.equal(text('mine.txt'), 'mine');
+});
+
+test('an ignored file in the place of one of the first solution is kept before it comes back', (t) => {
+  const { cwd, git, base, old, retry, text, write } = fixture(t);
+  writeFileSync(path.join(cwd, '.git/harness-retries.jsonl'), `${JSON.stringify({ kind: 'started', key: 'demo T1', root: cwd, branch: 'wt/demo', base, old })}\n`);
+  git('reset', '-q', '--hard', base);
+  writeFileSync(path.join(cwd, '.git/info/exclude'), 'demo.mjs\n');
+  write('demo.mjs', 'my data');
+  const run = retry('--restore');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(text('demo.mjs'), /old/);
+  assert.equal(git('show', 'retry/demo-T1/new:demo.mjs'), 'my data');
+});
+
+test('the new solution gets the level of control the first one was judged with', (t) => {
+  for (const [levels, agents] of [[['sensitive', 'ordinary'], 2], [['deep', 'deep'], 2], [['ordinary', 'ordinary'], 1]]) {
+    const { cwd, old, retry } = fixture(t, { fails: 0 });
+    const log = path.join(cwd, '.git/harness-verifier.log');
+    for (const level of levels) appendFileSync(log, `${JSON.stringify({ ts: 'x', key: 'demo T1', head: old, verdict: 'FAIL', evidence: { level, checks: [] } })}\n`);
+    const run = retry('demo', 'T1');
+    assert.equal(run.status, 0, run.stderr + run.stdout);
+    const { evidence } = JSON.parse(readFileSync(log, 'utf8').trim().split('\n').at(-1));
+    assert.deepEqual([evidence.checks.length, evidence.level === 'deep'], [agents, levels[0] === 'deep'], levels.join());
+  }
+});

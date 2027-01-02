@@ -63,6 +63,7 @@ torna alla sessione successiva.
 | `rules` | le regole da non violare dette dall'utente, una riga ciascuna, massimo 15 |
 | `tenantColumn` | `null`, oppure la colonna: accende il controllo RLS sulle migration PostgreSQL |
 | `sensitivePaths` | percorsi che richiedono la verifica di sicurezza, oltre a quelli riconosciuti dal nome |
+| `oldSlices` | cartelle di `docs/slices` nate prima dell'harness: `validate` non chiede loro le sezioni nuove |
 | `configured` | `true` soltanto alla fine |
 
 `docs/project/PROGETTO.md`, breve: Scopo, Utenti, Tecnologia e comandi, Lingua, Regole da non violare,

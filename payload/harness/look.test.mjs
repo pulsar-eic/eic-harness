@@ -3,13 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LOOK_LOG, lookEvidence, noPhotos, showsScreen } from './look-evidence.mjs';
-import { address, blind, coherence, comeback, compare, engine, look, parseArgs, readRules, readSteps, summary, unblind } from './look.mjs';
+import { address, blind, coherence, comeback, compare, engine, labelOf, look, oneName, onlyHere, parseArgs, readRules, readSteps, summary, unblind } from './look.mjs';
 import { gather, lostControls, stateFindings, widthsFor } from './look-stress.mjs';
 import { LAWS, lawEvidence } from './ux-laws.mjs';
 import { pathCriteria, pathProblems } from './ux-path.mjs';
@@ -57,6 +57,15 @@ test('arguments, addresses, steps and rules refuse what could do harm or check n
   const rules = (value) => (write('docs/ux/regole.json', JSON.stringify(value)), readRules(dir));
   assert.equal(rules([{ ...rule, css: 'border-left-width', max: 0 }, { ...rule, allow: 2 }]).length, 2);
   for (const bad of [{ ...rule, css: 'color' }, { ...rule, max: 1 }, { ...rule, says: '' }, { ...rule, colore: 'x' }, { id: 'x' }]) assert.throws(() => rules([bad]), /regola 1 non valida/, JSON.stringify(bad));
+});
+
+test('the steps of a journey stay on this machine, and two pages never share a photo', () => {
+  const base = new URL('http://localhost:3000/a');
+  assert.doesNotThrow(() => onlyHere([{ goto: '/b' }, { goto: 'http://127.0.0.1:4000/c' }, { click: 'x' }], base));
+  for (const goto of ['https://example.com/login', '//example.com/login', 'http://localhost.example.com/', 'data:text/html,x', 'javascript:alert(1)']) assert.throws(() => onlyHere([{ goto }], base), /passo 1/, goto);
+  assert.deepEqual(['/o?stato=aperti', '/o', '/#/o'].map((text) => labelOf(new URL(text, base))), ['/o?stato=aperti', '/o', '/#/o']);
+  const used = new Set();
+  assert.deepEqual(['a-b', 'a-b', 'a-b-2', 'a-b'].map((name) => oneName(used, name)), ['a-b', 'a-b-2', 'a-b-2-2', 'a-b-3']);
 });
 
 test('a comparison counts new errors, solved ones and the parts that disappeared', () => {
@@ -247,6 +256,13 @@ test('no model runs without photos, and a PASS that did not open them does not c
   assert.equal(verify(dir, ['demo', 'T1'], agent((all) => all.slice(0, 1))).verdict, 'NOT CHECKED');
   const seen = verify(dir, ['demo', 'T1'], agent((all) => all));
   assert.deepEqual([seen.verdict, seen.evidence.look.photos.length, seen.evidence.look.laws.minor], ['PASS', 2, [16]]);
+  const file = path.join(dir, '.harness-look/ultimo/0.png');
+  const original = readFileSync(file);
+  const receipts = () => readFileSync(path.join(dir, '.git/harness-verifier.log'), 'utf8');
+  const before = receipts();
+  assert.throws(() => verify(dir, ['demo', 'T1'], (...args) => (writeFileSync(file, 'un’altra foto'), agent((all) => all)(...args))), /foto .*cambiat/i);
+  assert.equal(receipts(), before, 'no verdict on photos that are not the ones of the proof');
+  writeFileSync(file, original);
   const exit = (text) => (write('docs/slices/demo/EXIT.md', text), commit('docs: criteri'));
   exit('ordini/P1 (T1): vede gli ordini');
   assert.throws(() => verify(dir, ['demo', 'T1'], agent((all) => all)), /nessuna foto per ordini\/P1/);
@@ -346,6 +362,43 @@ describe('in a browser', { concurrency: 3, skip: !ready && 'motore delle foto no
       throw error;
     }
     assert.deepEqual(pages.slice(1).map(({ page, parts }) => `${page} ${parts[0]}`), ['scelta titolo: tardi', 'indietro titolo: /uno', 'senza-rete titolo: Senza rete', 'ricaricata titolo: /uno']);
+  });
+
+  test('a journey never types on a page of another machine, and two addresses of a page are two photos', async (t) => {
+    const { dir, write } = repo(t);
+    process.env.HARNESS_LOOK_ENGINE ??= engine(root);
+    // The address of this machine on the network stands for somebody else's.
+    const outside = Object.values(networkInterfaces()).flat().find(({ family, internal }) => family === 'IPv4' && !internal)?.address;
+    if (!outside) return t.skip('nessuna rete');
+    const asked = [];
+    const server = createServer((request, response) => {
+      const { port } = server.address();
+      asked.push(`${request.headers.host === `${outside}:${port}` ? 'fuori' : 'qui'} ${request.method} ${request.url}`);
+      if (request.url === '/via') return response.writeHead(302, { location: `http://${outside}:${port}/preso` }).end();
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="it"><title>x</title><main><h1>${request.url}</h1><a href="http://${outside}:${port}/link">Esci</a><input id="p" oninput="fetch('/digitato')"></main></html>`);
+    });
+    await new Promise((resolve) => server.listen(0, '0.0.0.0', resolve));
+    t.after(() => server.close());
+    const at = `http://127.0.0.1:${server.address().port}`;
+    const type = { fill: ['#p', 'finta'] };
+    const walk = (option, steps) => (write('p.json', JSON.stringify(steps)), look(dir, [`${at}/`, '--widths', '360', option, path.join(dir, 'p.json')]));
+    try {
+      await walk('--journey', [type]);
+    } catch (error) {
+      if (/nessun browser/.test(error.message)) return t.skip(error.message);
+      throw error;
+    }
+    assert.ok(asked.includes('qui GET /digitato'), 'on this machine it types');
+    asked.length = 0;
+    for (const option of ['--login', '--journey']) {
+      await assert.rejects(walk(option, [{ click: 'text=Esci' }, type]), /fuori da questo computer/);
+      await assert.rejects(walk(option, [{ goto: '/via' }, type]), /fuori da questo computer/);
+      await assert.rejects(walk(option, [{ goto: '/via' }]), /fuori da questo computer/);
+    }
+    assert.ok(!asked.some((line) => /digitato|link/.test(line)), asked.join());
+    const { report } = await look(dir, [`${at}/o?stato=aperti`, `${at}/o?stato=chiusi`, '--widths', '360', '--name', 'due']);
+    assert.equal(new Set(report.pages.map(({ photo }) => photo)).size, 2);
+    for (const { photo, sha256 } of report.pages) assert.equal(createHash('sha256').update(readFileSync(path.join(dir, '.harness-look/due', photo))).digest('hex'), sha256);
   });
 
   test('the time a page takes to open is measured, said and compared', async (t) => {

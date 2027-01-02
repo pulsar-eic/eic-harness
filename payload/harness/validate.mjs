@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { intentProblems, mustFollow } from './intent.mjs';
 import { models } from './models.mjs';
 import { indexRows, parseTickets, ticketTypes } from './next-ticket.mjs';
-import { configProblems } from './project.mjs';
+import { configProblems, projectConfig } from './project.mjs';
 import { TYPES } from './skill-route.mjs';
 import { pathProblems } from './ux-path.mjs';
 
@@ -101,9 +101,11 @@ export function problems(root) {
 
   const slices = file('docs/slices');
   const rows = new Map(indexRows(read('docs/slices/INDEX.md')).map((row) => [row.slug, row]));
+  const { oldSlices } = projectConfig(root);
   const open = (name) => !/^chiusa\b/i.test(rows.get(name)?.status ?? '');
   for (const entry of existsSync(slices) ? readdirSync(slices, { withFileTypes: true }) : []) {
-    if (!entry.isDirectory()) continue;
+    // A hidden folder is what some tool left there, not a slice.
+    if (!entry.isDirectory() || entry.name.startsWith('.') || oldSlices.includes(entry.name)) continue;
     const dir = `docs/slices/${entry.name}`;
     const files = {};
     for (const name of ['intent.md', 'MAP.md', 'TICKETS.md', 'FILES.md', 'EXIT.md']) {

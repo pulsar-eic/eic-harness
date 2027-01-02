@@ -60,11 +60,14 @@ export function parseArgs(args) {
   return options;
 }
 
+const isLocal = (url) => url.protocol === 'file:' || (['http:', 'https:'].includes(url.protocol) && /^(?:localhost|127(?:\.\d+){3}|\[::1\]|.+\.localhost)$/.test(url.hostname));
+const AWAY = 'fuori da questo computer: percorsi e accessi si fermano lì, niente dati su una pagina di altri';
+
 /** A journey writes and presses: only against an application of this machine, with test data. */
 export function address(text, { remote = false, acts = false } = {}) {
   const url = /^[a-z]+:\/\//i.test(text) ? new URL(text) : pathToFileURL(realpathSync(text));
   if (!['http:', 'https:', 'file:'].includes(url.protocol)) throw new Error(`${text}: indirizzo non ammesso`);
-  const local = url.protocol === 'file:' || /^(?:localhost|127(?:\.\d+){3}|\[::1\]|.+\.localhost)$/.test(url.hostname);
+  const local = isLocal(url);
   if (!local && acts) throw new Error(`${url.host}: percorsi e accessi si provano solo su un'applicazione di questo computer, con dati di prova`);
   if (!local && !remote) throw new Error(`${url.host} non è su questo computer: aggiungi --remote solo se la pagina è pubblica e senza dati reali`);
   return url;
@@ -93,6 +96,11 @@ export function readSteps(file) {
   const bad = steps.findIndex((step) => !ok(step));
   if (bad >= 0) throw new Error(`${file}: passo ${bad + 1} non valido. Passi ammessi, uno per voce: ${DOES.join(', ')}`);
   return steps;
+}
+
+/** Every address the steps name, before a browser opens: the first page alone says nothing of the others. */
+export function onlyHere(steps, base) {
+  for (const [i, { goto }] of steps.entries()) if (goto && !isLocal(new URL(goto, base))) throw new Error(`passo ${i + 1}: ${goto} è ${AWAY}`);
 }
 
 /** What the user asked for this project, in a form a program can check. */
@@ -228,6 +236,22 @@ async function holdWrites(context) {
   return { start: () => { acting = true; }, take: () => held.splice(0) };
 }
 
+/** A link or a form that leads the page to another machine is stopped; a redirect is seen when it has arrived. */
+async function keepHere(context) {
+  let away = null;
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest() || request.frame().parentFrame() || isLocal(new URL(request.url()))) return route.fallback();
+    away = new URL(request.url()).host;
+    return route.abort('blockedbyclient');
+  });
+  return (page) => {
+    const url = new URL(page.url());
+    const where = away ?? (/^https?:$/.test(url.protocol) && !isLocal(url) ? url.host : null);
+    if (where) throw new Error(`${where} è ${AWAY}`);
+  };
+}
+
 async function act(page, step, base, notes) {
   const [does, value] = Object.entries(step)[0];
   const wait = { timeout: 10_000 };
@@ -258,11 +282,21 @@ async function act(page, step, base, notes) {
 
 const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const slug = (text) => text.toLowerCase().replace(/\.html?$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'inizio';
+/** What tells a page from another: the same path with another question is another page. */
+export const labelOf = (url) => (url.protocol === 'file:' ? path.basename(url.pathname) : url.pathname + url.search + url.hash);
+/** `name`, or `name-2`… when a photo has it already: a second one would write over the first. */
+export function oneName(used, name) {
+  let free = name;
+  for (let n = 2; used.has(free); n += 1) free = `${name}-${n}`;
+  used.add(free);
+  return free;
+}
 
 async function shoot(root, options, dir) {
   const acts = Boolean(options.login || options.journey);
   const targets = options.pages.map((text) => address(text, { remote: options.remote, acts }));
   const [login, journey] = [options.login, options.journey].map((file) => (file ? readSteps(file) : []));
+  for (const list of [login, journey]) onlyHere(list, targets[0]);
   const rules = readRules(root);
   const home = engine(root);
   if (!home) throw new Error('manca il motore delle foto: rilancia l’installazione dell’harness in questo progetto');
@@ -274,7 +308,9 @@ async function shoot(root, options, dir) {
   const atWidth = async (width) => {
     const touch = width < 800;
     const pages = [];
+    const [labels, files] = [new Set(), new Set()];
     const context = await browser.newContext({ viewport: { width, height: touch ? 800 : 900 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', bypassCSP: true, ...(options.readOnly ? { serviceWorkers: 'block' } : {}), ...(session ? { storageState: session } : {}), ...(options.dark ? { colorScheme: 'dark' } : {}) });
+    const stillHere = acts ? await keepHere(context) : () => {};
     const writes = options.readOnly ? await holdWrites(context) : null;
     const page = await context.newPage();
     const broken = [];
@@ -294,8 +330,10 @@ async function shoot(root, options, dir) {
       }
       return { response, arrived: arrived() };
     };
-    const snap = async (label, at, found, more = {}) => {
-      const file = `${slug(label)}-${at}.png`;
+    const snap = async (title, at, found, more = {}) => {
+      // A sweep photographs one page at many widths: there the width is the difference.
+      const label = oneName(labels, `${title}|${at}`).replace(`|${at}`, '');
+      const file = `${oneName(files, `${slug(label)}-${at}`)}.png`;
       const { cut, pieces } = await photograph(page, path.join(dir, file));
       const entry = { page: label, width: at, photo: file, pieces, sha256: digest(path.join(dir, file)), parts: [], ...more, found: [...found, ...(cut ? [{ level: 'nota', rule: 'foto-tagliata', law: null, text: `pagina più alta di ${TALLEST}px: la foto si ferma lì`, on: 'pagina' }] : [])] };
       pages.push(entry);
@@ -314,6 +352,7 @@ async function shoot(root, options, dir) {
     const steps = async (list, base, onPhoto) => {
       const notes = [];
       for (const [i, step] of list.entries()) {
+        stillHere(page);
         if (step.photo) {
           await onPhoto(step.photo, notes.splice(0));
           continue;
@@ -323,6 +362,7 @@ async function shoot(root, options, dir) {
           const seen = await page.screenshot({ path: file, timeout: 5000 }).then(() => `. Dove si è fermato: ${file}`, () => '');
           throw new Error(`passo ${i + 1} a ${width}px (${Object.keys(step)[0]}): ${error.message.split('\n')[0]}${seen}`);
         });
+        stillHere(page);
       }
       return notes;
     };
@@ -333,7 +373,7 @@ async function shoot(root, options, dir) {
       broken.length = 0;
     }
     for (const url of targets) {
-      const label = url.protocol === 'file:' ? path.basename(url.pathname) : url.pathname;
+      const label = labelOf(url);
       if (options.stress) {
         await stress({ page, url, label, open, snap, broken: () => broken.splice(0) });
         continue;

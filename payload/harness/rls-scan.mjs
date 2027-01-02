@@ -14,7 +14,38 @@ function tableBody(text, start) {
   return text.slice(start);
 }
 
-export function rlsProblems(sql, column) {
+/** The SQL with its comments blanked, every other character in its place: a promise in a comment protects nothing. */
+function withoutComments(text) {
+  let code = '';
+  let i = 0;
+  // Quoted text and names are copied whole: two dashes inside them start no comment.
+  const quoted = /(?<![\w$])E'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"/iy;
+  const comment = /--[^\n]*/y;
+  const at = (pattern) => {
+    pattern.lastIndex = i;
+    return pattern.exec(text)?.[0];
+  };
+  while (i < text.length) {
+    let blank = at(comment);
+    if (text.startsWith('/*', i)) {
+      // PostgreSQL nests them.
+      let end = i + 2;
+      for (let depth = 1; depth && end < text.length; ) {
+        const step = text.startsWith('/*', end) ? 1 : text.startsWith('*/', end) ? -1 : 0;
+        depth += step;
+        end += step ? 2 : 1;
+      }
+      blank = text.slice(i, end);
+    }
+    const piece = blank ?? at(quoted) ?? text[i];
+    code += blank ? blank.replace(/[^\n]/g, ' ') : piece;
+    i += piece.length;
+  }
+  return code;
+}
+
+export function rlsProblems(text, column) {
+  const sql = withoutComments(text);
   const TENANT_FIRST = String.raw`\(\s*"?${column}"?\s*,`;
   const problems = [];
   for (const match of sql.matchAll(CREATE_TABLE)) {
@@ -22,7 +53,7 @@ export function rlsProblems(sql, column) {
     // The line above CREATE TABLE; a table on the first line has none.
     const lineStart = sql.lastIndexOf('\n', match.index - 1);
     const previousLine =
-      lineStart < 0 ? '' : sql.slice(sql.lastIndexOf('\n', lineStart - 1) + 1, lineStart);
+      lineStart < 0 ? '' : text.slice(sql.lastIndexOf('\n', lineStart - 1) + 1, lineStart);
     if (previousLine.includes(OVERRIDE)) continue;
 
     const on = String.raw`(?:"?${schema}"?\.)?"?${table}"?`;

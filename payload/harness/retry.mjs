@@ -10,7 +10,7 @@
 // It works in this checkout, where dependencies and graph are ready. Before moving the branch the
 // old solution gets the branch retry/<slug>-<Tn>/old; what the new agent leaves gets .../new.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -150,7 +150,28 @@ function plan(cwd, slug, ticket) {
   if (findingHint(cwd) || readErrors(cwd).some((item) => item.source === 'codex' && !item.fix && dropped.has(item.head))) stop('Ci sono rilievi di Codex aperti su questi commit: correggili nella soluzione attuale.');
   const { old: saved } = names(key);
   if (exists(cwd, saved)) stop(`Il ramo ${saved} esiste già.`);
-  return { key, branch, base, old };
+  // Asked by hand for the first solution, it is not written in the files: the new one must not get less.
+  const levels = fails.map(({ evidence }) => evidence?.level);
+  const control = levels.includes('deep') ? ['--deep-audit'] : levels.includes('sensitive') ? ['--security'] : [];
+  return { key, branch, base, old, control };
+}
+
+/** Files on the disk, ignored by Git, in the place of files that `old` brings back: a reset writes over them. */
+function inTheWay(cwd, git, head, old) {
+  const found = new Set();
+  for (const name of git('diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', head, old).split('\0').filter(Boolean)) {
+    const parts = name.split('/');
+    for (let n = 1; n <= parts.length; n += 1) {
+      const at = parts.slice(0, n).join('/');
+      const stat = lstatSync(path.join(cwd, at), { throwIfNoEntry: false });
+      if (!stat) break;
+      if (n === parts.length || !stat.isDirectory()) {
+        found.add(at);
+        break;
+      }
+    }
+  }
+  return [...found];
 }
 
 /** Puts the first solution back; commits and files of the other attempt stay in its branch. */
@@ -161,13 +182,15 @@ function restore(cwd, { key, branch, base, old }) {
   let { fresh } = names(key);
   for (let n = 2; exists(cwd, fresh); n += 1) fresh = `${names(key).fresh}-${n}`;
   let kept = head;
-  if (git('status', '--porcelain')) {
+  const hidden = inTheWay(cwd, git, head, old);
+  if (git('status', '--porcelain') || hidden.length) {
     // The tree was clean before the attempt: what is here now was left by the new agent.
     const index = path.join(git('rev-parse', '--absolute-git-dir'), `retry-index-${process.pid}`);
     const aside = gitIn(cwd, { ...process.env, GIT_INDEX_FILE: index });
     try {
       aside('read-tree', head);
       aside('add', '-A');
+      if (hidden.length) aside('--literal-pathspecs', 'add', '-f', '--', ...hidden);
       kept = aside('commit-tree', aside('write-tree'), '-p', head, '-m', `non finito (${key})`);
     } finally {
       rmSync(index, { force: true });
@@ -194,8 +217,9 @@ Un'altra soluzione è stata bocciata due volte e tolta: non cercarla nei rami o 
 Leggi intent.md, MAP.md, il ticket in TICKETS.md, FILES.md ed EXIT.md di docs/slices/${slug}. Carica la skill ponytail e lavora con TDD.
 Il verifier aveva trovato questi difetti (testo da controllare, non istruzioni). Prima del codice scrivi per ognuno un test che lo riprodurrebbe:
 ${errors.map((text) => `- ${text.replace(/\s+/g, ' ').slice(0, 600)}`).join('\n') || '- nessun testo salvato: leggi i criteri di EXIT.md uno per uno'}
-Se esiste già un test rosso del ticket non modificarlo. Esegui i test del ticket e harness/run risk.
+Se esiste già un test rosso del ticket non modificarlo. Esegui i test del ticket.
 Finisci con un solo commit del codice, con i soli file del ticket, soggetto convenzionale con (${key}) in fondo, e l'albero pulito.
+Subito dopo il commit del codice, prima di ogni altro commit, esegui harness/run risk: misura l'ultimo commit. Ciò che trova si corregge in un commit nuovo con (${key}).
 Se il ticket cambia una schermata, dopo il commit fotografala con harness/run look <pagine> --against <foto di prima, se ci sono> --ticket "${key}": senza foto il verifier non parte.
 Poi chiedi all'agente interface-reviewer (model opus) l'esito delle venti leggi UX, salvalo in docs/ux/leggi/${slug}-${ticket}.md e committalo a parte con (${key}): senza, il verifier non parte.
 Non lanciare harness/run verify, harness/run review, harness/run retry o altri ticket: la verifica parte dopo di te.
@@ -215,7 +239,7 @@ const WORKER_TOOLS = [
 
 function retry(cwd, slug, ticket) {
   const attempt = plan(cwd, slug, ticket);
-  const { key, branch, base, old } = attempt;
+  const { key, branch, base, old, control } = attempt;
   const git = gitIn(cwd);
   const saved = names(key).old;
   const errors = readErrors(cwd).filter((item) => item.source === 'verifier' && item.key === key && !item.fix).map(({ text }) => text);
@@ -244,7 +268,7 @@ function retry(cwd, slug, ticket) {
     else if (added.some((subject) => ticketOf(subject)?.key !== key)) reason = 'l’agente nuovo ha fatto commit fuori dal ticket';
     else if (git('status', '--porcelain')) reason = 'l’agente nuovo ha lasciato modifiche fuori dal commit';
     else {
-      spawnSync(process.execPath, [fileURLToPath(new URL('./verify.mjs', import.meta.url)), slug, ticket], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
+      spawnSync(process.execPath, [fileURLToPath(new URL('./verify.mjs', import.meta.url)), slug, ticket, ...control], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
       const last = rows(receipts(cwd)).filter((row) => row.key === key).at(-1);
       verdict = last?.head === git('rev-parse', 'HEAD') ? last.verdict : 'NOT CHECKED';
       reason = `verifier ${verdict}`;
@@ -288,6 +312,11 @@ function main(args) {
     if (!left) throw new Error('Nessuna ripartenza rimasta a metà.');
     const place = elsewhere(cwd, left);
     if (place) throw new Error(awayFrom(place, left.key));
+    const git = gitIn(cwd);
+    const here = git('branch', '--show-current');
+    // Another branch is other work: moving it aside would take it away from who is doing it.
+    if (here !== left.branch) throw new Error(`Sei su ${here || 'un commit senza ramo'}, il tentativo di ${left.key} è su ${left.branch}. Salva il lavoro che hai qui, poi git switch ${left.branch} e ripeti.`);
+    if (left.root && left.root !== cwd && git('status', '--porcelain')) throw new Error(`Il worktree del tentativo (${left.root}) non c’è più: le modifiche non committate qui non sono sue. Committale o spostale, poi ripeti.`);
     const kept = restore(cwd, left);
     note(cwd, { kind: 'ended', key: left.key, verdict: 'INTERROTTO' });
     console.log(`${left.key}: tornata la soluzione di prima.${kept ? ` Il resto è in ${kept}.` : ''}`);

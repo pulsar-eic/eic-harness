@@ -117,9 +117,10 @@ function main(argv) {
   const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
   const tidying = existsSync(ticketsMd) && tidies(readFileSync(ticketsMd, 'utf8'), ticket.key.slice(slug.length + 1));
   if (/^fix[(:!]/.test(subject) || (tidying && !/^test[(:!]/.test(subject))) {
-    const redFiles = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${ticket.key})`, 'HEAD^'])
+    const redFiles = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${slug} T`, 'HEAD^'])
       .split('\n')
-      .filter((line) => / test[(:!]/.test(` ${line.slice(41)}`))
+      // By the tag as it is read everywhere: `(demo T-1)` and `(demo T1) (#12)` are T1 too.
+      .filter((line) => /^test[(:!]/.test(line.slice(41)) && ticketOf(line.slice(41))?.key === ticket.key)
       .flatMap((line) =>
         git(root, ['show', '--name-only', '-z', '--format=', line.slice(0, 40)]).split('\0'),
       )

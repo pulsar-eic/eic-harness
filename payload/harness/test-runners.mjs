@@ -134,7 +134,7 @@ export const RUNNERS = [
   },
   {
     id: 'unittest', command: /^(?:(?:uv|poetry) run )?python3? -m unittest(?= |$)/, refuse: /(?:^| )(?:-h|--help)(?: |$)/,
-    read: (lines) => (lines.some((line) => /^OK$/.test(line)) && !lines.some((line) => /^(?:FAILED|OK \(|NO TESTS RAN)/.test(line)) ? lines.filter((line) => /^Ran [1-9]\d* tests? in [\d.]+s$/.test(line)) : []),
+    read: (lines) => (lines.some((line) => /^OK$/.test(line)) && !lines.some((line) => /^(?:FAILED|OK \(|NO TESTS RAN|Ran 0 tests)/.test(line)) ? lines.filter((line) => /^Ran [1-9]\d* tests? in [\d.]+s$/.test(line)) : []),
   },
 ];
 

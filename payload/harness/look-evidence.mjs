@@ -57,6 +57,9 @@ export function changedSince(root, from, to) {
   return quiet('diff', '--name-only', '--no-renames', '-z', from, to).stdout.split('\0').filter(product);
 }
 
+/** The first photo that is gone or is not the one of the proof. */
+export const alteredPhoto = (root, photos) => photos.find(({ file, sha256 }) => !existsSync(path.join(root, file)) || createHash('sha256').update(readFileSync(path.join(root, file))).digest('hex') !== sha256);
+
 /** The last run for this ticket as { photos, lost, … }, or { problem } in words the author can act on. */
 export function lookEvidence(root, { key, head, types, commits, criteria = [] }) {
   const ask = `Scatta: harness/run look <pagine> --against <foto di prima> --ticket "${key}"`;
@@ -68,7 +71,7 @@ export function lookEvidence(root, { key, head, types, commits, criteria = [] })
   const since = changedSince(root, last.head, head);
   if (!since) return { problem: `le foto sono di un altro ramo: ripetile. ${ask}` };
   if (since.length) return { problem: `il codice è cambiato dopo le foto (${since.slice(0, 3).join(', ')}): ripetile. ${ask}` };
-  const altered = last.photos.find(({ file, sha256 }) => !existsSync(path.join(root, file)) || createHash('sha256').update(readFileSync(path.join(root, file))).digest('hex') !== sha256);
+  const altered = alteredPhoto(root, last.photos);
   if (altered) return { problem: `${altered.file} manca o è diversa da quella scattata: ripeti le foto. ${ask}` };
   const app = types.includes('app');
   if (!last.measured && !app) return { problem: `una pagina web va anche misurata, non solo fotografata. ${ask}` };

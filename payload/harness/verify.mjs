@@ -12,7 +12,7 @@ import { brokenNow, criteriaPrompt, criteriaSummary, inHistory, knownCriteria, m
 import { retryHint } from './retry.mjs';
 import { busy, lock } from './run-lock.mjs';
 import { models } from './models.mjs';
-import { lookEvidence, noPhotos, showsScreen } from './look-evidence.mjs';
+import { alteredPhoto, lookEvidence, noPhotos, showsScreen } from './look-evidence.mjs';
 
 import { timeoutMs, failureReason, namedCommand, priorReviewer, reviewKey } from './verify-recovery.mjs';
 export { timeoutMs };
@@ -189,13 +189,15 @@ export function verify(cwd, args, run = invoke) {
   const head = git('rev-parse', 'HEAD');
   const dir = path.join(root, 'docs/slices', slug);
   const read = (file) => readFileSync(path.join(dir, file + '.md'), 'utf8').trim();
+  const tickets = parseTickets(read('TICKETS'));
   if (
-    !parseTickets(read('TICKETS')).some((t) => t.id === ticket) ||
+    !tickets.some((t) => t.id === ticket) ||
     !read('EXIT') ||
     !read('FILES')
   )
     throw new Error('Ticket o criteri assenti');
-  const commits = (ticketCommits(commitHistory(git), slug).get(ticket) ?? []).map(({ sha }) => sha);
+  // With their types: the tests alone of a regression or of a tidying deliver nothing.
+  const commits = (ticketCommits(commitHistory(git), slug, tickets).get(ticket) ?? []).map(({ sha }) => sha);
   if (!commits.length) throw new Error('Commit del ticket assente');
   const files = [
     ...new Set(
@@ -228,7 +230,7 @@ export function verify(cwd, args, run = invoke) {
       ...['EXIT', 'FILES', 'TICKETS'].map((name) => path.join(dir, name + '.md')),
     );
   if (!stable()) throw new Error('Diff del ticket assente o non committato');
-  const types = parseTickets(read('TICKETS')).find((t) => t.id === ticket)?.types ?? [];
+  const types = tickets.find((t) => t.id === ticket).types;
   const product = files.filter((f) => !/\.(?:md|json|lock|svg|snap)$/.test(f) && !isTest(f));
   const diff = product.length ? commits.map((sha) => git('--literal-pathspecs', 'show', '--format=', '--unified=0', sha, '--', ...product)).join('\n') : '';
   const level = riskLevel([...riskFiles(files, (f) => existsSync(path.join(root, f))), ...types, ...(option ? [option.slice(2)] : [])], diff);
@@ -307,6 +309,9 @@ Your first tool call must be Bash: graphify explain <a symbol or file of the tic
   }
   if (!stable() || fingerprint() !== evidence.reviewKey)
     throw new Error('HEAD o diff cambiato durante la verifica. Nessun verdetto registrato.');
+  // They are outside Git: nothing above would notice photos taken again while the agents looked at them.
+  const altered = alteredPhoto(root, seen?.photos ?? []);
+  if (altered) throw new Error('Foto cambiata durante la verifica: ' + altered.file + '. Nessun verdetto registrato.');
   const judged = merged(evidence.checks);
   const broken = brokenNow(before, judged);
   if (broken.length) evidence.broken = broken.map(({ id }) => id);
