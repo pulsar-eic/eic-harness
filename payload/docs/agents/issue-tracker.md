@@ -126,6 +126,8 @@ Presa da: <runtime, data> | libera
 - **D1 — <titolo>**: <risposta in una riga> (<data>)
 ## Non ancora specificato
 ## Fuori scope
+## Schede backend
+<un `### T2` per ogni ticket `dati` o `api`: formato nella skill `to-tickets`, punto 4>
 ## Rischi segnalati
 <regole in conflitto (sicurezza, dati, soldi, design system), da chiudere con l'utente prima del build>
 ```
@@ -155,7 +157,7 @@ chiesto solo il piano, finisce qui.
 
 Solo Claude, con la skill `implementa`: «avvia implementazione di wayfinder 2»
 oppure «implementa <slug> T3». `harness/run next <n|slug>` dice il prossimo
-ticket. Un ticket è fatto quando esiste un commit con `(<slug> T1)` in fondo al
+ticket. Una riga `In attesa: <domanda>` nella sezione di un ticket ferma lui e chi ne dipende, non la slice. Un ticket è fatto quando esiste un commit con `(<slug> T1)` in fondo al
 soggetto, non annullato da un revert. Per un `difetto` o un `riordino` i soli test non bastano.
 
 ## Numerazione

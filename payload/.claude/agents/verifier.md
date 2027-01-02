@@ -12,7 +12,8 @@ Input from the caller: the slice slug and ticket (`docs/slices/<slug>/`, `T1`).
 
 1. Run `graphify explain` on the changed symbols first (the graph-first hook requires it), then
    read `EXIT.md`, the ticket in `TICKETS.md`, and `git show --stat HEAD`.
-2. Exercise the behavior on a real surface, never a mock. Under harness/run verify run only the
+2. Exercise the behavior on a real surface. When a test replaces a part with a mock, say which: it proves
+   nothing about that part, and a criterion that depends on it is a GAP. Under harness/run verify run only the
    commands its prompt accepts, any other voids the run, and report what they cannot reach as GAP:
    - API: the ticket's test command, plus one request through the real route when the stack is up;
    - UI: open with Read the photos taken by `harness/run look` for this commit, and run the
@@ -23,8 +24,10 @@ Input from the caller: the slice slug and ticket (`docs/slices/<slug>/`, `T1`).
    the decisive output line, byte-exact. Go on after the first one that does not hold: the author
    needs all of them. Under harness/run verify use its CRITERION lines; otherwise PASS, FAIL or
    NOT CHECKED.
-4. Report anything the diff does that the ticket and `FILES.md` do not mention.
-5. Follow the verdict protocol of harness/run verify. Only the parent runner records a verdict.
+4. A `dati` or `api` ticket has a sheet in `MAP.md`, «Schede backend». Look for the reads and writes it does not
+   list and give them the line CRITERION STRADE, as the prompt of the runner says.
+5. Report anything the diff does that the ticket and `FILES.md` do not mention.
+6. Follow the verdict protocol of harness/run verify. Only the parent runner records a verdict.
    PASS requires a proof for every criterion: the runner refuses it when one is a GAP that
    `EXIT.md` does not declare as `Non verificabile <id>: <reason>`. Quote a positive test count from the command output.
    Help text, empty suites, skipped tests, tool errors and denied permissions cannot prove PASS. Never invoke harness/run verify recursively.

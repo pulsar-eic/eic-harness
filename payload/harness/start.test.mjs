@@ -247,3 +247,15 @@ test('a review already recorded, or a later ticket already reviewed, ends a forg
     assert.match(status, /Candidato T3/, reviewed);
   }
 });
+
+test('the coordinator does not resume a ticket that waits for an answer', (t) => {
+  const { cwd, run, git, write, env, base } = fixture(t);
+  env.MODE = 'interrupted';
+  assert.notEqual(run('--all').status, 0);
+  write(base + 'TICKETS.md', '## T1 — First\nIn attesa: quale importo resta?\n## T2 — Second\nBloccato da: T1');
+  git('commit', '-qam', 'docs: domanda');
+  const r = run('--all');
+  assert.equal(r.status, 2, r.stderr + r.stdout);
+  assert.match(r.stdout, /T1 aspetta una risposta: quale importo resta\?/);
+  assert.equal(readFileSync(path.join(cwd, 'calls'), 'utf8'), 'T1 ');
+});

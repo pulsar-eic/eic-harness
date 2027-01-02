@@ -87,8 +87,8 @@ di fine turno ti rimanda al lavoro finché ogni ticket ha commit, PASS e review.
 
 ## Selezione skill
 
-`harness/run next` dice per il tipo del ticket quale agente lo produce, quali skill
-carica e quale prova serve. Con più tipi o senza tipo esegui `harness/run skills` con i soli percorsi del ticket e
+`harness/run next` dice per il tipo del ticket agente, skill, guide e prova. Il codice lo scrivi tu in questa sessione, con le regole
+di `.claude/agents/<agente>.md`; un subagent di quel tipo solo se il ticket attraversa due aree del prodotto. Leggi le guide nominate. Con più tipi o senza tipo esegui `harness/run skills` con i soli percorsi del ticket e
 i tag pertinenti (bug, endpoint, db, security, ui, motion, audit, react-perf,
 architecture). Carica con Skill le competenze pertinenti ancora mancanti,
 consulta le sezioni indicate in docs/harness/CONTINUITA.md e verifica
@@ -98,16 +98,21 @@ il risultato contro EXIT. Un precaricamento non è una prova.
 
 Rispondi in tre righe, nella risposta all'utente, prima di toccare file:
 cosa può rompere questo ticket, il passo più rischioso, e se `FILES.md` ed
-`EXIT.md` bastano. Se no, riapri una decisione in `MAP.md`, registrala con
-`harness/run work ask` e prendi un altro ticket. La
+`EXIT.md` bastano. Se manca una
+decisione dell'utente, ferma solo questo ticket: riga `In attesa: <domanda>` nella sua sezione di `TICKETS.md`, committata, e
+`harness/run work ask "<domanda>" <Tn>`; poi prendi un altro ticket. Con la risposta: una riga in «Decisioni prese» di `MAP.md` e via «In attesa». La
 risposta va anche nel corpo del commit di codice come riga `Rischio: …`:
 `harness/run risk` fallisce senza.
+
+Ticket `dati` o `api`: la sua scheda in `MAP.md` (skill `to-tickets`, punto 4) dev'essere completa prima del codice; se manca, scrivila
+e committala. `harness/run verify` non parte senza.
 
 ## 4. Per tipo
 
 - **regressione**: primo commit `test(...)` con il test rosso che riproduce il
   difetto, tag `(<slug> T1)`, e la prova che fallisce per il motivo atteso. Poi
-  il `fix(...)` senza modificare quel test: `harness/run risk` lo controlla.
+  il `fix(...)` senza modificare quel test: `harness/run risk` lo controlla, e rifiuta un `difetto` senza quel primo commit. Se un test non è
+  possibile, in `EXIT.md`: `Senza rosso <Tn>: <motivo>`.
 - **riordino** (`Tipo: riordino`): primo commit `test(...)` con i risultati di oggi, verdi; poi `refactor(...)` senza toccare quei test:
   `harness/run risk` lo controlla. Se i test c'erano già, nel corpo `Già fissati da: <file>`. Un risultato che sembra sbagliato resta com'è e diventa `harness/run work ask`.
 - **sostituzione**: nello stesso effort sparisce il modulo vecchio; nessuna
@@ -156,8 +161,7 @@ In Codex usa le skill disponibili nel registro locale e la guida comune.
 
 ## Non fare
 
-- Non pianificare durante l'implementazione: una decisione mancante si riapre in
-  `MAP.md`.
-- Non allargare il diff oltre `FILES.md` senza aggiornarlo nello stesso commit.
+- Non pianificare durante l'implementazione: una decisione mancante va all'utente e ferma solo il suo ticket (punto 3).
+- Non allargare il diff oltre `FILES.md` senza aggiornarlo; se te ne accorgi dopo, in un commit nuovo.
 - Push, merge in `main` e deploy solo con il sì dell'utente (la guardia chiede). Prima del primo deploy per persone vere manca
   `docs/project/LANCIO.md`: proponi il controllo di `inquadra`, guida `lancio.md`.

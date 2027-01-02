@@ -387,3 +387,16 @@ test('a finding of a review over a range holds the tickets in that range', (t) =
   assert.match(r.gate().reason, new RegExp(`rilievi Codex aperti: ${id}`));
   assert.deepEqual(findingsOn(r.root, [base]), []);
 });
+
+test('a ticket waiting for an answer in the plan is not asked for, and its question is repeated', (t) => {
+  const r = repo(t, '## T1 — Uno\nIn attesa: quale importo resta?\n\n## T2 — Due\nBloccato da: T1\n\n## T3 — Tre\n');
+  r.work('start', 'prova');
+  assert.match(r.gate().reason, /Ora: T3/);
+  r.finish('T3');
+  const end = r.gate();
+  assert.equal(end.block, false, end.reason);
+  assert.match(end.notice, /Serve una tua risposta: quale importo resta\?/);
+  // Delivered before the question: what depends on it waits too.
+  r.finish('T1');
+  assert.equal(r.gate().block, false, r.gate().reason);
+});

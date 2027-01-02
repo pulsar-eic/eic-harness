@@ -91,6 +91,9 @@ export function missingCause(subject, body, types) {
   return /^fix[(:!]/.test(subject) && asksCause(types) && !causeOf(body);
 }
 
+/** `Senza rosso T2: <reason>` in EXIT.md: no test can show this defect, and why. */
+export const noRed = (exit, ticket) => new RegExp(`^[-*\\s]*Senza rosso ${ticket.replace(/^T-?/, 'T-?')}:[ \\t]*\\S.{9,}$`, 'm').test(exit);
+
 /** `Gia' fissati da: test/prezzo.test.js`: the tests that held the results before this ticket. */
 export const heldBy = (body) => [...body.matchAll(/^Gi(?:à|a') fissati da:\s*(.+)$/gm)].flatMap(([, list]) => list.split(/[\s,`]+/)).filter(Boolean).map((file) => path.posix.normalize(file));
 
@@ -120,7 +123,7 @@ function main(argv) {
   const body = git(root, ['log', '-1', '--format=%b', 'HEAD']);
   if (missingRisk(subject, body)) {
     console.log(`plan-drift: ${ticket.key} has no "Rischio:" line in the commit body.`);
-    console.log('Say what the change could break and the riskiest step, then amend the body.');
+    console.log(`Say what the change could break and the riskiest step in a new commit: git commit --allow-empty -m "${subject.replace(/["`$\\]/g, '')}" -m "Rischio: …". Then harness/run risk ${base === 'HEAD^' ? '<commit before the ticket>' : base}.`);
     status = 1;
   }
   const ticketsMd = path.join(root, 'docs/slices', slug, 'TICKETS.md');
@@ -165,11 +168,20 @@ function main(argv) {
       status = 1;
     }
   }
+  const exitMd = path.join(root, 'docs/slices', slug, 'EXIT.md');
+  if (/^(?:feat|fix|refactor|perf)[(:!]/.test(subject) && /\bdifetto\b/i.test(typesIn(tickets, id)) && !noRed(existsSync(exitMd) ? readFileSync(exitMd, 'utf8') : '', id)) {
+    const before = git(root, ['log', '--format=%H %s', '--fixed-strings', `--grep=(${slug} `, 'HEAD^']).split('\n').filter((line) => /^test[(:!]/.test(line.slice(41)) && ticketOf(line.slice(41))?.key === ticket.key);
+    if (!before.some((line) => git(root, ['show', '--name-only', '--diff-filter=d', '-z', '--format=', line.slice(0, 40)]).split('\0').some((file) => file && isTest(file)))) {
+      console.log(`plan-drift: ${id} è un difetto e nessun commit test(...) prima della correzione lo riproduce.`);
+      console.log(`Togli la correzione (git revert), committa il test e guardalo fallire, poi rimettila. Se un test non è possibile, in EXIT.md: «Senza rosso ${id}: <motivo>».`);
+      status = 1;
+    }
+  }
   const outside = outsidePlan(changed, plannedPaths(readFileSync(filesMd, 'utf8')), slug);
   if (outside.length === 0) return status;
   console.log(`plan-drift: ${outside.length} file outside docs/slices/${slug}/FILES.md:`);
   for (const file of outside) console.log(`  ${file}`);
-  console.log('Add them to FILES.md in the same commit, or take them out of the diff.');
+  console.log('Add them to FILES.md, or take them out of the diff, in a new commit.');
   return 1;
 }
 

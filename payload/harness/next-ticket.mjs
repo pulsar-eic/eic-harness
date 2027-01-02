@@ -7,6 +7,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { asksSheet, sheetProblems } from './backend-sheet.mjs';
 import { errorsHint, filesIn } from './errors.mjs';
 import { intentState } from './intent.mjs';
 import { ticketOf } from './metrics.mjs';
@@ -141,8 +142,18 @@ export function parseTickets(ticketsContent) {
       title: head[2].trim(),
       type: types[0] ?? null,
       types,
+      // A question to the user that came up during the work: it stops this ticket, not the slice.
+      waits: /^In attesa:[ \t]*(\S.*)$/m.exec(block)?.[1].trim() ?? null,
       blockedBy: [...blockers.matchAll(/\bT-?(\d+[a-z]?)\b/g)].map((m) => `T${m[1]}`),
     });
+  }
+  // Whoever depends on it waits for the same answer, also when that ticket was already delivered.
+  for (let again = true; again; ) {
+    again = false;
+    for (const ticket of tickets) {
+      const first = ticket.waits ? null : tickets.find(({ id, waits }) => waits && ticket.blockedBy.includes(id));
+      if (first) [ticket.waits, again] = [first.waits, true];
+    }
   }
   return tickets;
 }
@@ -155,13 +166,13 @@ export function typeLine(types) {
   if (!type) return `Tipo assente: scegline uno fra ${Object.keys(TYPES).join(', ')}.`;
   const kind = Object.hasOwn(TYPES, type) ? TYPES[type] : null;
   return kind
-    ? `Tipo: ${type} · agente ${kind.agent} · skill ${kind.skills.join(', ')} · prova: ${kind.proof}`
+    ? `Tipo: ${type} · agente ${kind.agent} · skill ${kind.skills.join(', ')}${kind.guides.length ? ` · guide ${kind.guides.join(', ')} (docs/harness/CONTINUITA.md)` : ''} · prova: ${kind.proof}`
     : `Tipo sconosciuto «${type}»: usa ${Object.keys(TYPES).join(', ')}.`;
 }
 
 export function nextTicket(tickets, done) {
   return (
-    tickets.find((t) => !done.has(t.id) && t.blockedBy.every((b) => done.has(b))) ?? null
+    tickets.find((t) => !done.has(t.id) && !t.waits && t.blockedBy.every((b) => done.has(b))) ?? null
   );
 }
 
@@ -216,6 +227,8 @@ function main(argv) {
   if (next) {
     console.log(`Prossimo: ${next.id} — ${next.title}`);
     console.log(typeLine(next.types));
+    const sheet = asksSheet(next.types) ? sheetProblems(root, read(path.join(dir, 'MAP.md')), read(path.join(dir, 'EXIT.md')), next.id) : [];
+    if (sheet.length) console.log(`Prima del codice, la scheda backend (skill to-tickets, punto 4): ${sheet.join('; ')}.`);
     const warning = exitWarning(read(path.join(dir, 'EXIT.md')));
     if (warning) console.log(warning);
     const seen = errorsHint(root, filesIn(read(path.join(dir, 'FILES.md'))));
@@ -225,7 +238,7 @@ function main(argv) {
   const pending = tickets.filter((t) => !done.has(t.id));
   console.log(
     pending.length
-      ? `Nessun ticket libero: ${pending.map((t) => `${t.id} bloccato da ${t.blockedBy.join(', ')}`).join('; ')}`
+      ? `Nessun ticket libero: ${pending.map((t) => (t.waits ? `${t.id} aspetta una risposta: ${t.waits}` : `${t.id} bloccato da ${t.blockedBy.join(', ')}`)).join('; ')}`
       : 'Tutti i ticket fatti: aggiorna lo stato in INDEX.md e MAP.md.',
   );
   return 0;

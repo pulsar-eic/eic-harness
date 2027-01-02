@@ -76,6 +76,24 @@ Tipo: dati | api | web | app | documenti | difetto | riordino
   proof, or its ticket does not pass: write a result a test can show. What cannot be proven here gets
   `Non verificabile T1.2: <motivo>`, and the user reads it with the plan. Added later, it needs their yes.
 
+**Sheet of a `dati` or `api` ticket**, in `MAP.md`, before the yes. Five lines, each with the criterion that proves it, or `non riguarda:
+<motivo>`. They are where code that works goes wrong in use:
+
+```markdown
+## Schede backend
+### T2
+Letture e scritture: `src/…:40` pagina, `src/…:112` ricerca, `src/…` nuovo
+Chi non deve: <ruolo o altro cliente, su ogni lettura> → T2.2
+Dato che manca: <che cosa si vede: «non noto», mai 0> → T2.3
+Insieme, ripetuto, a metà: <due richieste insieme, la stessa due volte, fermata a metà> → T2.4
+Liste lunghe: <limite o pagine; nessuna query per ogni riga> → T2.5
+```
+
+Find reads and writes with the graph and a search for the name of the table or field, not from memory: page, list, search, export, file, job,
+message. For the fourth line prefer a rule the database keeps (unique constraint, condition in the update, transaction) to a check before
+writing, and say what a repeated request answers. An external call has three outcomes: done, refused, not known.
+`harness/run validate` checks the form; the verifier looks for the ways you did not list.
+
 ## 5. One summary, one yes
 
 First bring «Esito voluto» of `intent.md` in line with the decisions of the grill: a result the user gave

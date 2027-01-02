@@ -106,12 +106,12 @@ const SCREEN = new Set(['FOTO', 'LEGGI']);
  * The criteria that a PASS would leave without a proof and that the plan did not declare. `known`: what
  * earlier runs named, because only one of those can have been taken out of the plan since.
  */
-export function unproven({ ids, gaps, foreign }, judged, known = new Map()) {
+export function unproven({ ids, gaps, foreign, also = [] }, judged, known = new Map()) {
   const status = new Map(judged.map((item) => [item.id, item.status]));
   const gone = ({ id, text }) => known.has(id) && /^\W*tolto\b/i.test(text);
   const named = judged.filter(({ id }) => !SCREEN.has(id));
   const open = named.filter((item) => item.status !== 'OK' && !ids.includes(item.id) && !gaps.has(item.id) && !foreign(item.id) && !gone(item)).map(({ id }) => id);
-  const missing = [...ids.filter((id) => status.get(id) !== 'OK' && !gaps.has(id)), ...open];
+  const missing = [...new Set([...[...ids, ...also].filter((id) => status.get(id) !== 'OK' && !gaps.has(id)), ...open])];
   return missing.length || ids.length || named.some((item) => item.status === 'OK') ? missing : ['nessuno elencato'];
 }
 

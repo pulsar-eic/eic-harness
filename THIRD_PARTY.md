@@ -60,7 +60,7 @@ all'autore prima di ridistribuire la skill con il tuo progetto.
 
 ## Inclusi nel pacchetto
 
-- `payload/.claude/agents/`: due agenti adattati da affaan-m/ECC (MIT), avvisi in `THIRD_PARTY_NOTICES.md`.
+- `payload/harness/guard-hook.mjs` e le regole sugli errori in `payload/docs/harness/CONTINUITA.md`: adattati da affaan-m/ECC (MIT), avviso in `payload/.claude/agents/THIRD_PARTY_NOTICES.md`.
 - `payload/*/skills/ponytail`: con il suo file LICENSE.
 
 ## Avvisi MIT

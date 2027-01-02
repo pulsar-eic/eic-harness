@@ -182,7 +182,7 @@ test('a ticket is verified by the same commits and types that call it done', (t)
   const write = (name, body) => writeFileSync(path.join(cwd, name), body);
   git('init', '-qb', 'wt/demo');
   mkdirSync(path.join(cwd, 'docs/slices/demo'), { recursive: true });
-  for (const [name, body] of Object.entries({ TICKETS: '## T-1 — uno\nTipo: web, dati\n\n## T2 — due\nTipo: web\n\n## T3 — tre\nTipo: difetto\n\n## T4 — quattro\nTipo: riordino', FILES: 'a.md', EXIT: 'Senza foto T1: cambia solo un documento\nSenza foto T2: cambia solo un documento', MAP: 'x' })) write(`docs/slices/demo/${name}.md`, body);
+  for (const [name, body] of Object.entries({ TICKETS: '## T-1 — uno\nTipo: web, dati\n\n## T2 — due\nTipo: web\n\n## T3 — tre\nTipo: difetto\n\n## T4 — quattro\nTipo: riordino', FILES: 'a.md', EXIT: 'Senza foto T1: cambia solo un documento\nSenza foto T2: cambia solo un documento', MAP: '## Schede backend\n### T1\nLetture e scritture: `a.md` (nuovo)\nChi non deve: non riguarda: è solo un documento\nDato che manca: non riguarda: è solo un documento\nInsieme, ripetuto, a metà: non riguarda: è solo un documento\nListe lunghe: non riguarda: è solo un documento' })) write(`docs/slices/demo/${name}.md`, body);
   git('add', '-A');
   git('commit', '-qm', 'plan');
   const commit = (file, subject) => {
@@ -209,6 +209,25 @@ test('a ticket is verified by the same commits and types that call it done', (t)
   assert.deepEqual(agents('T2'), ['verifier']);
   git('revert', '--no-edit', 'HEAD');
   assert.throws(() => agents('T2'), /Commit del ticket assente/);
+  const plan = (name, body) => {
+    write(`docs/slices/demo/${name}.md`, body);
+    git('add', '-A');
+    git('commit', '-qm', `docs: ${name}`);
+  };
+  const [map, tickets] = ['MAP', 'TICKETS'].map((name) => readFileSync(path.join(cwd, `docs/slices/demo/${name}.md`), 'utf8'));
+  plan('MAP', 'x');
+  assert.throws(() => agents('T1'), /Scheda backend incompleta: manca «### T1»[\s\S]*Nessun verdetto/);
+  plan('MAP', map);
+  const judged = (lines) => verify(cwd, ['demo', 'T1'], (agent) => [
+    { type: 'assistant', message: { model: `claude-${agent === 'security-reviewer' ? 'opus' : 'sonnet'}-fixture`, content: [{ type: 'tool_use', name: 'Bash', id: '1', input: { command: 'node --test harness/demo.test.mjs' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', content: '# tests 3\n# pass 3\n# fail 0' }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: `CRITERION C1 OK | x\n${lines}PASS T1 ${git('rev-parse', 'HEAD')} | # pass 3` },
+  ]);
+  assert.match(judged('').evidence.checks.at(-1).reason, /Criteri senza prova: STRADE/);
+  assert.equal(judged('CRITERION STRADE OK | nessuna strada in più\n').verdict, 'PASS');
+  plan('TICKETS', tickets.replace('Tipo: web, dati', 'Tipo: web, dati\nIn attesa: D3, quale importo resta?'));
+  assert.throws(() => agents('T1'), /T1 aspetta una risposta dell'utente: D3, quale importo resta\?/);
+  plan('TICKETS', tickets);
   for (const ticket of ['T3', 'T4']) {
     commit(`${ticket}.test.mjs`, `test: oggi (demo ${ticket})`);
     assert.throws(() => agents(ticket), /Commit del ticket assente/, 'its tests alone deliver nothing');

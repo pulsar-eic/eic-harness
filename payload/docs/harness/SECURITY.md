@@ -9,7 +9,7 @@ che il nome del file non rivela, alza il livello manualmente.
 | Livello | Quando | Prova richiesta |
 |---|---|---|
 | ordinary | Modifica ordinaria | Sonnet verifica EXIT e test sul ticket |
-| sensitive | Dati personali, permessi, isolamento, accessi, soldi, file caricati e migration, riconosciuti dal nome dei file, dalle righe cambiate o da `Tipo: dati`; `sensitivePaths` di `harness.config.json`; oppure `--security` | Opus esamina i controlli applicabili, poi Sonnet li verifica indipendentemente |
+| sensitive | Dati personali, permessi, isolamento, accessi, soldi, file caricati e migration, riconosciuti dal nome dei file, dalle righe cambiate (nomi come `amount`, `iban`, `codiceFiscale`; non nelle schermate) o da `Tipo: dati`; `sensitivePaths` di `harness.config.json`; oppure `--security` | Opus esamina i controlli applicabili, poi Sonnet li verifica indipendentemente |
 | deep | `--deep-audit` | Stessi agenti, includendo chiamanti, dipendenze e confini condivisi |
 
 Al primo esito diverso da PASS il ticket rimane aperto. Nessun modello di

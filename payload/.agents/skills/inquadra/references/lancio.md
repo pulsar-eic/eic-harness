@@ -1,6 +1,7 @@
 # Prima di andare online
 
 I ticket provano un pezzo per volta; qui si guarda l'insieme. Una volta prima del primo utente vero, e di nuovo quando cambiano server, database o servizi esterni.
+I punti 1, 2, 3, 9 e 10 li prova meglio l'agente `devops-engineer`.
 Si controlla e si riferisce: nessuna correzione, nessun deploy, niente toccato in produzione. Una prova che ferma o carica qualcosa si fa su una copia, con dati finti.
 
 Scrivi `docs/project/LANCIO.md`: commit, data, e una riga per punto con esito e prova. Esiti: **provato** (comando e riga decisiva), **manca**, **non serve** (motivo),

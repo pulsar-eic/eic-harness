@@ -1,17 +1,17 @@
-# Third-Party Notices — `.claude/agents/`
+# Third-Party Notices
 
-This directory contains agent definitions adapted from third-party open-source
+The harness contains parts adapted from third-party open-source
 projects. Their licenses and required notices are reproduced below.
 
 ---
 
 ## affaan-m/ECC
 
-The following files are adaptations (derivative works) of agent definitions from
+The following parts are adaptations (derivative works) of files of
 the ECC project (<https://github.com/affaan-m/ECC>):
 
-- `silent-failure-hunter.md` — adapted from `agents/silent-failure-hunter.md`
-- `type-design-analyzer.md` — adapted from `agents/type-design-analyzer.md`
+- `harness/guard-hook.mjs` — adapted from files of `scripts/hooks/`, named at its top
+- the rules on errors under «api» in `docs/harness/CONTINUITA.md` — after `agents/silent-failure-hunter.md`
 
 Adapted to this harness. Distributed under the original MIT
 license, reproduced in full:

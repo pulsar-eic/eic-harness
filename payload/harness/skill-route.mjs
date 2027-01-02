@@ -23,6 +23,15 @@ const SENSITIVE_NAME =
 const SENSITIVE_CHANGE =
   /^[+-].*(?:@(?:Roles|Public|UseGuards|PreAuthorize|Secured|RolesAllowed|AllowAnonymous|Authorize)\b|\b(?:login_required|permission_classes|permission_required|before_action|authorize!?|csrf_exempt|set_config|bypassrls)\b|\bsql\.raw\b|\$queryRawUnsafe\b)/im;
 
+// Money and data about a person, by the names the code gives them: totalAmount, unit_price, IBAN.
+const MONEY_OR_PERSON = /(?<![a-z])(?:amount|price|refund|invoice|salary|salarie|importo|importi|prezzo|prezzi|fattur[ae]|rimbors[oi]|stipendio|stipendi|iban|tax_?id|codice_?fiscale|partita_?iva|birth_?(?:date|day)|date_?of_?birth|data_?(?:di_?)?nascita|ssn|passport)s?(?![a-z])/;
+const COMMENT = /^\s*(?:\/\/|\/?\*|#\s|--\s)/;
+const words = (line) => line.replace(/([a-z\d])(?=[A-Z])/g, '$1_').toLowerCase();
+/** Changed lines of the code that decides: a page that shows a price does not, and neither does a comment. */
+const touchesMoneyOrPerson = (diff) =>
+  diff.split(/^(?=diff --git )/m).some((part) => !SCREEN.test(/^\+\+\+ b\/(.*)$/m.exec(part)?.[1] ?? /^--- a\/(.*)$/m.exec(part)?.[1] ?? '') &&
+    part.split('\n').some((line) => /^[+-](?![+-]{2} )/.test(line) && !COMMENT.test(line.slice(1)) && MONEY_OR_PERSON.test(words(line.slice(1)))));
+
 export const isTest = (file) =>
   /\.(?:spec|test)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|e2e|tests?|spec)\/|(?:^|\/)test_[^/]*\.py$|_test\.(?:go|py|exs|dart|rb)$|_spec\.rb$|Tests?\.(?:java|kt|cs|swift|php)$/.test(file);
 /**
@@ -38,7 +47,7 @@ export function riskFiles(files, exists) {
 export function riskLevel(scope, diff = '', extra = sensitivePaths) {
   if (scope.includes('deep-audit')) return 'deep';
   if (scope.some((item) => extra.some((prefix) => item.replace(/^\.\//, '').startsWith(prefix)))) return 'sensitive';
-  return scope.some((item) => SENSITIVE_NAME.test(item.replace(/^\.\//, ''))) || SENSITIVE_CHANGE.test(diff)
+  return scope.some((item) => SENSITIVE_NAME.test(item.replace(/^\.\//, ''))) || SENSITIVE_CHANGE.test(diff) || touchesMoneyOrPerson(diff)
     ? 'sensitive'
     : 'ordinary';
 }

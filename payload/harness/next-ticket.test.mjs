@@ -118,7 +118,7 @@ test('EXIT.md commands the verifier cannot run are named before the ticket start
 test('the type of a ticket names agent, skills and proof', () => {
   const [web, none] = parseTickets('## T1 — Pagina\nTipo: Web\nBloccato da: nessuno\n## T2 — Altro\n');
   assert.equal(web.type, 'web');
-  assert.match(typeLine(web.type), /agente frontend-engineer · skill interfaccia · prova: .*360 e 1440/);
+  assert.match(typeLine(web.type), /agente frontend-engineer · skill interfaccia · guide browser \(docs\/harness\/CONTINUITA\.md\) · prova: .*360 e 1440/);
   assert.equal(none.type, null);
   assert.match(typeLine(none.type), /Tipo assente/);
   assert.match(typeLine('constructor'), /Tipo sconosciuto/);
@@ -191,4 +191,13 @@ test('one reverted commit of two leaves the ticket done; a reverted merge reopen
   assert.deepEqual(r.done(), ['T1', 'T2', 'T3']);
   r.git('revert', '--no-edit', '-m', '1', 'HEAD');
   assert.deepEqual(r.done(), ['T1']);
+});
+
+test('a ticket that waits for an answer stops alone, with the ones that need it', () => {
+  const tickets = parseTickets('## T1 — uno\nIn attesa: D3, che cosa succede al vecchio importo?\n\n## T2 — due\nBloccato da: T1\n\n## T3 — tre\nBloccato da: nessuno\n');
+  assert.equal(tickets[0].waits, 'D3, che cosa succede al vecchio importo?');
+  assert.equal(tickets[1].waits, tickets[0].waits, 'T2 needs T1');
+  assert.equal(tickets[2].waits, null);
+  assert.equal(nextTicket(tickets, new Set()).id, 'T3');
+  assert.equal(nextTicket(tickets, new Set(['T3'])), null);
 });

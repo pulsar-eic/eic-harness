@@ -184,3 +184,46 @@ test('a fix without its cause is told, and nothing stops', (t) => {
   assert.deepEqual(fix('T2', 'Rischio: y\nCausa: stati'), [0, false]);
   assert.deepEqual(fix('T1', 'Rischio: y'), [0, false]);
 });
+
+test('a difetto needs its red test before the correction, or the reason there is none', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'drift-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  const commit = (subject, files, body = 'Rischio: nessuno') => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+      writeFileSync(path.join(cwd, name), text);
+    }
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', subject, ...(body ? ['-m', body] : []));
+    return git('rev-parse', 'HEAD');
+  };
+  const drift = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./plan-drift.mjs', import.meta.url)), ...args], { cwd, encoding: 'utf8' });
+  const slice = 'docs/slices/demo/';
+  git('init', '-qb', 'main');
+  const base = commit('plan', { [`${slice}FILES.md`]: '- `a.mjs`\n- `test/a.test.mjs`', [`${slice}TICKETS.md`]: '## T1 — uno\nTipo: difetto, api\n\n## T2 — due\nTipo: difetto\n\n## T3 — tre\nTipo: api\n', [`${slice}EXIT.md`]: '- T1.1: x' });
+  commit('fix: x (demo T1)', { 'a.mjs': '1' });
+  assert.equal(drift().status, 1);
+  assert.match(drift().stdout, /T1 è un difetto e nessun commit test\(\.\.\.\) prima della correzione[\s\S]*Senza rosso T1: <motivo>/);
+  commit('test: dopo (demo T1)', { 'test/a.test.mjs': '1' });
+  commit('fix: y (demo T2)', { 'a.mjs': '2' });
+  assert.equal(drift().status, 1, 'the test of another ticket');
+  commit('docs: motivo', { [`${slice}EXIT.md`]: 'Senza rosso T2: no' });
+  commit('fix: z (demo T2)', { 'a.mjs': '3' });
+  assert.equal(drift().status, 1, 'not a reason');
+  commit('docs: motivo', { [`${slice}EXIT.md`]: '- Senza rosso T2: il difetto si vede solo sul servizio esterno' });
+  commit('fix: k (demo T2)', { 'a.mjs': '4' });
+  assert.equal(drift().status, 0, drift().stdout);
+  commit('test: rosso (demo T1)', { 'test/a.test.mjs': '2' });
+  commit('fix: w (demo T1)', { 'a.mjs': '5' });
+  assert.equal(drift().status, 0, drift().stdout);
+  commit('feat: w (demo T3)', { 'a.mjs': '6' });
+  assert.equal(drift().status, 0, 'not a difetto');
+  // What is missing is added in a new commit: amending is forbidden.
+  commit('feat: senza (demo T3)', { 'a.mjs': '7' }, '');
+  assert.match(drift().stdout, /no "Rischio:" line[\s\S]*git commit --allow-empty/);
+  assert.doesNotMatch(drift().stdout, /amend/);
+  commit('feat: nota (demo T3)', {});
+  assert.equal(drift('HEAD~2').status, 0, drift('HEAD~2').stdout);
+  assert.ok(base);
+});

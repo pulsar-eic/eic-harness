@@ -109,7 +109,7 @@ export function openItems(state) {
   const since = Math.floor(Date.parse(state.since) / 1000) * 1000;
   const reviewed = reviewedCommits(git, read(path.join(dir, RECOVERED_LOG)), since);
   const items = [];
-  for (const { id, title, blockedBy } of tickets) {
+  for (const { id, title, blockedBy, waits } of tickets) {
     if (state.tickets && !state.tickets.includes(id)) continue;
     const own = commits.get(id);
     const fresh = own?.filter(({ at }) => at >= since) ?? [];
@@ -119,7 +119,7 @@ export function openItems(state) {
     else if (!state.accepted?.[id] && !verified(id)) why = 'PASS del verifier mancante';
     else if (fresh.length && !fresh.some(({ sha }) => reviewed.has(sha))) why = 'review Codex mancante';
     else if (held.length) why = `rilievi Codex aperti: ${held.join(', ')}`;
-    if (why) items.push({ id, title, why, ready: Boolean(own) || blockedBy.every((b) => commits.has(b)) });
+    if (why) items.push({ id, title, why, ...(waits && { waits }), ready: !waits && (Boolean(own) || blockedBy.every((b) => commits.has(b))) });
   }
   // The last step of a whole effort: its result against the user's words, not against the plan.
   const intent = planOf(state.root, state.slug, 'intent.md');
@@ -233,10 +233,12 @@ export function workGate(input, { dir, main }) {
   const parked = (id) => questions.some((question) => !question.item || question.item === id);
   const next = items.find((item) => item.ready && !parked(item.id));
   if (!next) {
+    // The ones of this session and the ones written in the plan, each once.
+    const asked = [...new Set([...questions.map((question) => question.text), ...items.flatMap((item) => item.waits ?? [])])];
     return {
       block: false,
-      notice: questions.length
-        ? `Serve una tua risposta: ${questions.map((question) => question.text).join(' · ')}`
+      notice: asked.length
+        ? `Serve una tua risposta: ${asked.join(' · ')}`
         : `Nessun ticket può partire: ${list(items)}. Mancano i ticket da cui dipendono.`,
     };
   }
