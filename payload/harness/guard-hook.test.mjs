@@ -391,8 +391,29 @@ test('RLS: a policy that names the column without comparing it isolates nothing'
   for (const condition of ['tenant_id IS NOT NULL', 'tenant_id = tenant_id', 'tenant_id = widgets.tenant_id', '(tenant_id) = (tenant_id)', 'tenant_id <> app.tenant()', "tenant_id = '0'", 'tenant_id IN (tenant_id)', 'true', "note = 'tenant_id = app.tenant()'", 'other_tenant_id = app.tenant()'])
     assert.match(write(NEW_MIGRATION, policy(condition)) ?? '', /widgets: manca policy che confronta tenant_id/, condition);
   assert.match(write(NEW_MIGRATION, policy('true').replace('POLICY tenant_isolation', 'POLICY tenant_id')) ?? '', /manca policy/);
-  for (const condition of ['tenant_id = app.tenant()', 'app.tenant() = tenant_id', 'widgets.tenant_id = app.tenant()', '"tenant_id" = app.tenant()', "(tenant_id)::text = current_setting('app.tenant', true)", "current_setting('app.tenant')::uuid = tenant_id", 'tenant_id = (SELECT app.tenant())', 'tenant_id IN (SELECT m.tenant_id FROM members m WHERE m.user_id = auth.uid())', 'tenant_id = ANY (app.tenants())', 'tenant_id IS NOT DISTINCT FROM app.tenant()', 'deleted_at IS NULL AND tenant_id\n = app.tenant()', "tenant_id = (auth.jwt() ->> 'tenant')::uuid"])
+  for (const condition of ['tenant_id = app.tenant()', 'app.tenant() = tenant_id', 'widgets.tenant_id = app.tenant()', '"tenant_id" = app.tenant()', "(tenant_id)::text = current_setting('app.tenant', true)", "current_setting('app.tenant')::uuid = tenant_id", 'tenant_id = (SELECT app.tenant())', 'tenant_id IN (SELECT m.tenant_id FROM members m WHERE m.user_id = auth.uid())', 'tenant_id = ANY (app.tenants())', 'tenant_id IS NOT DISTINCT FROM app.tenant()', 'deleted_at IS NULL AND tenant_id\n = app.tenant()', "tenant_id = (auth.jwt() ->> 'tenant')::uuid",
+    // By membership, by database role, and as other tools print them.
+    'EXISTS (SELECT 1 FROM members m WHERE m.tenant_id = widgets.tenant_id AND m.user_id = auth.uid())', 'EXISTS (SELECT 1 FROM members m WHERE m.user_id = auth.uid() AND widgets.tenant_id = m.tenant_id)',
+    'app.is_member(tenant_id)', 'private.has_role((SELECT auth.uid()), tenant_id)', '(SELECT app.is_member(tenant_id))', 'deleted_at IS NULL AND app.is_member(tenant_id)', 'tenant_id = current_user', 'session_user = tenant_id',
+    "CAST(tenant_id AS text) = current_setting('app.tenant')", "(tenant_id)::character varying = current_setting('app.tenant')", "tenant_id::varchar(36) = current_setting('app.tenant')", '(tenant_id, id) IN (SELECT m.tenant_id, m.id FROM m WHERE m.user_id = auth.uid())',
+    'tenant_id = app.tenant_id()', 'is_public = true OR tenant_id = app.tenant()', "((tenant_id)::text = (current_setting('app.tenant'::text))::text)"])
     assert.equal(write(NEW_MIGRATION, policy(condition)), null, condition);
+});
+
+test('RLS: what a policy lets read is judged, not what it lets write', () => {
+  const clauses = (text) => write(NEW_MIGRATION, TENANT_TABLE.replace(/USING \([\s\S]*\);$/, () => `${text};`));
+  assert.match(clauses('USING (true) WITH CHECK (tenant_id = app.tenant())') ?? '', /manca policy/);
+  assert.equal(clauses('USING (tenant_id = app.tenant()) WITH CHECK (true)'), null);
+  assert.equal(clauses('FOR INSERT WITH CHECK (tenant_id = app.tenant())'), null);
+  for (const condition of ['tenant_id = app.tenant() OR true', 'true OR tenant_id = app.tenant()', 'NOT (tenant_id = app.tenant())', 'NOT app.is_member(tenant_id)', 'tenant_id = coalesce(app.tenant(), tenant_id)', 'lower(tenant_id) = tenant_id', '((tenant_id)::text) = tenant_id'])
+    assert.match(write(NEW_MIGRATION, policy(condition)) ?? '', /manca policy/, condition);
+});
+
+test('RLS: a long migration is judged in no time', () => {
+  const began = Date.now();
+  write(NEW_MIGRATION, `${TENANT_TABLE}\n${'CREATE POLICY x '.repeat(5000)}`);
+  write(NEW_MIGRATION, policy(`${'('.repeat(20_000)}tenant_id${')'.repeat(20_000)}`));
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
 });
 
 test('RLS: with tenantPolicy only that expression isolates', () => {
@@ -402,6 +423,9 @@ test('RLS: with tenantPolicy only that expression isolates', () => {
   for (const condition of ['tenant_id = app.other()', "tenant_id = current_setting('x')::uuid", 'tenant_id IS NOT NULL', 'app.current_tenant_id() IS NOT NULL', 'other_tenant_id = app.current_tenant_id()', 'tenant_id = my_app.current_tenant_id()'])
     assert.match(at(condition) ?? '', /manca policy con tenant_id = app\.current_tenant_id\(\)/, condition);
   assert.equal(at("tenant_id = current_setting('app.tenant')::uuid", "current_setting('app.tenant')::uuid"), null);
+  assert.equal(at("(tenant_id = (current_setting('app.tenant'::text))::uuid)", "current_setting('app.tenant')::uuid"), null);
+  assert.match(at("tenant_id = current_setting('app.altro')::uuid", "current_setting('app.tenant')::uuid") ?? '', /manca policy/);
+  for (const condition of ['tenant_id = ( SELECT app.t() AS t)', 'tenant_id = app.t()']) assert.equal(at(condition, '(select app.t())'), null, condition);
 });
 
 test('RLS: the exemption of the first harnesses is still honoured', () => {

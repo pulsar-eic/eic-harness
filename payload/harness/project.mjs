@@ -94,8 +94,8 @@ export function configProblems(root) {
     'tenantColumn deve essere null o il nome di una colonna',
   );
   need(
-    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy)),
-    'tenantPolicy deve essere null o, con tenantColumn, l’espressione SQL del cliente: per esempio app.current_tenant_id()',
+    config.tenantPolicy === null || (config.tenantColumn && typeof config.tenantPolicy === 'string' && config.tenantPolicy.trim() && !/[;\r\n]/.test(config.tenantPolicy) && !config.tenantPolicy.replace(/'[^']*'/g, '').includes('=')),
+    'tenantPolicy deve essere null o, con tenantColumn, la sola espressione SQL del cliente, senza la colonna e senza «=»: per esempio app.current_tenant_id()',
   );
   const { status, source, tokens } = config.designSystem;
   need(DESIGN_STATUS.includes(status), `designSystem.status deve essere ${DESIGN_STATUS.join(', ')}`);
